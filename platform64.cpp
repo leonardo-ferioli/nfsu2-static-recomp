@@ -37,7 +37,16 @@ struct Platform64::Context{
     }
 };
 
-Platform64::Platform64(Cpu& main,const std::filesystem::path& exports,const std::filesystem::path& game):main_(main),game_(std::filesystem::absolute(game)),exports_(std::filesystem::absolute(exports)){
+Platform64::Platform64(Cpu& main,const std::filesystem::path& exports,const std::filesystem::path& game)
+  :main_(main),game_(std::filesystem::absolute(game)),image_source_([folder=std::filesystem::absolute(exports)](uint32_t,uint32_t,const char* file){
+      std::ifstream f(folder/file,std::ios::binary);
+      if(!f)throw Fault(std::string("cannot read guest image block ")+file);
+      return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)),{});}){load_image();}
+Platform64::Platform64(Cpu& main,Embedded image,const std::filesystem::path& game)
+  :main_(main),game_(std::filesystem::absolute(game)),image_source_([image](uint32_t base,uint32_t size,const char* file){
+      for(unsigned i=0;i<image.count;++i)if(image.blocks[i].base==base && image.blocks[i].size==size)return std::vector<uint8_t>(image.blocks[i].data,image.blocks[i].data+size);
+      throw Fault(std::string("the program holds no data for guest image block ")+file);}){load_image();}
+void Platform64::load_image(){
     auto* space=nfsu2::guest::current_address_space();
     if(!space)throw Fault("Platform64 needs the guest arena (nfsu2::guest::create_arena) before it is built");
     space_=space;
@@ -49,9 +58,7 @@ Platform64::Platform64(Cpu& main,const std::filesystem::path& exports,const std:
     process_id_=host_os::process_id();
     main_.map(image_base,image_size);
     for(const auto& block:image_blocks){
-        std::ifstream f(exports/block.file,std::ios::binary);
-        if(!f)throw Fault(std::string("cannot read guest image block ")+block.file);
-        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)),{});
+        const std::vector<uint8_t> bytes=image_source_(block.base,block.size,block.file);
         if(bytes.size()!=block.size || sha256(bytes)!=block.sha)throw Fault(std::string("guest image block identity mismatch: ")+block.file);
         std::memcpy(main_.pointer(block.base,block.size),bytes.data(),bytes.size());
     }

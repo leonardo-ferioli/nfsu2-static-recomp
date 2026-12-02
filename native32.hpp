@@ -2,6 +2,7 @@
 #include "runtime.hpp"
 #include "guest_platform.hpp"
 #include "d3d9_recorder.hpp"
+#include "image_blocks.hpp"
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -13,8 +14,6 @@
 #include <vector>
 
 namespace nfsu2raw {
-// A block of the guest image held as data inside the program (see tools/embed_image.py).
-struct EmbeddedImageBlock{uint32_t base,size;const uint8_t* data;};
 class NativePlatform : public GuestPlatform {
 public:
     // Tests and diagnostics: guest data blocks come from exported memory files.

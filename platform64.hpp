@@ -8,7 +8,9 @@
 // takes one from a per-host-thread pool, so a handler may call back into the guest while the guest is waiting inside it.
 #include "guest_platform.hpp"
 #include "guest_arena.hpp"
+#include "image_blocks.hpp"
 #include <atomic>
+#include <functional>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -23,6 +25,9 @@ class Platform64 : public GuestPlatform {
 public:
     // The guest image comes from the exported memory files in `exports`, every block checked against its SHA-256. `game` is the game's folder.
     Platform64(Cpu& main, const std::filesystem::path& exports, const std::filesystem::path& game);
+    // The guest image comes from data held in the program (image_blocks.hpp, tools/embed_image.py), every block checked against its SHA-256.
+    struct Embedded { const EmbeddedImageBlock* blocks; unsigned count; };
+    Platform64(Cpu& main, Embedded image, const std::filesystem::path& game);
     ~Platform64() override;
     static Platform64* current();
 
@@ -93,7 +98,9 @@ private:
     std::vector<std::string> dynamic_names_;                     // token_for(): tokens 0xf0010000 + 16 * index
     std::vector<std::unique_ptr<Handler>> methods_;
     std::map<std::string, bool> traced_;
-    std::filesystem::path exports_;
+    // Where the image blocks come from: the exported files, or the program's own data.
+    std::function<std::vector<uint8_t>(uint32_t base, uint32_t size, const char* file)> image_source_;
+    void load_image();
     std::atomic<RunTimeCode*> run_time_code_{nullptr};
     uint32_t last_pc_ = 0;                                       // NFSU2_WATCH
 
