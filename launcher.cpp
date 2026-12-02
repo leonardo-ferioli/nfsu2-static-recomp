@@ -27,6 +27,7 @@
 #include "speed.hpp"
 #include "mods_detail.hpp"
 #include "mods_widescreen.hpp"
+#include "launcher_ini.hpp"
 #include "win32_facade.hpp"
 #include "platform/services.hpp"
 #include "platform/audio/dsound_install.hpp"
@@ -37,6 +38,7 @@ extern const unsigned embedded_image_block_count;
 
 namespace fs = std::filesystem;
 using namespace nfsu2raw;
+using namespace nfsu2raw::launcher_ini;
 
 // Read by the NVIDIA and AMD drivers: on a laptop with two graphics processors the game runs on the fast one, not the power-saving one.
 extern "C" {
@@ -77,18 +79,6 @@ struct Config {
     DetailSettings detail; // [DETAIL]: how far the detailed models reach (mods_detail.hpp)
     bool dialogs = true, verify_only = false, info = false, help = false, version = false, trace = true, state_cache = true, vsync = false, profile = false, fps_log = false;
 };
-
-std::string trim(std::string s) {
-    const char* space = " \t\r\n";
-    s.erase(0, s.find_first_not_of(space));
-    s.erase(s.find_last_not_of(space) + 1);
-    return s;
-}
-
-std::string lower(std::string s) {
-    for (auto& ch : s) ch = char(std::tolower(static_cast<unsigned char>(ch)));
-    return s;
-}
 
 fs::path exe_directory() {
     wchar_t buffer[MAX_PATH * 4];
@@ -179,107 +169,6 @@ private:
 Log logger;
 
 // ---- configuration ------------------------------------------------------------------------------------------------
-bool parse_bool(const std::string& value, bool fallback) {
-    const std::string v = lower(value);
-    if (v == "1" || v == "true" || v == "yes" || v == "on") return true;
-    if (v == "0" || v == "false" || v == "no" || v == "off") return false;
-    return fallback;
-}
-
-// The widescreen fix keeps the section and key names of the mod's own configuration file ([MAIN], [MISC], [CAMERA], [GRAPHICS],
-// [NOSTrail], [LANGUAGE]); [widescreen] holds the switches of this program. Names are compared without case.
-void apply_widescreen_setting(Config& config, const std::string& section, const std::string& key, const std::string& value, const std::string& origin) {
-    WidescreenSettings& w = config.widescreen;
-    auto integer = [&](long long low, long long high) {
-        try {
-            size_t used = 0;
-            const long long v = std::stoll(value, &used);
-            if (used != value.size() || v < low || v > high) throw std::out_of_range("range");
-            return v;
-        } catch (const std::exception&) {
-            throw std::runtime_error(origin + ": invalid number for " + key);
-        }
-    };
-    auto real = [&] {
-        try {
-            size_t used = 0;
-            const float v = std::stof(value, &used);
-            if (used != value.size()) throw std::out_of_range("range");
-            return v;
-        } catch (const std::exception&) {
-            throw std::runtime_error(origin + ": invalid number for " + key);
-        }
-    };
-    auto flag = [&] { return parse_bool(value, false); };
-    if (section == "widescreen") {
-        if (key == "enabled") w.enabled = flag();
-        else if (key == "width") w.width = int(integer(0, 16384));
-        else if (key == "height") w.height = int(integer(0, 16384));
-        else if (key == "extra_resolutions") w.extra_resolutions = flag();
-        else if (key == "force_resolution") w.force_resolution = flag();
-        else if (key == "scaled_resolutions") w.scale_all_resolutions = flag();
-        else if (key == "windowed") w.windowed_mode = int(integer(0, 5));
-        else throw std::runtime_error(origin + ": unknown key " + key);
-    } else if (section == "main") {
-        if (key == "fixhud") w.fix_hud = flag();
-        else if (key == "fixfov") w.fix_fov = flag();
-        else if (key == "scaling") w.fov_scaling = flag();
-        else if (key == "hudaspectratioconstraint") w.hud_aspect_constraint = value;
-        else if (key == "fmvwidescreenmode") w.fmv_mode = int(integer(0, 2));
-        else if (key == "fescale") w.fe_scale = real();
-        else if (key == "fmvscale") w.fmv_scale = real();
-        else if (key == "autofitfe") w.auto_fit_fe = flag();
-        else if (key == "autofitfmv") w.auto_fit_fmv = flag();
-        else if (key == "fescaleanchor") w.fe_anchor = flag();
-        else if (key == "fescaleanchorzone") w.fe_anchor_zone = real();
-        else if (key == "festretchbackdrops") w.fe_stretch_backdrops = flag();
-        else throw std::runtime_error(origin + ": unknown key " + key);
-    } else if (section == "misc") {
-        if (key == "skipintro") w.skip_intro = flag();
-        else if (key == "windowedmode") w.windowed_mode = int(integer(0, 5));
-        else if (key == "disablecutsceneborders") w.cutscene_borders = !flag();
-        else if (key == "customuserfilesdirectoryingamedir") w.custom_user_directory = value;
-        else if (key == "writesettingstofile") w.write_settings_to_file = flag();
-        else if (key == "improvegamepadsupport") w.improve_gamepad = int(integer(0, 4));
-        else if (key == "leftstickdeadzone") w.left_stick_deadzone = real();
-        else if (key == "rightstickdeadzone") w.right_stick_deadzone = real();
-        else if (key == "fpslimit") w.fps_limit = int(integer(-2, 1000));
-        else if (key == "highfpscutscenes") w.high_fps_cutscenes = flag();
-        else if (key == "singlecoreaffinity") w.single_core_affinity = flag();
-        else if (key == "noopticaldrivefix") w.no_optical_drive_fix = flag();
-        else if (key == "raindropletsscale") w.rain_droplets_scale = real();
-        else throw std::runtime_error(origin + ": unknown key " + key);
-    } else if (section == "camera") {
-        if (key == "enable") w.camera = flag();
-        else if (key == "camerareturntimeout") w.camera_return_timeout = real();
-        else if (key == "camerareturnspeed") w.camera_return_speed = real();
-        else if (key == "sticklooksensitivity") w.stick_look_sensitivity = real();
-        else if (key == "mouselooksensitivity") w.mouse_look_sensitivity = real();
-        else if (key == "invertlook") w.invert_look = flag();
-        else if (key == "onlyallowhorizontalstickmovement") w.only_horizontal_stick = flag();
-        else throw std::runtime_error(origin + ": unknown key " + key);
-    } else if (section == "graphics") {
-        if (key == "consolegamma") w.console_gamma = flag();
-        else if (key == "hideaabug") w.hide_aa_bug = int(integer(0, 2));
-        else if (key == "radarmaskscale") w.radar_mask_scale = real();
-        else if (key == "radarmasklimit") w.radar_mask_limit = real();
-        else if (key == "smaa" && !flag()) {}
-        else if (key == "smaa") throw std::runtime_error(origin + ": SMAA is not part of this port");
-        else throw std::runtime_error(origin + ": unknown key " + key);
-    } else if (section == "nostrail") {
-        if (key == "fixnostraillength") w.fix_nos_trail = flag();
-        else if (key == "customnostraillength") w.custom_nos_trail_length = real();
-        else throw std::runtime_error(origin + ": unknown key " + key);
-    } else if (section == "language") {
-        if (key == "language") w.language = value;
-        else throw std::runtime_error(origin + ": unknown key " + key);
-    }
-}
-
-bool is_widescreen_section(const std::string& section) {
-    return section == "widescreen" || section == "main" || section == "misc" || section == "camera" || section == "graphics" || section == "nostrail" || section == "language";
-}
-
 void apply_setting(Config& config, const std::string& key, const std::string& value, const fs::path& base, const std::string& origin) {
     auto number_value = [&](unsigned long long limit) {
         try {
@@ -334,60 +223,24 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
 }
 
 void load_ini(const fs::path& file, Config& config, bool explicit_file) {
-    std::ifstream stream(file);
-    if (!stream) {
-        if (explicit_file) throw std::runtime_error("cannot read the configuration file " + file.string());
-        return;
-    }
-    config.config_file = file;
-    const fs::path base = file.parent_path();
-    std::string section, line;
-    unsigned number = 0;
-    while (std::getline(stream, line)) {
-        ++number;
-        line = trim(line);
-        if (line.empty() || line[0] == ';' || line[0] == '#') continue;
-        if (line.front() == '[' && line.back() == ']') {
-            section = lower(trim(line.substr(1, line.size() - 2)));
-            continue;
+    const auto read = read_ini(file, [&](const IniLine& line) {
+        std::string value = line.value;
+        if (is_widescreen_section(line.section)) { apply_widescreen_setting(config.widescreen, line.section, line.key, value_before_comment(value), line.origin); return; }
+        if (line.section == "detail") { apply_detail_setting(config.detail, line.key, value, line.origin); return; }
+        if (line.section == "speed") {
+            value = value_before_comment(value);
+            if (line.key == "native_calls") config.speed.native_calls = parse_bool(value, true);
+            else if (line.key == "predict") config.speed.predict = parse_bool(value, true);
+            else if (line.key == "lookups") config.speed.lookups = parse_bool(value, true);
+            else if (line.key == "enabled") { const bool on = parse_bool(value, true); config.speed.native_calls = config.speed.predict = config.speed.lookups = on; }
+            else throw std::runtime_error(line.origin + ": unknown key " + line.key);
+            return;
         }
-        const auto equals = line.find('=');
-        if (equals == std::string::npos) throw std::runtime_error(file.string() + ":" + std::to_string(number) + ": expected key=value");
-        const std::string key = lower(trim(line.substr(0, equals)));
-        std::string value = trim(line.substr(equals + 1));
-        if (is_widescreen_section(section)) {
-            value = trim(value.substr(0, value.find(';')));   // the mod's file puts a ; comment after the value
-            apply_widescreen_setting(config, section, key, value, file.string() + ":" + std::to_string(number));
-            continue;
-        }
-        if (section == "detail") {
-            const std::string origin = file.string() + ":" + std::to_string(number);
-            value = lower(trim(value.substr(0, value.find(';'))));
-            if (key == "world_detail") {
-                if (value == "original") config.detail.world = 0;
-                else if (value == "high") config.detail.world = 1;
-                else if (value == "max") config.detail.world = 2;
-                else throw std::runtime_error(origin + ": world_detail is original, high or max");
-            } else if (key == "car_detail") {
-                if (value == "original") config.detail.cars = false;
-                else if (value == "max") config.detail.cars = true;
-                else throw std::runtime_error(origin + ": car_detail is original or max");
-            } else throw std::runtime_error(origin + ": unknown key " + key);
-            continue;
-        }
-        if (section == "speed") {
-            const std::string origin = file.string() + ":" + std::to_string(number);
-            value = trim(value.substr(0, value.find(';')));
-            if (key == "native_calls") config.speed.native_calls = parse_bool(value, true);
-            else if (key == "predict") config.speed.predict = parse_bool(value, true);
-            else if (key == "lookups") config.speed.lookups = parse_bool(value, true);
-            else if (key == "enabled") { const bool on = parse_bool(value, true); config.speed.native_calls = config.speed.predict = config.speed.lookups = on; }
-            else throw std::runtime_error(origin + ": unknown key " + key);
-            continue;
-        }
-        if (!section.empty() && section != "launcher") continue;  // other sections belong to future components
-        apply_setting(config, key, value, base, file.string() + ":" + std::to_string(number));
-    }
+        if (!line.section.empty() && line.section != "launcher") return;  // other sections belong to future components
+        apply_setting(config, line.key, value, line.base, line.origin);
+    });
+    if (!read && explicit_file) throw std::runtime_error("cannot read the configuration file " + file.string());
+    if (read) config.config_file = file;
 }
 
 const char* usage_text =
@@ -478,7 +331,7 @@ Config parse_arguments(int argc, char** argv) {
     else load_ini(exe_directory() / "launcher.ini", config, false);
     // Command-line values win over the file; relative paths there are relative to the working directory.
     for (const auto& [key, value] : overrides) apply_setting(config, key, value, fs::current_path(), "command line");
-    for (const auto& [key, value] : widescreen_overrides) apply_widescreen_setting(config, "widescreen", key, value, "command line");
+    for (const auto& [key, value] : widescreen_overrides) apply_widescreen_setting(config.widescreen, "widescreen", key, value, "command line");
     if (no_speed) config.speed.native_calls = config.speed.predict = config.speed.lookups = false;
     return config;
 }

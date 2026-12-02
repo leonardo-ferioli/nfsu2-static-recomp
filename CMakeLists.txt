@@ -182,7 +182,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 4 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${FAST_DI
     add_custom_command(OUTPUT "${IMAGE_DATA_CPP}"
         COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_image.py" "${CMAKE_CURRENT_SOURCE_DIR}/generated/platform_image.inc" "${CMAKE_CURRENT_SOURCE_DIR}/export" "${IMAGE_DATA_CPP}"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_image.py" "${CMAKE_CURRENT_SOURCE_DIR}/generated/platform_image.inc" ${IMAGE_BLOCK_FILES} VERBATIM)
-    add_executable(nfsu2_launcher WIN32 launcher.cpp "${IMAGE_DATA_CPP}")
+    add_executable(nfsu2_launcher WIN32 launcher.cpp launcher_ini.cpp "${IMAGE_DATA_CPP}")
     target_include_directories(nfsu2_launcher PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     set_source_files_properties("${IMAGE_DATA_CPP}" PROPERTIES COMPILE_OPTIONS "-Wno-c23-extensions;-Wno-c++-extensions")
     target_link_libraries(nfsu2_launcher PRIVATE nfsu2_fast)
