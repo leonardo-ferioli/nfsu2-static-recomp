@@ -208,19 +208,29 @@ fs::path resolve_game_dir(const Config& config, const fs::path& program_dir, std
 }
 
 #ifdef _WIN32
-// Started from a console (cmd, PowerShell): the messages go there; started from the desktop there is none and they are only in the log.
-void attach_console() {
+// With the output redirected (a file or a pipe: the tests, `> file`): true, it stays there. Otherwise false: the caller sends what the layers print to
+// logs/console.log; started from a console (cmd, PowerShell) the usage, --info and the place of the logs are shown there first.
+bool attach_console() {
     HANDLE out = GetStdHandle(STD_ERROR_HANDLE);
-    if (!out || out == INVALID_HANDLE_VALUE || GetFileType(out) == FILE_TYPE_UNKNOWN) {
-        if (AttachConsole(ATTACH_PARENT_PROCESS)) {
-            FILE* stream;
-            freopen_s(&stream, "CONOUT$", "w", stdout);
-            freopen_s(&stream, "CONOUT$", "w", stderr);
-        }
+    if (out && out != INVALID_HANDLE_VALUE && GetFileType(out) != FILE_TYPE_UNKNOWN) return true;
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        FILE* stream;
+        freopen_s(&stream, "CONOUT$", "w", stdout);
+        freopen_s(&stream, "CONOUT$", "w", stderr);
     }
+    return false;
+}
+// stdout and stderr into a file: what the layers print there (the Direct3D 9 layer, the audio banks, NFSU2_FRAME_TRACE) is kept.
+void output_to_file(const fs::path& file) {
+    FILE* stream;
+    _wfreopen_s(&stream, file.wstring().c_str(), L"w", stdout);
+    _wfreopen_s(&stream, file.wstring().c_str(), L"a", stderr);
+    std::setvbuf(stdout, nullptr, _IOLBF, 4096);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
 }
 #else
-void attach_console() {}
+bool attach_console() { return true; }   // the terminal or the system log has them
+void output_to_file(const fs::path&) {}
 #endif
 
 std::string read_file(const fs::path& p) { std::ifstream f(p, std::ios::binary); std::ostringstream s; s << f.rdbuf(); return s.str(); }
@@ -244,7 +254,7 @@ std::string describe(const Config& config) {
 }
 
 int run(int argc, char** argv) {
-    attach_console();
+    const bool has_output = attach_console();
     const fs::path program_dir = program_directory();
     Config config;
     try {
@@ -263,7 +273,11 @@ int run(int argc, char** argv) {
     }
     if (config.log_dir.empty()) config.log_dir = program_dir / "logs";
     logger.open(config.log_dir, "nfsu2_launcher64.log", config.log_max_kb, config.log_keep);
-    logger.echo(true);
+    if (has_output) logger.echo(true);
+    else {   // the layers' messages (Direct3D 9, the audio banks, NFSU2_FRAME_TRACE) kept for the last run
+        std::cout << "registros: " << config.log_dir.string() << " (nfsu2_launcher64.log, console.log, native_trace.log)" << std::endl;
+        output_to_file(config.log_dir / "console.log");
+    }
     logger.info(std::string(version_text) + " starting");
     if (!config.config_file.empty()) logger.info("configuration: " + config.config_file.string());
     for (const auto& note : config.notes) logger.info(note);
