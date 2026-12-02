@@ -156,6 +156,15 @@ void apply_detail_setting(DetailSettings& detail, const std::string& key, const 
         if (value == "original") detail.cars = false;
         else if (value == "max") detail.cars = true;
         else throw std::runtime_error(origin + ": car_detail is original or max");
+    } else if (key == "streamer_lookahead") {   // seconds ahead of the car the track streamer also loads (0 = off; mods_detail.hpp)
+        try {
+            size_t used = 0;
+            const float seconds = std::stof(value, &used);
+            if (used != value.size() || !(seconds >= 0.0f && seconds <= 10.0f)) throw std::out_of_range("range");
+            detail.streamer_lookahead = seconds;
+        } catch (const std::exception&) {
+            throw std::runtime_error(origin + ": streamer_lookahead is a number of seconds from 0 to 10");
+        }
     } else throw std::runtime_error(origin + ": unknown key " + key);
 }
 

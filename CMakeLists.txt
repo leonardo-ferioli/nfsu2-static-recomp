@@ -338,6 +338,22 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
         add_executable(nfsu2_play64 play64.cpp)
         set_property(TARGET nfsu2_play64 PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")   # NUE's headers, not the in-tree copy
         target_link_libraries(nfsu2_play64 PRIVATE nfsu2_platform_nue nfsu2_audio_nue nfsu2_fast64)
+        # The 64-bit launcher (plan H6): NUE's portable entry point (nue_main), launcher.ini as the 32-bit launcher reads it (launcher_ini.cpp), and the
+        # guest image held in the program (tools/embed_image.py), so it needs neither SPEED2.EXE nor the export folder. Opens a window: not a ctest;
+        # tools/test_launcher64.py checks what it does without one.
+        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        set(IMAGE_DATA64_CPP "${CMAKE_BINARY_DIR}/image_data64.cpp")
+        file(GLOB IMAGE_BLOCK_FILES64 "${CMAKE_CURRENT_SOURCE_DIR}/export/memory_*.bin")
+        add_custom_command(OUTPUT "${IMAGE_DATA64_CPP}"
+            COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_image.py" "${CMAKE_CURRENT_SOURCE_DIR}/generated/platform_image.inc" "${CMAKE_CURRENT_SOURCE_DIR}/export" "${IMAGE_DATA64_CPP}"
+            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_image.py" "${CMAKE_CURRENT_SOURCE_DIR}/generated/platform_image.inc" ${IMAGE_BLOCK_FILES64} VERBATIM)
+        add_executable(nfsu2_launcher64 WIN32 launcher64.cpp launcher_ini.cpp "${IMAGE_DATA64_CPP}")
+        set_property(TARGET nfsu2_launcher64 PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")
+        set_source_files_properties("${IMAGE_DATA64_CPP}" PROPERTIES COMPILE_OPTIONS "-Wno-c23-extensions;-Wno-c++-extensions")
+        target_link_libraries(nfsu2_launcher64 PRIVATE nue::entry nfsu2_platform_nue nfsu2_audio_nue nfsu2_fast64)
+        if(TARGET Python3::Interpreter)
+            add_test(NAME launcher64_cli COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_launcher64.py" $<TARGET_FILE:nfsu2_launcher64> "${GAME_DIR}")
+        endif()
     endif()
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)

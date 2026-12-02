@@ -1,0 +1,413 @@
+// NFS Underground 2 - NUE: the 64-bit launcher (plan H6). One program for every 64-bit host: NUE's portable entry point (nue_main: WinMain on Windows,
+// SDL_main on Android, UIApplicationMain on iOS), NUE's window, input, audio device and nue_gfx with NUE's Direct3D 9 layer, and Platform64 + the Win32
+// layer running the translated game in the guest arena. Nothing here creates a window of the operating system or calls its graphics or audio API.
+//
+// The program holds the image of the supported SPEED2.EXE build (its sections, as data: image_data.cpp from tools/embed_image.py), so SPEED2.EXE is not
+// read; every block is checked against its SHA-256 before it is mapped. The game's own data (cars, tracks, sound...) is read from the game folder.
+// launcher.ini (next to the program, or --config) is the 32-bit launcher's file: the same [widescreen]/[MAIN]/[MISC]/... and [detail] sections
+// (launcher_ini.hpp); [launcher] keys that only the 32-bit launcher has are accepted and noted in the log.
+//
+// Threads: NUE, the window and the nue_gfx context are created on this thread, which then runs the guest's main thread: the game's message loop pumps NUE's
+// events (PeekMessage -> the Win32 layer -> the platform window) and every Direct3D 9 call reaches the layer here. The game's settings (its registry) are
+// kept in <game folder>/UserFiles/registry64.txt between runs; the logs go to <program folder>/logs (log_dir=).
+#include "platform64.hpp"
+#include "guest_arena.hpp"
+#include "image_blocks.hpp"
+#include "launcher_ini.hpp"
+#include "launcher_log.hpp"
+#include "win32_facade.hpp"
+#include "win32_facade_d3d9_nue.hpp"
+#include "mods_widescreen.hpp"
+#include "mods_detail.hpp"
+#include "platform/nue/nue_platform.hpp"
+#include "platform/services.hpp"
+#include "platform/audio/dsound_install.hpp"
+#include "platform/audio/host_sink.hpp"
+#include "platform/audio/nue/nue_sink.hpp"
+#include "nue/nue.h"
+#include "nue/entry.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
+// The guest image blocks held in the program (image_data.cpp, made by tools/embed_image.py).
+extern const nfsu2raw::EmbeddedImageBlock embedded_image_blocks[];
+extern const unsigned embedded_image_block_count;
+
+// (NUE exports NvOptimusEnablement and AmdPowerXpressRequestHighPerformance: on a laptop with two graphics processors the game runs on the fast one.)
+
+using namespace nfsu2raw;
+using namespace nfsu2raw::launcher_ini;
+namespace fs = std::filesystem;
+namespace pa = nfsu2::platform::audio;
+
+namespace {
+constexpr const char* version_text = "NFS Underground 2 - NUE launcher 0.1 (64-bit)";
+// Exit codes, as the 32-bit launcher's: 0 normal, 2 usage or configuration, 3 game folder, 4 verification, 5 run stopped.
+enum Exit { ok = 0, usage = 2, game_files = 3, verification = 4, stopped = 5 };
+
+const char* usage_text =
+    "Uso: nfsu2_launcher64 [opciones]\n"
+    "  --game-dir DIR       carpeta del juego (contiene GLOBAL, CARS, TRACKS...)\n"
+    "  --config FILE        archivo de configuracion (por defecto launcher.ini junto al programa)\n"
+    "  --log-dir DIR        carpeta de registros (por defecto logs junto al programa)\n"
+    "  --verify-only        comprueba la carpeta del juego y la imagen del programa, sin abrir ventana\n"
+    "  --info               muestra la identidad de la traduccion y termina\n"
+    "  --fps-limit N        limita los fotogramas por segundo (0 = sin limite; -1 = tasa del monitor; -2 = el doble; por defecto 60)\n"
+    "  --no-widescreen      desactiva el parche de pantalla ancha (resolucion original 640x480)\n"
+    "  --width N --height N resolucion de pantalla ancha; con estas opciones se usa siempre, aunque haya otra guardada\n"
+    "  --windowed           abre el juego en una ventana con borde (1280x720 salvo que se indique otra con --width/--height)\n"
+    "  --world-detail original|high|max   distancia de los modelos detallados del escenario ([detail] world_detail)\n"
+    "  --car-detail original|max          coches y ruedas siempre con su modelo detallado ([detail] car_detail)\n"
+    "  --streamer-lookahead SEGUNDOS      el cargador de la pista carga tambien lo que hay SEGUNDOS por delante del coche (0 = no; experimental)\n"
+    "  --no-trace           no escribe native_trace.log\n"
+    "  --max-instructions N detiene la ejecucion tras N instrucciones traducidas (diagnostico)\n"
+    "  --version, --help\n"
+    "Codigos de salida: 0 normal, 2 uso o configuracion, 3 carpeta del juego, 4 verificacion, 5 ejecucion detenida.\n";
+
+struct Config {
+    fs::path game_dir, log_dir, config_file;
+    unsigned log_max_kb = 1024, log_keep = 3;
+    uint64_t max_instructions = 0;   // 0: unlimited
+    bool trace = true, verify_only = false, info = false, help = false, version = false;
+    WidescreenSettings widescreen;
+    DetailSettings detail;
+    std::vector<std::string> notes;   // [launcher] keys of the 32-bit launcher that this one does not use (written to the log)
+};
+
+// A UTF-8 argument or ini value as a path (std::filesystem::path(std::string) would read it in the system's code page on Windows).
+fs::path utf8_path(const std::string& text) { return fs::path(std::u8string(text.begin(), text.end())); }
+
+void apply_setting(Config& config, const std::string& key, const std::string& value, const fs::path& base, const std::string& origin) {
+    auto number = [&](unsigned long long limit) {
+        try {
+            size_t used = 0;
+            const unsigned long long v = std::stoull(value, &used);
+            if (used != value.size() || v > limit) throw std::out_of_range("range");
+            return v;
+        } catch (const std::exception&) {
+            throw std::runtime_error(origin + ": invalid number for " + key);
+        }
+    };
+    auto path_value = [&] { const fs::path p = utf8_path(value); return fs::absolute(p.is_relative() ? base / p : p); };
+    if (key == "game_dir") config.game_dir = path_value();
+    else if (key == "log_dir") config.log_dir = path_value();
+    else if (key == "log_max_kb") config.log_max_kb = unsigned(number(1u << 20));
+    else if (key == "log_keep") config.log_keep = unsigned(number(20));
+    else if (key == "max_instructions") config.max_instructions = number(~0ull);
+    else if (key == "trace") config.trace = parse_bool(value, true);
+    else if (key == "fps_limit") {
+        try { config.widescreen.fps_limit = std::stoi(value); } catch (const std::exception&) { throw std::runtime_error(origin + ": invalid number for " + key); }
+        if (config.widescreen.fps_limit < -2 || config.widescreen.fps_limit > 1000) throw std::runtime_error(origin + ": invalid number for " + key);
+    }
+    // The 32-bit launcher's own switches (its Direct3D bridge, recorder, profiler, watchdog, SLEIGH, Windows' DirectSound): one launcher.ini serves both.
+    else if (key == "sleigh_spec" || key == "record_d3d9" || key == "win32_layer" || key == "record_frames" || key == "record_capture_every" ||
+             key == "record_start_frame" || key == "record_max_mb" || key == "watchdog_seconds" || key == "state_cache" || key == "vsync" || key == "profile" ||
+             key == "fps_log" || key == "audio" || key == "audio_latency_ms" || key == "audio_sample_rate" || key == "audio_spatial")
+        config.notes.push_back(origin + ": " + key + " is a setting of the 32-bit launcher; not used here");
+    else throw std::runtime_error(origin + ": unknown key " + key);
+}
+
+void load_ini(const fs::path& file, Config& config, bool explicit_file) {
+    const bool read = read_ini(file, [&](const IniLine& line) {
+        if (is_widescreen_section(line.section)) { apply_widescreen_setting(config.widescreen, line.section, line.key, value_before_comment(line.value), line.origin); return; }
+        if (line.section == "detail") { apply_detail_setting(config.detail, line.key, line.value, line.origin); return; }
+        if (line.section == "speed") { config.notes.push_back(line.origin + ": [speed] is a section of the 32-bit launcher; not used here"); return; }
+        if (!line.section.empty() && line.section != "launcher") return;   // other sections belong to future components
+        apply_setting(config, line.key, line.value, line.base, line.origin);
+    });
+    if (!read && explicit_file) throw std::runtime_error("cannot read the configuration file " + file.string());
+    if (read) config.config_file = file;
+}
+
+Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
+    Config config;
+    // Without a launcher.ini: scenery original (high cost about 10 fps in a race, and the late loading of the map is the game's own streamer), cars and tyres
+    // always detailed. A launcher.ini's [detail] replaces these.
+    config.detail.world = 0;
+    config.detail.cars = true;
+    fs::path ini_override;
+    std::map<std::string, std::string> overrides;
+    std::vector<std::pair<std::string, std::string>> widescreen_overrides, detail_overrides;
+    bool windowed_requested = false, given_size = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        auto value = [&]() -> std::string {
+            if (i + 1 >= argc) throw std::runtime_error("falta el valor de " + arg);
+            return argv[++i];
+        };
+        if (arg == "--help" || arg == "-h" || arg == "/?") config.help = true;
+        else if (arg == "--version") config.version = true;
+        else if (arg == "--verify-only") config.verify_only = true;
+        else if (arg == "--info") config.info = true;
+        else if (arg == "--no-trace") overrides["trace"] = "off";
+        else if (arg == "--config") ini_override = utf8_path(value());
+        else if (arg == "--game-dir") overrides["game_dir"] = value();
+        else if (arg == "--log-dir") overrides["log_dir"] = value();
+        else if (arg == "--max-instructions") overrides["max_instructions"] = value();
+        else if (arg == "--fps-limit") overrides["fps_limit"] = value();
+        else if (arg == "--world-detail") detail_overrides.emplace_back("world_detail", value());
+        else if (arg == "--car-detail") detail_overrides.emplace_back("car_detail", value());
+        else if (arg == "--streamer-lookahead") detail_overrides.emplace_back("streamer_lookahead", value());
+        else if (arg == "--no-widescreen") widescreen_overrides.emplace_back("enabled", "off");
+        else if (arg == "--width") { widescreen_overrides.emplace_back("width", value()); widescreen_overrides.emplace_back("force_resolution", "on"); given_size = true; }
+        else if (arg == "--height") { widescreen_overrides.emplace_back("height", value()); widescreen_overrides.emplace_back("force_resolution", "on"); given_size = true; }
+        else if (arg == "--windowed") windowed_requested = true;
+        else throw std::runtime_error("opcion desconocida: " + arg);
+    }
+    if (windowed_requested) {
+        widescreen_overrides.emplace_back("windowed", "2");
+        if (!given_size) {
+            widescreen_overrides.emplace_back("width", "1280");
+            widescreen_overrides.emplace_back("height", "720");
+            widescreen_overrides.emplace_back("force_resolution", "on");
+        }
+    }
+    if (!ini_override.empty()) load_ini(fs::absolute(ini_override), config, true);
+    else load_ini(program_dir / "launcher.ini", config, false);
+    // Command-line values win over the file; relative paths there are relative to the working directory.
+    for (const auto& [key, value] : overrides) apply_setting(config, key, value, fs::current_path(), "command line");
+    for (const auto& [key, value] : widescreen_overrides) apply_widescreen_setting(config.widescreen, "widescreen", key, value, "command line");
+    for (const auto& [key, value] : detail_overrides) apply_detail_setting(config.detail, key, value, "command line");
+    return config;
+}
+
+// The program's folder: NUE's "data" root (on Windows the folder of the executable; on Android/iOS the imported copy of the game's data).
+fs::path program_directory() {
+    char buffer[4096];
+    size_t size = 0;
+    if (nue_vfs_get_root_path("data", buffer, sizeof buffer, &size) == NUE_OK && size) return utf8_path(std::string(buffer, strnlen(buffer, sizeof buffer)));
+    return fs::current_path();
+}
+
+fs::path resolve_game_dir(const Config& config, const fs::path& program_dir, std::vector<std::string>& tried) {
+    std::vector<fs::path> candidates;
+    if (!config.game_dir.empty()) candidates.push_back(config.game_dir);
+    else {
+        candidates.push_back(program_dir);
+        candidates.push_back(fs::current_path());
+    }
+    for (const auto& c : candidates) {
+        tried.push_back(c.string());
+        std::error_code ec;
+        if (fs::is_directory(c / "GLOBAL", ec)) return fs::absolute(c);   // the game folder is recognised by its data folders
+    }
+    return {};
+}
+
+#ifdef _WIN32
+// Started from a console (cmd, PowerShell): the messages go there; started from the desktop there is none and they are only in the log.
+void attach_console() {
+    HANDLE out = GetStdHandle(STD_ERROR_HANDLE);
+    if (!out || out == INVALID_HANDLE_VALUE || GetFileType(out) == FILE_TYPE_UNKNOWN) {
+        if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+            FILE* stream;
+            freopen_s(&stream, "CONOUT$", "w", stdout);
+            freopen_s(&stream, "CONOUT$", "w", stderr);
+        }
+    }
+}
+#else
+void attach_console() {}
+#endif
+
+std::string read_file(const fs::path& p) { std::ifstream f(p, std::ios::binary); std::ostringstream s; s << f.rdbuf(); return s.str(); }
+
+launcher_log::Log logger;
+
+// A failure: in the log and, through its echo, on the console. (A message box needs a NUE dialog API: until then a start from the desktop leaves the
+// reason in the log.)
+void report_failure(const std::string& text) { logger.error(text); }
+
+// What the settings come to, for the log (and the tests, which read it without opening the window).
+std::string describe(const Config& config) {
+    static const char* const world[] = {"original", "high", "max"};
+    const WidescreenSettings& w = config.widescreen;
+    std::ostringstream text;
+    text << "settings: scenery " << world[config.detail.world < 0 || config.detail.world > 2 ? 0 : config.detail.world]
+         << ", cars " << (config.detail.cars ? "max" : "original") << ", streamer look-ahead " << config.detail.streamer_lookahead << " s"
+         << ", widescreen " << (w.enabled ? "on" : "off") << ", fps limit " << w.fps_limit << ", window mode " << w.windowed_mode
+         << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off");
+    return text.str();
+}
+
+int run(int argc, char** argv) {
+    attach_console();
+    const fs::path program_dir = program_directory();
+    Config config;
+    try {
+        config = parse_arguments(argc, argv, program_dir);
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << "\n" << usage_text;
+        return Exit::usage;
+    }
+    if (config.help) { std::cout << version_text << "\n" << usage_text; return Exit::ok; }
+    if (config.version) { std::cout << version_text << "\n"; return Exit::ok; }
+    if (config.info) {
+        std::cout << version_text << "\nSupported SPEED2.EXE SHA-256: " << input_sha256 << "\nTranslated x86 instructions: " << instruction_count
+                  << "\nIdentified functions: " << function_count << "\nGuest image blocks held in the program: " << embedded_image_block_count
+                  << "\nOriginal x86 execution fallback: none\n";
+        return Exit::ok;
+    }
+    if (config.log_dir.empty()) config.log_dir = program_dir / "logs";
+    logger.open(config.log_dir, "nfsu2_launcher64.log", config.log_max_kb, config.log_keep);
+    logger.echo(true);
+    logger.info(std::string(version_text) + " starting");
+    if (!config.config_file.empty()) logger.info("configuration: " + config.config_file.string());
+    for (const auto& note : config.notes) logger.info(note);
+    logger.info(describe(config));
+
+    std::vector<std::string> tried;
+    const fs::path game = resolve_game_dir(config, program_dir, tried);
+    if (game.empty()) {
+        std::string text = "No se encuentra la carpeta del juego (la que contiene GLOBAL, CARS, TRACKS...). Carpetas probadas:";
+        for (const auto& t : tried) text += "\n  " + t;
+        text += "\nIndique la carpeta del juego con --game-dir o game_dir= en launcher.ini.";
+        report_failure(text);
+        return Exit::game_files;
+    }
+    logger.info("game directory: " + game.string());
+    std::vector<std::string> missing;
+    for (const char* directory : {"GLOBAL", "FRONTEND", "CARS", "TRACKS", "SOUND", "LANGUAGES"}) {
+        std::error_code ec;
+        if (!fs::is_directory(game / directory, ec)) missing.push_back(directory);
+    }
+    if (!missing.empty()) {
+        std::string text = "Faltan carpetas de datos del juego en " + game.string() + ":";
+        for (const auto& m : missing) text += "\n  " + m;
+        report_failure(text);
+        return Exit::game_files;
+    }
+
+    const char* arena_error = nullptr;
+    auto arena = nfsu2::guest::create_arena(nfsu2::guest::arena_config_from_environment(), &arena_error);
+    if (!arena) { report_failure(std::string("guest arena: ") + (arena_error ? arena_error : "?")); return Exit::verification; }
+
+    if (config.verify_only) {
+        try {
+            Cpu c;
+            Platform64 p(c, Platform64::Embedded{embedded_image_blocks, embedded_image_block_count}, game);
+            logger.info("guest image held in the program: every block verified");
+            logger.info("verification passed");
+            return Exit::ok;
+        } catch (const std::exception& e) {
+            report_failure(std::string("verification failed: ") + e.what());
+            return Exit::verification;
+        }
+    }
+
+    int status = Exit::ok;
+    // The window, its displays and input: NUE's, through the platform API the Win32 layer and the mods listen to. The game and the widescreen fix choose
+    // its mode and size; it starts as a 1280x720 window.
+    auto services = nfsu2::platform::nue_backend::make_services();
+    if (services.window->create("Need for Speed Underground 2", 1280, 720, nfsu2::platform::WindowMode::windowed, 0) != nfsu2::platform::Status::ok) {
+        report_failure(std::string("the NUE window could not be created: ") + nue_get_last_error_message());
+        return Exit::stopped;
+    }
+    nfsu2::platform::set_services({services.display.get(), services.window.get()});
+    // nue_gfx on that window: bgfx on the platform's renderer, with the handle counts the Direct3D 9 layer needs for a race of this game.
+    nue_gfx_desc gd;
+    NUE_STRUCT_INIT(&gd);
+    gd.window = nfsu2::platform::nue_backend::nue_window_of(*services.window);
+    gd.renderer = NUE_RENDERER_AUTO;
+    // The game asks for 16x anisotropic filtering on most draws. Without this flag bgfx resets every anisotropic sampler to 1x (on Direct3D 11:
+    // MaxAnisotropy 1): far and grazing surfaces (road, map, traffic) blur, and the sharp top mip level only shows close to the camera.
+    gd.flags = NUE_GFX_MAXANISOTROPY;
+    gd.max_texture_handles = 16384; gd.max_buffer_handles = 16384; gd.max_framebuffer_handles = 1024;
+    gd.transient_vertex_mb = 64; gd.transient_index_mb = 16;
+    gd.shader_cache_dir = "cache:shaders/d3d9";
+    nue_gfx gfx = nullptr;
+    if (nue_gfx_create(&gd, &gfx) != NUE_OK || !gfx) {
+        report_failure(std::string("nue_gfx_create: ") + nue_get_last_error_message());
+        nfsu2::platform::set_services({});
+        return Exit::stopped;
+    }
+    // The backbuffer follows the window: the Win32 layer turns the game's window into full screen or another size after this point, and NUE's pixel-size
+    // events reach nue_gfx only through its watcher (the Direct3D 9 layer letterboxes into the size nue_gfx reports).
+    nue_gfx_set_auto_events(gfx, NUE_TRUE);
+    nue_gfx_native native;
+    NUE_STRUCT_INIT(&native);
+    nue_gfx_get_native(gfx, &native);
+    logger.info("NUE window and nue_gfx ready (renderer " + std::to_string(int(native.renderer)) + ")");
+
+    const auto say = [](const std::string& text) { logger.info(text); };
+    try {
+        Cpu c;
+        Platform64 p(c, Platform64::Embedded{embedded_image_blocks, embedded_image_block_count}, game);
+        logger.info("guest image held in the program: every block verified");
+        std::string error;
+        auto options = parse_win32_layer("all", error);
+        options.window = services.window.get();
+        options.display = services.display.get();
+        options.d3d9_device = d3d9_device_on_nue_gfx(gfx);
+        const fs::path settings_dir = game / "UserFiles", registry_file = settings_dir / "registry64.txt";
+        if (fs::exists(registry_file)) options.registry_text = read_file(registry_file);
+        Win32Facade facade(p, options, services.input.get());
+
+        // DirectSound on NUE's audio device (NUE is already running: the sink does not start it again); no device -> a silent real-time output.
+        pa::register_nue_host_sink(false);
+        pa::HostSink chosen = pa::HostSink::null;
+        std::string note;
+        pa::AudioSettings audio;
+        audio.enabled = true;
+        audio.sink_factory = pa::make_host_sink_factory(pa::HostSink::nue, chosen, note, say);
+        say(std::string("audio output: ") + pa::host_sink_name(chosen) + (note.empty() ? "" : " (" + note + ")"));
+        const pa::GuestHandles handles{[&](uint32_t h) { facade.set_event(h); }, [&](uint32_t h) { return facade.is_window(h); }};
+        std::string why;
+        if (!pa::install_dsound(p, audio, say, why, &handles)) say("DirectSound not installed: " + why);
+
+        // The mods with the launcher.ini settings. The game's saves and settings go to UserFiles in the game folder: this host has no shell folders.
+        if (config.widescreen.custom_user_directory.empty() || config.widescreen.custom_user_directory == "0") config.widescreen.custom_user_directory = "UserFiles";
+        say(install_widescreen(config.widescreen));
+        say(install_detail(config.detail));
+
+        const fs::path trace = config.trace ? config.log_dir / "native_trace.log" : fs::path();
+        say("Platform64: " + facade.installed_report());
+        say("starting the translated entry point");
+        try {
+            p.run(config.max_instructions ? config.max_instructions : ~0ull, trace);
+            say("the translated program returned normally");
+        } catch (const std::exception& e) {
+            say(std::string("STOP ") + e.what() + " (instructions=" + std::to_string(c.instructions) + ")");
+            // ExitProcess is how the game ends: a stop for any other reason is a failure.
+            if (std::string(e.what()).find("ExitProcess") == std::string::npos) status = Exit::stopped;
+        }
+        std::error_code ec;
+        fs::create_directories(settings_dir, ec);
+        std::ofstream(registry_file, std::ios::binary) << facade.registry_text();
+        pa::shutdown_dsound(say);
+    } catch (const std::exception& e) {
+        report_failure(std::string("the 64-bit host stopped: ") + e.what());
+        status = Exit::stopped;
+    }
+    arena.reset();
+    nfsu2::platform::set_services({});
+    nue_gfx_destroy(gfx);
+    services = {};
+    return status;
+}
+}  // namespace
+
+int nue_main(int argc, char** argv) {
+    nue_init_desc init;
+    NUE_STRUCT_INIT(&init);
+    init.api_version = NUE_API_VERSION;
+    init.app_name = "Need for Speed Underground 2"; init.app_id = "nfsu2-port"; init.org_name = "NUE";
+    init.log_level = NUE_LOG_INFO;
+    if (!NUE_SUCCEEDED(nue_init(&init))) { std::cerr << "nue_init: " << nue_get_last_error_message() << "\n"; return 1; }
+    const int status = run(argc, argv);
+    nue_shutdown();
+    return status;
+}

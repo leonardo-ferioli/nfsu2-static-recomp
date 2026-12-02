@@ -310,7 +310,7 @@ uint32_t Platform64::call_guest_words(uint32_t address,uint32_t ecx,uint32_t edx
 }
 
 void Platform64::run(uint64_t budget,const std::filesystem::path& log){
-    trace_.open(log);if(!trace_)throw Fault("cannot create the platform trace");
+    if(!log.empty()){trace_.open(log);if(!trace_)throw Fault("cannot create the platform trace");}   // empty: no trace (the launcher's trace=off)
     trace_<<"entry="<<hex(main_.pc)<<'\n';
     try{
         execute(main_,return_sentinel,budget);
