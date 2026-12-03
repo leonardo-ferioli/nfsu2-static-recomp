@@ -17,6 +17,7 @@ rebuilt), one variant of every texture per kind of GPU:
 The engine picks the variant of the device it runs on (nue_pack_variant_for_caps) and falls back to the others, so one pack serves all of them.
 
 --platform picks the variants for a family of devices instead of all of them (a build ships one family, so the others only cost disk space):
+    mali     astc           Mali GPUs only (MediaTek Dimensity/Helio, Samsung Exynos, Google Tensor; ASTC LDR is the format they sample natively)
     android  astc,etc2      ARM phones and tablets: Mali (MediaTek Dimensity/Helio, Samsung Exynos, Google Tensor), Adreno (Qualcomm), PowerVR
     apple    astc,pvrtc     iPhone / iPad
     pc       bc             Windows, Linux, Macs
@@ -40,7 +41,7 @@ from pathlib import Path
 
 EXTENSIONS = {".bun", ".lzc", ".bin"}
 SKIP_DIRS = {"userfiles"}
-PLATFORMS = {"android": "astc,etc2", "apple": "astc,pvrtc", "pc": "bc", "all": "bc,astc,etc2,pvrtc,rgba8"}
+PLATFORMS = {"mali": "astc", "android": "astc,etc2", "apple": "astc,pvrtc", "pc": "bc", "all": "bc,astc,etc2,pvrtc,rgba8"}
 QUALITIES = ("fastest", "fast", "normal", "high", "best")
 
 
