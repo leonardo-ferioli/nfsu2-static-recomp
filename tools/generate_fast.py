@@ -932,6 +932,9 @@ def main():
                              "stack in Cpu::regs (x87v.hpp), arithmetic in double (fast; exact for 24- and 53-bit precision control except for "
                              "extended-only values) or in exact 80-bit software floating point. pcode: the SLEIGH stack model (slow, any host; "
                              "the reference). Default: host on x86 hosts, double on aarch64")
+    parser.add_argument("--export-only", action="store_true",
+                        help="check the exported image blocks against generated/platform_image.inc instead of against binaries/SPEED2.EXE and data/text.bin "
+                             "(CI and machines without the game)")
     parser.add_argument("--source-root", default=None,
                         help="folder holding binaries/SPEED2.EXE and data/text.bin (default: the parent of raw_recomp; a git worktree passes the main one)")
     parser.add_argument("--predict", type=int, default=None, metavar="N",
@@ -976,13 +979,25 @@ def main():
     span = max(r["offset"] + r["size"] for r in manifest["registers"])
     if span > 0x2400:
         raise ValueError(f"guest registers end at {span:#x}, beyond guest_register_span (runtime.hpp)")
-    source_root = Path(args.source_root) if args.source_root else ROOT.parent
-    original = source_root / "binaries/SPEED2.EXE"
-    actual = hashlib.sha256(original.read_bytes()).hexdigest()
-    if actual.lower() != manifest["input_sha256"].lower():
-        raise ValueError("Ghidra program SHA-256 does not match the source binary")
-    if (export / "memory_401000.bin").read_bytes() != (source_root / "data/text.bin").read_bytes():
-        raise ValueError("Ghidra .text has been patched: export the original instruction stream")
+    if args.export_only:
+        # CI and machines without the game: the exported image blocks are checked against the SHA-256 the platform verifies at run time
+        # (generated/platform_image.inc, written from the original SPEED2.EXE by tools/platform_metadata.py) instead of against SPEED2.EXE itself.
+        table = re.findall(r'\{0x([0-9a-f]+),\s*(\d+),\s*"([^"]+)",\s*"([0-9a-f]{64})"\}', (ROOT / "generated/platform_image.inc").read_text())
+        if not table:
+            raise ValueError("no image blocks in generated/platform_image.inc")
+        for _, size, name, digest in table:
+            data = (export / name).read_bytes()
+            if len(data) != int(size) or hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError(f"export/{name} is not the image block the platform expects (size or SHA-256)")
+        actual = manifest["input_sha256"].lower()   # the build the export was made from (the same value SPEED2.EXE's check would give)
+    else:
+        source_root = Path(args.source_root) if args.source_root else ROOT.parent
+        original = source_root / "binaries/SPEED2.EXE"
+        actual = hashlib.sha256(original.read_bytes()).hexdigest()
+        if actual.lower() != manifest["input_sha256"].lower():
+            raise ValueError("Ghidra program SHA-256 does not match the source binary")
+        if (export / "memory_401000.bin").read_bytes() != (source_root / "data/text.bin").read_bytes():
+            raise ValueError("Ghidra .text has been patched: export the original instruction stream")
     global TEXT, X87_PASSTHROUGH, TAIL_CALLS
     TEXT = (export / "memory_401000.bin").read_bytes()
     X87_PASSTHROUGH = X87_MODE == "host"
