@@ -1,0 +1,141 @@
+# The game's files through NUE's file system and from `.nuepack` packages
+
+First step towards an application that rebuilds itself from packaged, compressed files (Android first): the 64-bit port reads the game's resource files
+through NUE's virtual file system, and a `.nuepack` made from a game file can stand in for that file.
+
+Code: `platform/nue/nue_storage.{hpp,cpp}` (the file system), `platform/nue/nue_pack_storage.{hpp,cpp}` (the packages), tests `platform/nue/nue_storage_tests.cpp`
+(ctest `nue_storage`, synthetic files, no game data) and `platform/nue/nue_pack_real_tests.cpp` (ctest `nue_pack_real` when `-DNFSU2_NUEPACK_DIR=<packages>` is given).
+Packages are made with `tools/make_nuepack.py` (branch `nuepack-mali`); they are game data and live outside the repository.
+
+## 1. How the game reads its files (verified)
+
+The translated game opens and reads its `.BUN/.LZC/.BIN` with `CreateFileA / ReadFile / SetFilePointer / GetFileSize`; the Win32 facade serves them with
+`legacy_win32`'s `FileSystem`, which works on a `platform::Storage` (`platform/storage.hpp`: roots, case-insensitive names, handles with position, `read_at`,
+`stat`, `list`...). `Win32Facade::Impl::make_game_storage` mounted the game folder as root `data` on `platform::stdlib::make_storage()` (std::filesystem), and the
+guest's drive `C:` and current directory are that root. The port never sees the container: the game parses the `.BUN` itself, decompresses JDLZ itself and
+creates its Direct3D textures with `CreateTexture` + `Lock/Unlock` of DXT blocks.
+
+So the seam is the `Storage`: replacing it changes where the bytes come from and nothing else. `Win32LayerOptions::storage_factory` (new) lets a host give the
+facade its own `Storage`; the facade still mounts the game folder as `data` on it. Empty = std::filesystem as before (the 32-bit Windows host does not use it).
+
+## 2. `NueStorage`: the game's files through `nue_vfs_*` / `nue_file_*`
+
+`nue_backend::make_nue_storage()`. Same paths as the port's (`data:GLOBAL/GLOBALA.BUN`, `\` accepted, case-insensitive per segment), same statuses (checked
+against the std storage by a scripted differential test: reads, seeks, `read_at`, listings, stat, create/exclusive/append/truncate, rename/remove of files and
+folders, missing paths, roots, threads reading one handle with `read_at`).
+
+* NUE's VFS is process wide and has a `data` root of its own (the program's folder, or the imported game data on a phone). The game's folder is therefore **not**
+  mounted on that root: every root of this storage is mounted under a private name (`nfsu2-<instance>-<root>`) and paths are rewritten on the way in. Two storages
+  never see each other's mounts and the launcher's own lookups are untouched.
+* A host whose game data already is a NUE root (Android: the imported copy or an OBB) says so with `use_nue_root("data", "data")` and nothing is mounted.
+* Differences from std that were closed on purpose: a file opened with `create` does not create missing folders (CreateFile does not); a mount of a missing folder
+  fails; reading at the end of a file is `ok` with 0 bytes.
+* Native paths (`C:\...`) pass through untouched.
+
+Wired in `nfsu2_launcher64` (default; `--file-backend std` or `file_backend=std` in `[launcher]` goes back to std::filesystem) and in the headless boot of
+`speed_raw/speed_fast64 --boot64` (`NFSU2_BOOT64_FILES=nue`).
+
+## 3. `PackStorage`: a package stands in for a game file
+
+`nue_backend::make_pack_storage(inner, options)` wraps any `Storage` (normally `NueStorage`). `options.package_root` is a folder with the game's layout where each
+resource file `X` may have `X.nuepack` (`TRACKS/STREAML4RA.BUN.nuepack`). The package folder is mounted read-only under a private NUE root and listed once, so
+a package can be inside a NUE mount (OBB, assets) as well as a plain folder.
+
+| what the game does | what happens |
+|---|---|
+| opens a file for reading that has a package | policy decides: `loose_first` (default): the inner storage's file if it exists, the package otherwise; `pack_first`: the package |
+| opens it for write / create / truncate / append | always the inner storage (packages are read-only) |
+| opens a file with no package (the 63 `VINYLS.BIN`, `ps_active.bin`, saves...) | the inner storage, untouched |
+| `stat`, `list` of a folder that only the packages have | synthesised from the package names (a phone whose game folder holds nothing but packages) |
+| `stat` of a packaged file | size from the container (`nue_asset_container_info.content_size`) without rebuilding, except `.LZC` (see below) |
+
+What a package yields (`nue_pack_open_file` + `nue_pack_export_container` + `nue_asset_container_write` with the pack's codec):
+
+* **`.BUN` and `.BIN`: the original bytes**, rebuilt from the `source` variant (NUE verifies this on all 70 files of its own test; `nue_pack_real_tests` on ours).
+* **`.LZC`: not the original stream.** The game's `.LZC` is the `.BUN` compressed with JDLZ; the package keeps the decoded content and the storage compresses it
+  again with NUE's encoder. The stream differs from the original (a different, valid JDLZ stream: `GlobalB.lzc` is 5 145 778 B originally, 5 113 759 B rebuilt) and
+  decodes to exactly the same content, which the game decompresses itself. There are three `.LZC` files in the game. If byte identity ever matters, the package
+  would have to keep the original compressed bytes (see section 6).
+* Six `.bin` files that are not resource containers have no package (`ps_active.bin`, `vs_active.bin`, `Support/ereg.bin`, `CarHeadersMemoryFile.bin`,
+  `GlobalMemoryFile.bin`, `InGameMemoryFile.bin`): they fall through to the inner storage like any file without one.
+
+Cost (section 4 has the measured numbers): a file is rebuilt whole, in memory, when it is first read, and kept in an LRU cache with a byte budget
+(`cache_bytes`, default 256 MB; `--pack-cache-mb`). A file that is open is never evicted from under its reader (handles hold the bytes); a file bigger than the
+budget is rebuilt on every open. Concurrent opens of one file rebuild it once.
+
+Options of `nfsu2_launcher64` (also in `[launcher]` of launcher.ini): `--pack-dir DIR` (`pack_dir`), `--pack-policy loose|pack` (`pack_policy`),
+`--pack-cache-mb N` (`pack_cache_mb`), `--file-backend nue|std` (`file_backend`). `--verify-only --pack-dir DIR` checks that the folder is readable.
+Boot test: `NFSU2_BOOT64_PACKS=<dir>`, `NFSU2_BOOT64_PACK_POLICY=pack|loose`, `NFSU2_BOOT64_PACK_CACHE_MB`.
+
+## 4. Measured (Windows x64, Release, the user's game folder and the packages of `tools/make_nuepack.py --platform mali`)
+
+`nue_pack_real_tests <game> <packages> --all` compares every packaged game file with its loose original: **768 packages; 721 rebuild and match** (`.BUN`/`.BIN`:
+SHA-256 of the bytes equal; the 3 `.LZC`: SHA-256 of the decoded content equal), 749.9 MB of game files rebuilt in 32.8 s in total (about 23 MB/s with a cold disk,
+the first run; about 100 MB/s warm). Nothing differs. **47 packages cannot be rebuilt by NUE today** and are served from the loose file (they are not a mismatch,
+the exporter refuses them: `NUE_ERR_CORRUPT: nuepack: texture '...' has no place in the rebuilt container`): the 31 `CARS/*/TEXTURES.BIN`, `GLOBAL/DYNTEX.BIN`,
+`FRONTEND/LOC4DYNTEX.BIN`, `LanguageTextures.bin`, `HUD_CustomTextures_00..10.bin`, `MAGAZINES_STREAMING_HIGH/LOW.bin`. `nue_pack.exe export` fails the same way, so it is
+NUE's rebuild of texture packs with a layout the tests did not cover, not this adapter (reported to the nue-assets owner).
+
+Cost of one rebuild, each in a fresh process (`--measure REL`; time = open + rebuild + copy to the caller; the process' peak includes the 120 MB copy the test holds):
+
+| file | size | time | peak memory of the process |
+|---|---|---|---|
+| `TRACKS/STREAML4RD.BUN` (the biggest) | 120.6 MB | 1.18 s | 464 MB (baseline 22 MB) |
+| `GLOBAL/GLOBALB.BUN` | 8.0 MB | 0.04 s | 48 MB |
+| `GLOBAL/GlobalB.lzc` (compressed again) | 5.1 MB | 0.27 s | 48 MB |
+| `CARS/240SX/GEOMETRY.BIN` | 7.7 MB | 0.08 s | 44 MB |
+
+A rebuild holds about 2.7 times the file at its peak (the pack read, the container's payloads, the output) and keeps 1 time afterwards (the cache). Compressing again
+costs about 5 times a plain rebuild (JDLZ encoder). The first read of a track's streaming file therefore costs about a second and 120 MB for as long as it stays cached
+(`--pack-cache-mb`); a phone should set the budget to what it can spare, and the biggest files (streaming BUNs) are the first thing to replace by reading ranges instead of
+rebuilding whole files (section 6).
+
+
+## 5. How the `astc` variant would reach the GPU (design; nothing of this is built yet)
+
+Today (checked in `third_party/nue-engine/src/legacy/d3d9/src/layer/layer_resources.cpp` and `formats.cpp`): `create_texture` picks the GPU format once with
+`gpu_format_for(info, caps)` and creates every mip level up front; the game then fills levels with `LockRect/UnlockRect` of DXT blocks. A GPU without BC
+(every Mali) gets `RGBA8`, DXT decoded on the CPU at each Unlock: 8 times the memory of DXT1 and 4 times that of DXT3/5. `nue_texture` is not used by the layer;
+NUE has the seam for it (`nue_tex_d3d9_texture_create / _convert_level / _level_gpu_size`, `docs/TEXTURE.md` section 9; `docs/GFX_D3D9_SEAM.md`), unconnected.
+
+Two levels, in this order. Both are changes in NUE's Direct3D 9 layer (owners: nue-d3d9, with nue-texture), not in this repository.
+
+**Level A, no packages: DXT to ASTC at Unlock.** `CreateTexture` asks `nue_tex_d3d9_texture_create` for the plan with the device's caps (`nue_gfx_get_tex_caps`):
+on Mali the GPU format is ASTC 4x4 (8 bits per pixel: the same as DXT3/5, twice DXT1, a quarter of RGBA8), and `UnlockRect` of a level calls
+`nue_tex_d3d9_convert_level` (DXT blocks in, ASTC blocks out) instead of `decode_dxt`. This alone removes the 4 to 8 times and needs nothing from the port. Its cost
+is the transcoding time at every Unlock (the game unlocks thousands of levels while a track streams in): to be measured on a phone, and the reason for level B.
+
+**Level B, with packages: precomputed ASTC by content.** The pack's entries carry `sha256` and `crc32` of the raw bytes of each texture (all its mip levels
+back to back, largest first) and one entry per variant. The layer cannot know the game's texture names (it only sees `CreateTexture(w, h, levels, format)` and
+`Lock/Unlock`), but it does see the bytes: once every level of a DXT texture has been unlocked (the game fills a texture's levels one after the other, with no
+draw in between), the chain's hash is looked up in the mounted packs; a hit hands the `astc` entry's levels to the GPU (`upload` of ready blocks, no transcoding,
+and the best quality the offline encoder gave), a miss falls back to level A. The hash of ~10 MB of textures per second of streaming is cheap next to the
+decode it replaces (use CRC-32 first, SHA-256 to confirm).
+
+What NUE needs, in order of importance (to be requested from the owners; nothing is edited here):
+
+1. **nue-d3d9**: connect `nue_tex_d3d9_*` at CreateTexture / UnlockRect / UpdateTexture / destroy (the patch is described in `docs/TEXTURE.md` section 9), with
+   the texture's GPU format chosen from `nue_gfx_get_tex_caps`; and a hook to ask "give me ready GPU data for this level chain" (below).
+2. **nue-assets**: an index by content in a pack reader, `nue_pack_entry_find_by_hash(pack, sha256_or_crc32, variant)` (the reader has a sorted index by name hash
+   only), and `nue_pack_set_*`/a registry that holds all packs of a mount so one lookup searches 768 packages (a combined hash index written into
+   `nuepack_manifest.json` or a `.nuepackindex` file next to the packages would avoid opening them all at start-up).
+3. **nue-texture**: `nue_tex_d3d9_convert_level` DXT1/DXT3/DXT5 to ASTC 4x4 (and BC4/BC5 and the uncompressed formats the game uses) fast enough for streaming, with
+   a note of the measured MB/s on aarch64.
+4. **this repository** (once 1 to 3 exist): hand the packs to the layer. `PackStorage` already owns the mounted package folder; it would expose its pack list
+   (or the hash index) to the Direct3D 9 host hook (`Win32LayerOptions::d3d9_device`), and the launcher passes `--pack-dir` to both.
+
+Decision to take before level B: ASTC 4x4 variant data is stored per texture chain, so a hit needs the exact same chain (the same mip count and level sizes as the
+file's). Textures that the game creates with fewer levels than the file's chain (or that it regenerates) simply miss and go through level A.
+
+## 6. Open points
+
+* Whole-file rebuilding is the simple way to serve the original bytes. A streaming BUN is read in sections by the game: a ranged rebuild (the pack knows every node's
+  offset and size in the container) or a plain `read_at` over the pack's stored payloads would not need the 2.7 times peak. It needs an API in NUE
+  (`nue_pack_export_range(pack, offset, size, out)`); until then the cache budget bounds it.
+* 47 packages (above) cannot be rebuilt; the storage serves the loose file for them (counted in `PackStats::failures`).
+* `.LZC` byte identity (three files) needs either the original compressed bytes in the package or a JDLZ encoder that reproduces EA's output; neither exists. Not
+  needed while the game decompresses the stream itself.
+* `list` reports size 0 for a packaged file that is not in the inner storage and not rebuilt yet (rebuilding every file of a folder to answer a listing would cost
+  seconds); `stat` and handles report the real size.
+* Android: the launcher still demands the game folders (`GLOBAL`, `CARS`...) to exist as real folders; with `use_nue_root` and the synthesised folders of
+  `PackStorage` that check can go once the Android entry point exists (the integration session's work).
