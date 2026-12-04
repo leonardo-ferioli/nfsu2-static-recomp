@@ -1,0 +1,44 @@
+# The 64-bit port on hosts other than Windows (plan H3: the core without windows.h; H7 Linux, H8 Android). Builds only: no game data on the runners,
+# so nothing that runs the game is tested here. The translated code is generated on the runner (generated_fast64 is not tracked: 400 MB of source) from
+# the exported image, checked against generated/platform_image.inc (generate_fast.py --export-only).
+name: port64
+
+on:
+  push:
+    branches: [integrate-port]
+  workflow_dispatch:
+
+jobs:
+  linux-x64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld ninja-build python3 libasound2-dev libpulse-dev libpipewire-0.3-dev libx11-dev libxext-dev libxcursor-dev \
+            libxi-dev libxrandr-dev libxss-dev libxfixes-dev libxtst-dev libwayland-dev libxkbcommon-dev libdbus-1-dev libudev-dev libgl1-mesa-dev libegl1-mesa-dev
+          clang++ --version
+      - name: Generate the translated code (x86_64)
+        run: python3 tools/generate_fast.py --host x86_64 --export-only --out generated_fast64
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld
+      # -k 0: every unit that fails is reported in one run, not only the first.
+      - name: Build the core and the launcher
+        run: |
+          set -o pipefail
+          cmake --build build --target guest_arena_tests nfsu2_fast64 speed_fast64 nfsu2_launcher64 -- -k 0 2>&1 | tee build.log
+      - name: Tests that need no game data
+        run: |
+          ./build/guest_arena_tests
+          ./build/nfsu2_launcher64 --info
+      - name: Build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64-build-log
+          path: build.log
+          if-no-files-found: ignore
