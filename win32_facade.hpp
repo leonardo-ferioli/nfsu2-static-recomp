@@ -15,7 +15,7 @@
 #include <memory>
 #include <string>
 
-namespace nfsu2::platform { class Input; class Window; class Display; }
+namespace nfsu2::platform { class Input; class Window; class Display; class Storage; }
 namespace nue::gpu { class Gpu; }
 namespace nue::d3d9 { class GfxDevice; struct LayerOptions; }   // NUE's Direct3D 9 layer on a nue_gfx context (nue_legacy/d3d9_gfx.hpp)
 
@@ -51,6 +51,10 @@ struct Win32LayerOptions {
     // Present, Reset) and Present goes through nue_gfx_present. It is called on the thread that runs the guest's main thread, the one that created the nue_gfx context,
     // with the layer options the facade wants; it wins over d3d9_gpu. Empty: d3d9_gpu or the null GPU, as before.
     std::function<std::unique_ptr<nue::d3d9::GfxDevice>(uint32_t hwnd, uint32_t width, uint32_t height, const nue::d3d9::LayerOptions& options, std::string& error)> d3d9_device;
+    // The file storage the files group works on (a host without a real Windows; the 32-bit Windows host's files are the real ones). Empty: the std::filesystem storage. A host
+    // that serves the game's files its own way (NUE's virtual file system, .nuepack packages: platform/nue/nue_storage.hpp, nue_pack_storage.hpp) returns its Storage here,
+    // with nothing mounted: the facade mounts the game's folder on it as the root "data" (and the drive C: and the current directory of the guest are that root).
+    std::function<std::unique_ptr<nfsu2::platform::Storage>()> storage_factory;
     bool any() const { return time || text || process || sync || memory || files || dinput || loader || registry || traps || resources || user32 || system || d3d9; }
 };
 

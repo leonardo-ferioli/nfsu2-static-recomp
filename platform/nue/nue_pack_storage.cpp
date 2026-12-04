@@ -1,0 +1,442 @@
+#include "platform/nue/nue_pack_storage.hpp"
+#include "platform/storage_path.hpp"
+#include "nue/assets.h"
+#include "nue/nue.h"
+#include "nue/storage.h"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <list>
+#include <map>
+#include <mutex>
+#include <set>
+
+namespace nfsu2::platform::nue_backend {
+namespace {
+
+constexpr uint32_t kPackHandleBit = 0x80000000u;
+constexpr const char* kSuffix = ".nuepack";
+
+// The bytes of one rebuilt file (nue_alloc memory of the assets module).
+struct Blob {
+    void* data = nullptr;
+    size_t size = 0;
+    ~Blob() { if (data) nue_free(data); }
+};
+
+struct Entry {
+    std::string vfs_path;           // "nfsu2-pk-1:TRACKS/STREAML4RA.BUN.nuepack"
+    std::string display;            // "TRACKS/STREAML4RA.BUN" as the package is named
+    std::mutex rebuild;             // one rebuild of this file at a time; the others wait for its result
+    std::shared_ptr<Blob> blob;     // the cache's reference (guarded by Impl::cache_mutex_)
+    std::list<Entry*>::iterator lru;
+    bool cached = false;
+    std::atomic<bool> broken{false};            // a rebuild failed: the file is the inner storage's from now on (or an error when it has none)
+    std::atomic<uint64_t> known_size{~0ull};   // the size of the rebuilt file once it has been rebuilt or measured (a stat does not need the bytes)
+};
+
+struct PackFile {
+    std::shared_ptr<Entry> entry;
+    std::shared_ptr<Blob> blob;     // taken at the first use that needs bytes
+    uint64_t position = 0;
+    std::mutex m;
+};
+
+int64_t micros_since(std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t).count();
+}
+
+bool ends_with_folded(const std::string& name, const char* suffix) {
+    const size_t n = std::strlen(suffix);
+    return name.size() > n && path::fold(std::string_view(name).substr(name.size() - n)) == suffix;
+}
+
+class Impl final : public PackStorage {
+public:
+    Impl(std::unique_ptr<Storage> inner, const PackOptions& o) : inner_(std::move(inner)), options_(o), game_root_(path::fold(o.game_root)) {}
+    ~Impl() override {
+        {
+            std::lock_guard lock(handles_mutex_);
+            handles_.clear();
+        }
+        if (!mount_root_.empty()) nue_vfs_unmount(mount_root_.c_str(), nullptr);
+        if (ctx_) nue_assets_context_destroy(ctx_);
+    }
+
+    bool init(std::string* error) {
+        auto fail = [&](const std::string& why) { if (error) *error = why; return false; };
+        nue_assets_context_desc cd;
+        NUE_STRUCT_INIT(&cd);
+        cd.flags = NUE_ASSETS_CTX_NO_BUDGET;    // the cache has a budget of its own; the engine's import staging budget is meant for the tools
+        if (nue_assets_context_create(&cd, &ctx_) < 0) return fail(std::string("nue_assets_context_create: ") + nue_get_last_error_message());
+        static std::atomic<uint32_t> instance{1};
+        mount_root_ = "nfsu2-pk-" + std::to_string(instance.fetch_add(1));
+        nue_mount_desc md;
+        NUE_STRUCT_INIT(&md);
+        md.root = mount_root_.c_str();
+        md.native_path = options_.package_root.c_str();
+        md.flags = NUE_MOUNT_READ_ONLY;
+        if (nue_vfs_mount(&md) < 0) { mount_root_.clear(); return fail("cannot mount the package root '" + options_.package_root + "': " + nue_get_last_error_message()); }
+        std::vector<std::string> pending{""};
+        while (!pending.empty()) {
+            const std::string dir = pending.back();
+            pending.pop_back();
+            struct Found { std::string name; bool directory; };
+            std::vector<Found> found;
+            const std::string where = mount_root_ + ":" + dir;
+            const nue_result r = nue_vfs_list(where.c_str(), [](void* user, const nue_dir_entry* e) -> nue_bool {
+                static_cast<std::vector<Found>*>(user)->push_back({e->name, e->kind == NUE_ENTRY_DIRECTORY});
+                return NUE_TRUE;
+            }, &found);
+            if (r < 0) { if (dir.empty()) return fail("cannot list the package root '" + options_.package_root + "'"); continue; }
+            for (const auto& f : found) {
+                const std::string rel = dir.empty() ? f.name : dir + "/" + f.name;
+                if (f.directory) { pending.push_back(rel); continue; }
+                if (!ends_with_folded(f.name, kSuffix)) continue;
+                auto entry = std::make_shared<Entry>();
+                entry->vfs_path = mount_root_ + ":" + rel;
+                entry->display = rel.substr(0, rel.size() - std::strlen(kSuffix));
+                packages_[path::fold(entry->display)] = entry;
+                add_to_tree(entry->display);
+            }
+        }
+        stats_.packages = packages_.size();
+        return true;
+    }
+
+    // ------------------------------------------------------------------------------------------------------------ PackStorage
+    PackStats stats() override { std::lock_guard lock(cache_mutex_); return stats_; }
+    bool has_package(std::string_view p) override { return find(p) != nullptr; }
+    void drop_cache() override {
+        std::lock_guard lock(cache_mutex_);
+        for (Entry* e : lru_) { e->blob.reset(); e->cached = false; }
+        lru_.clear();
+        stats_.cached_bytes = 0;
+    }
+
+    // ------------------------------------------------------------------------------------------------------------ Storage
+    Status mount(const MountDesc& d) override { return inner_->mount(d); }
+    bool has_root(std::string_view root) override { return inner_->has_root(root); }
+    bool normalize(std::string_view p, std::string& out) override { return inner_->normalize(p, out); }
+    Result<std::string> resolve(std::string_view p, bool for_write) override { return inner_->resolve(p, for_write); }
+
+    Result<FileHandle> open(std::string_view p, uint32_t flags) override {
+        const bool writing = flags & (open_flags::write | open_flags::append | open_flags::create | open_flags::truncate);
+        std::shared_ptr<Entry> entry = writing ? nullptr : find(p);
+        if (!entry) return inner_->open(p, flags);
+        if (options_.policy == PackPolicy::loose_first) {
+            auto loose = inner_->open(p, flags);
+            if (loose.status != Status::not_found) return loose;
+        }
+        if (entry->broken) { auto loose = inner_->open(p, flags); return loose.status == Status::not_found ? Result<FileHandle>{Status::io_error, {}} : loose; }
+        auto file = std::make_shared<PackFile>();
+        file->entry = std::move(entry);
+        // Rebuilt now, not at the first read: a package that cannot be rebuilt is found out here, where the inner storage's file can still take over.
+        if (ensure(*file) != Status::ok) {
+            auto loose = inner_->open(p, flags);
+            return loose.status == Status::not_found ? Result<FileHandle>{Status::io_error, {}} : loose;
+        }
+        std::lock_guard lock(handles_mutex_);
+        const uint32_t id = kPackHandleBit | next_++;
+        handles_[id] = std::move(file);
+        return {Status::ok, FileHandle{id}};
+    }
+    Status close(FileHandle h) override {
+        if (!(h.value & kPackHandleBit)) return inner_->close(h);
+        std::lock_guard lock(handles_mutex_);
+        return handles_.erase(h.value) ? Status::ok : Status::invalid_argument;
+    }
+    Status read(FileHandle h, MutableBytes out, size_t& read) override {
+        if (!(h.value & kPackHandleBit)) return inner_->read(h, out, read);
+        read = 0;
+        auto f = pack_file(h);
+        if (!f) return Status::invalid_argument;
+        std::lock_guard lock(f->m);
+        const Status s = ensure(*f);
+        if (s != Status::ok) return s;
+        read = copy_out(*f->blob, f->position, out);
+        f->position += read;
+        return Status::ok;
+    }
+    Status write(FileHandle h, Bytes data, size_t& written) override { return h.value & kPackHandleBit ? (written = 0, Status::invalid_argument) : inner_->write(h, data, written); }
+    Status read_at(FileHandle h, uint64_t offset, MutableBytes out, size_t& read) override {
+        if (!(h.value & kPackHandleBit)) return inner_->read_at(h, offset, out, read);
+        read = 0;
+        auto f = pack_file(h);
+        if (!f) return Status::invalid_argument;
+        std::lock_guard lock(f->m);
+        const Status s = ensure(*f);
+        if (s != Status::ok) return s;
+        read = copy_out(*f->blob, offset, out);
+        return Status::ok;
+    }
+    Status write_at(FileHandle h, uint64_t offset, Bytes data, size_t& written) override { return h.value & kPackHandleBit ? (written = 0, Status::invalid_argument) : inner_->write_at(h, offset, data, written); }
+    Status seek(FileHandle h, int64_t offset, SeekOrigin origin, uint64_t& position) override {
+        if (!(h.value & kPackHandleBit)) return inner_->seek(h, offset, origin, position);
+        auto f = pack_file(h);
+        if (!f) return Status::invalid_argument;
+        std::lock_guard lock(f->m);
+        int64_t base = 0;
+        if (origin == SeekOrigin::current) base = int64_t(f->position);
+        else if (origin == SeekOrigin::end) {
+            const Status s = ensure(*f);
+            if (s != Status::ok) return s;
+            base = int64_t(f->blob->size);
+        }
+        const int64_t target = base + offset;
+        if (target < 0) return Status::invalid_argument;
+        f->position = uint64_t(target);
+        position = f->position;
+        return Status::ok;
+    }
+    Status size(FileHandle h, uint64_t& out) override {
+        if (!(h.value & kPackHandleBit)) return inner_->size(h, out);
+        auto f = pack_file(h);
+        if (!f) return Status::invalid_argument;
+        std::lock_guard lock(f->m);
+        const Status s = ensure(*f);
+        if (s != Status::ok) return s;
+        out = f->blob->size;
+        return Status::ok;
+    }
+    Status set_size(FileHandle h, uint64_t size) override { return h.value & kPackHandleBit ? Status::invalid_argument : inner_->set_size(h, size); }
+    Status flush(FileHandle h) override { return h.value & kPackHandleBit ? Status::ok : inner_->flush(h); }
+
+    Status stat(std::string_view p, StatInfo& out) override {
+        std::shared_ptr<Entry> entry = find(p);
+        if (entry && entry->broken) entry = nullptr;
+        if (entry && options_.policy == PackPolicy::pack_first) {
+            if (stat_pack(*entry, out) == Status::ok) return Status::ok;
+            return inner_->stat(p, out);
+        }
+        const Status s = inner_->stat(p, out);
+        if (s != Status::not_found) return s;
+        if (entry) return stat_pack(*entry, out);
+        if (is_synthetic_directory(p)) { out = StatInfo{}; out.kind = EntryKind::directory; out.read_only = true; return Status::ok; }
+        return s;
+    }
+    Status create_directory(std::string_view p) override { return inner_->create_directory(p); }
+    Status remove(std::string_view p) override { return inner_->remove(p); }
+    Status rename(std::string_view from, std::string_view to) override { return inner_->rename(from, to); }
+    Status list(std::string_view p, std::vector<DirEntry>& out) override {
+        Status s = inner_->list(p, out);
+        std::string dir;
+        if (!directory_key(p, dir)) return s;
+        const auto it = tree_.find(dir);
+        if (it == tree_.end()) return s;
+        if (s != Status::ok) out.clear();
+        for (const auto& child : it->second) {
+            const std::string key = path::fold(child.name);
+            const auto same = std::find_if(out.begin(), out.end(), [&](const DirEntry& e) { return path::fold(e.name) == key; });
+            if (same != out.end()) continue;
+            DirEntry e;
+            e.name = child.name;
+            e.info.kind = child.directory ? EntryKind::directory : EntryKind::file;
+            e.info.read_only = true;
+            if (!child.directory) e.info.size = cached_size(dir.empty() ? child.name : dir + "/" + child.name);
+            out.push_back(std::move(e));
+        }
+        return Status::ok;
+    }
+
+private:
+    struct Child { std::string name; bool directory; };
+
+    void add_to_tree(const std::string& display) {
+        std::vector<std::string> segments;
+        path::normalize_relative(display, segments);
+        std::string dir;
+        for (size_t i = 0; i < segments.size(); ++i) {
+            auto& children = tree_[path::fold(dir)];
+            const bool last = i + 1 == segments.size();
+            const std::string key = path::fold(segments[i]);
+            if (std::none_of(children.begin(), children.end(), [&](const Child& c) { return path::fold(c.name) == key; })) children.push_back({segments[i], !last});
+            if (!last) dir = dir.empty() ? segments[i] : dir + "/" + segments[i];
+        }
+        // every folder with children is a key of tree_ even when only its children are packaged
+    }
+    // The relative, folded key of a path of the game's root; false for another root or a native path.
+    bool relative_key(std::string_view p, std::string& key) const {
+        const auto split = path::split_root(p);
+        if (split.native || split.root != game_root_) return false;
+        std::vector<std::string> segments;
+        if (!path::normalize_relative(split.rest, segments)) return false;
+        key = path::fold(path::join(segments));
+        return true;
+    }
+    bool directory_key(std::string_view p, std::string& key) const { return relative_key(p, key); }
+    std::shared_ptr<Entry> find(std::string_view p) const {
+        std::string key;
+        if (!relative_key(p, key)) return nullptr;
+        const auto it = packages_.find(key);
+        return it == packages_.end() ? nullptr : it->second;
+    }
+    bool is_synthetic_directory(std::string_view p) const {
+        std::string key;
+        return relative_key(p, key) && tree_.count(key);
+    }
+    uint64_t cached_size(const std::string& display) {
+        std::lock_guard lock(cache_mutex_);
+        const auto it = packages_.find(path::fold(display));
+        return it != packages_.end() && it->second->blob ? it->second->blob->size : 0;
+    }
+    std::shared_ptr<PackFile> pack_file(FileHandle h) {
+        std::lock_guard lock(handles_mutex_);
+        const auto it = handles_.find(h.value);
+        return it == handles_.end() ? nullptr : it->second;
+    }
+    static size_t copy_out(const Blob& blob, uint64_t offset, MutableBytes out) {
+        if (offset >= blob.size) return 0;
+        const size_t n = size_t(std::min<uint64_t>(out.size(), blob.size - offset));
+        std::memcpy(out.data(), static_cast<const uint8_t*>(blob.data) + offset, n);
+        return n;
+    }
+    Status ensure(PackFile& f) {
+        if (f.blob) return Status::ok;
+        std::string why;
+        f.blob = acquire(*f.entry, why);
+        return f.blob ? Status::ok : Status::io_error;
+    }
+    Status stat_pack(Entry& entry, StatInfo& out) {
+        uint64_t size = entry.known_size.load();
+        if (size == ~0ull && !measure(entry, size)) {
+            std::string why;
+            const auto blob = acquire(entry, why);   // a file whose size is only known once it is rebuilt (.LZC: compressed again)
+            if (!blob) return Status::io_error;
+            size = blob->size;
+        }
+        nue_stat st;
+        NUE_STRUCT_INIT(&st);
+        out = StatInfo{};
+        out.kind = EntryKind::file;
+        out.size = size;
+        if (nue_vfs_stat(entry.vfs_path.c_str(), &st) == NUE_OK) out.modified_unix_ms = out.created_unix_ms = out.accessed_unix_ms = st.modified_unix_ms;
+        out.read_only = true;
+        return Status::ok;
+    }
+
+    // The size of the file without building it: the decoded size of the container, which is the file's size when the original was not compressed.
+    bool measure(Entry& entry, uint64_t& size) {
+        nue_pack pack = nullptr;
+        if (nue_pack_open_file(ctx_, entry.vfs_path.c_str(), 0, &pack) < 0) return false;
+        nue_pack_info info;
+        NUE_STRUCT_INIT(&info);
+        bool ok = false;
+        if (nue_pack_get_info(pack, &info) >= 0 && info.has_tree && info.codec_name[0] == 0) {
+            nue_asset_container container = nullptr;
+            if (nue_pack_export_container(pack, &container) >= 0) {
+                nue_asset_container_info ci;
+                NUE_STRUCT_INIT(&ci);
+                if (nue_asset_container_get_info(container, &ci) >= 0) { size = ci.content_size; entry.known_size = size; ok = true; }
+                nue_asset_container_close(container);
+            }
+        }
+        nue_pack_close(pack);
+        return ok;
+    }
+
+    // The game's file from its package: from the cache, or rebuilt (and cached when it fits the budget).
+    std::shared_ptr<Blob> acquire(Entry& entry, std::string& why) {
+        {
+            std::lock_guard lock(cache_mutex_);
+            if (entry.blob) { ++stats_.cache_hits; touch(entry); return entry.blob; }
+        }
+        std::lock_guard rebuild_lock(entry.rebuild);
+        {
+            std::lock_guard lock(cache_mutex_);
+            if (entry.blob) { ++stats_.cache_hits; touch(entry); return entry.blob; }
+        }
+        const auto started = std::chrono::steady_clock::now();
+        auto blob = std::make_shared<Blob>();
+        if (!rebuild(entry, *blob, why)) {
+            entry.broken = true;
+            std::lock_guard lock(cache_mutex_);
+            ++stats_.failures;
+            stats_.last_failure = entry.display + ": " + why;
+            return nullptr;
+        }
+        const uint64_t micros = uint64_t(micros_since(started));
+        std::lock_guard lock(cache_mutex_);
+        entry.known_size = blob->size;
+        ++stats_.rebuilds;
+        stats_.rebuild_microseconds += micros;
+        stats_.last_rebuild_bytes = blob->size;
+        stats_.last_rebuild_microseconds = micros;
+        if (blob->size <= options_.cache_bytes) {
+            entry.blob = blob;
+            entry.cached = true;
+            lru_.push_back(&entry);
+            entry.lru = std::prev(lru_.end());
+            stats_.cached_bytes += blob->size;
+            while (stats_.cached_bytes > options_.cache_bytes && lru_.size() > 1) {
+                Entry* victim = lru_.front();
+                lru_.pop_front();
+                stats_.cached_bytes -= victim->blob ? victim->blob->size : 0;
+                victim->blob.reset();
+                victim->cached = false;
+                ++stats_.evictions;
+            }
+            stats_.peak_cached_bytes = std::max(stats_.peak_cached_bytes, stats_.cached_bytes);
+        }
+        return blob;
+    }
+    void touch(Entry& entry) {   // cache_mutex_ held
+        if (!entry.cached) return;
+        lru_.splice(lru_.end(), lru_, entry.lru);
+    }
+    bool rebuild(const Entry& entry, Blob& out, std::string& why) {
+        nue_pack pack = nullptr;
+        nue_result r = nue_pack_open_file(ctx_, entry.vfs_path.c_str(), 0, &pack);
+        if (r < 0) { why = std::string("cannot open the package: ") + nue_get_last_error_message(); return false; }
+        nue_pack_info info;
+        NUE_STRUCT_INIT(&info);
+        nue_pack_get_info(pack, &info);
+        bool ok = false;
+        if (!info.has_tree) why = "the package has no container tree (it was not made from a game file)";
+        else {
+            nue_asset_container container = nullptr;
+            r = nue_pack_export_container(pack, &container);
+            if (r < 0) why = std::string("export: ") + nue_get_last_error_message();
+            else {
+                nue_asset_write_desc w;
+                NUE_STRUCT_INIT(&w);
+                const bool coded = info.codec_name[0] != 0;
+                w.flags = coded ? NUE_ASSET_WRITE_FORCE_CODEC : NUE_ASSET_WRITE_NO_CODEC;
+                w.codec = coded ? info.codec_name : nullptr;
+                w.out_data = &out.data;
+                w.out_size = &out.size;
+                r = nue_asset_container_write(container, &w);
+                if (r < 0) why = std::string("write: ") + nue_get_last_error_message();
+                ok = r >= 0 && out.data;
+                nue_asset_container_close(container);
+            }
+        }
+        nue_pack_close(pack);
+        return ok;
+    }
+
+    std::unique_ptr<Storage> inner_;
+    PackOptions options_;
+    std::string game_root_;
+    nue_assets_context ctx_ = nullptr;
+    std::string mount_root_;
+    std::map<std::string, std::shared_ptr<Entry>> packages_;        // folded relative path of the game's file -> its package
+    std::map<std::string, std::vector<Child>> tree_;                 // folded folder -> what the packages put in it
+    std::mutex cache_mutex_;
+    std::list<Entry*> lru_;                                          // entries holding a blob, least recently used first
+    PackStats stats_;
+    std::mutex handles_mutex_;
+    std::map<uint32_t, std::shared_ptr<PackFile>> handles_;
+    uint32_t next_ = 1;
+};
+
+}  // namespace
+
+std::unique_ptr<PackStorage> make_pack_storage(std::unique_ptr<Storage> inner, const PackOptions& options, std::string* error) {
+    auto impl = std::make_unique<Impl>(std::move(inner), options);
+    if (!impl->init(error)) return nullptr;
+    return impl;
+}
+
+}  // namespace nfsu2::platform::nue_backend

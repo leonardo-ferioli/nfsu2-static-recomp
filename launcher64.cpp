@@ -19,7 +19,9 @@
 #include "win32_facade_d3d9_nue.hpp"
 #include "mods_widescreen.hpp"
 #include "mods_detail.hpp"
+#include "platform/nue/nue_pack_storage.hpp"
 #include "platform/nue/nue_platform.hpp"
+#include "platform/nue/nue_storage.hpp"
 #include "platform/services.hpp"
 #include "platform/audio/dsound_install.hpp"
 #include "platform/audio/host_sink.hpp"
@@ -33,7 +35,9 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #ifdef _WIN32
@@ -72,6 +76,10 @@ const char* usage_text =
     "  --world-detail original|high|max   distancia de los modelos detallados del escenario ([detail] world_detail)\n"
     "  --car-detail original|max          coches y ruedas siempre con su modelo detallado ([detail] car_detail)\n"
     "  --streamer-lookahead SEGUNDOS      el cargador de la pista carga tambien lo que hay SEGUNDOS por delante del coche (0 = no; experimental)\n"
+    "  --pack-dir DIR       carpeta de paquetes .nuepack hechos del juego (tools/make_nuepack.py): lo que no esta suelto se lee de ellos\n"
+    "  --pack-policy loose|pack   que gana si hay archivo suelto y paquete: loose (por defecto) o pack\n"
+    "  --pack-cache-mb N    memoria para los archivos reconstruidos de los paquetes (por defecto 256)\n"
+    "  --file-backend nue|std     los archivos del juego por el sistema de archivos virtual de NUE (por defecto) o por std::filesystem\n"
     "  --no-trace           no escribe native_trace.log\n"
     "  --max-instructions N detiene la ejecucion tras N instrucciones traducidas (diagnostico)\n"
     "  --version, --help\n"
@@ -81,6 +89,10 @@ struct Config {
     fs::path game_dir, log_dir, config_file;
     unsigned log_max_kb = 1024, log_keep = 3;
     uint64_t max_instructions = 0;   // 0: unlimited
+    fs::path pack_dir;                  // .nuepack packages made from the game folder (empty: none)
+    bool pack_first = false;            // a package wins over a loose file
+    bool nue_files = true;              // the game's files through NUE's virtual file system (false: std::filesystem, as before)
+    unsigned pack_cache_mb = 256;
     bool trace = true, verify_only = false, info = false, help = false, version = false;
     WidescreenSettings widescreen;
     DetailSettings detail;
@@ -108,6 +120,16 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
     else if (key == "log_keep") config.log_keep = unsigned(number(20));
     else if (key == "max_instructions") config.max_instructions = number(~0ull);
     else if (key == "trace") config.trace = parse_bool(value, true);
+    else if (key == "pack_dir") config.pack_dir = value.empty() ? fs::path() : path_value();
+    else if (key == "pack_policy") {
+        if (value != "loose" && value != "pack") throw std::runtime_error(origin + ": pack_policy must be loose or pack");
+        config.pack_first = value == "pack";
+    }
+    else if (key == "pack_cache_mb") config.pack_cache_mb = unsigned(number(1u << 20));
+    else if (key == "file_backend") {
+        if (value != "nue" && value != "std") throw std::runtime_error(origin + ": file_backend must be nue or std");
+        config.nue_files = value == "nue";
+    }
     else if (key == "fps_limit") {
         try { config.widescreen.fps_limit = std::stoi(value); } catch (const std::exception&) { throw std::runtime_error(origin + ": invalid number for " + key); }
         if (config.widescreen.fps_limit < -2 || config.widescreen.fps_limit > 1000) throw std::runtime_error(origin + ": invalid number for " + key);
@@ -156,6 +178,10 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--config") ini_override = utf8_path(value());
         else if (arg == "--game-dir") overrides["game_dir"] = value();
         else if (arg == "--log-dir") overrides["log_dir"] = value();
+        else if (arg == "--pack-dir") overrides["pack_dir"] = value();
+        else if (arg == "--pack-policy") overrides["pack_policy"] = value();
+        else if (arg == "--pack-cache-mb") overrides["pack_cache_mb"] = value();
+        else if (arg == "--file-backend") overrides["file_backend"] = value();
         else if (arg == "--max-instructions") overrides["max_instructions"] = value();
         else if (arg == "--fps-limit") overrides["fps_limit"] = value();
         else if (arg == "--world-detail") detail_overrides.emplace_back("world_detail", value());
@@ -249,8 +275,28 @@ std::string describe(const Config& config) {
     text << "settings: scenery " << world[config.detail.world < 0 || config.detail.world > 2 ? 0 : config.detail.world]
          << ", cars " << (config.detail.cars ? "max" : "original") << ", streamer look-ahead " << config.detail.streamer_lookahead << " s"
          << ", widescreen " << (w.enabled ? "on" : "off") << ", fps limit " << w.fps_limit << ", window mode " << w.windowed_mode
-         << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off");
+         << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off")
+         << ", game files through " << (config.nue_files ? "NUE's file system" : "std::filesystem");
+    if (!config.pack_dir.empty()) text << ", packages " << config.pack_dir.string() << " (" << (config.pack_first ? "package first" : "loose file first") << ", cache " << config.pack_cache_mb << " MB)";
     return text.str();
+}
+
+// The game's file storage for the Win32 layer (Win32LayerOptions::storage_factory): NUE's virtual file system with, when pack_dir is set, the .nuepack packages
+// under it (docs/NUEPACK_STORAGE.md). Called by the facade, which mounts the game folder on it.
+std::unique_ptr<nfsu2::platform::Storage> make_game_files(const Config& config) {
+    namespace nb = nfsu2::platform::nue_backend;
+    std::unique_ptr<nfsu2::platform::Storage> storage = nb::make_nue_storage();
+    if (config.pack_dir.empty()) return storage;
+    nb::PackOptions o;
+    const auto text = config.pack_dir.generic_u8string();
+    o.package_root.assign(text.begin(), text.end());
+    o.policy = config.pack_first ? nb::PackPolicy::pack_first : nb::PackPolicy::loose_first;
+    o.cache_bytes = uint64_t(config.pack_cache_mb) << 20;
+    std::string error;
+    auto packs = nb::make_pack_storage(std::move(storage), o, &error);
+    if (!packs) throw std::runtime_error("the package folder " + o.package_root + " cannot be used: " + error);
+    logger.info("packages: " + std::to_string(packs->stats().packages) + " found in " + o.package_root);
+    return packs;
 }
 
 int run(int argc, char** argv) {
@@ -270,6 +316,10 @@ int run(int argc, char** argv) {
                   << "\nIdentified functions: " << function_count << "\nGuest image blocks held in the program: " << embedded_image_block_count
                   << "\nOriginal x86 execution fallback: none\n";
         return Exit::ok;
+    }
+    if (!config.pack_dir.empty() && !config.nue_files) {
+        std::cerr << "pack_dir necesita file_backend=nue\n" << usage_text;
+        return Exit::usage;
     }
     if (config.log_dir.empty()) config.log_dir = program_dir / "logs";
     logger.open(config.log_dir, "nfsu2_launcher64.log", config.log_max_kb, config.log_keep);
@@ -314,6 +364,7 @@ int run(int argc, char** argv) {
             Cpu c;
             Platform64 p(c, Platform64::Embedded{embedded_image_blocks, embedded_image_block_count}, game);
             logger.info("guest image held in the program: every block verified");
+            if (!config.pack_dir.empty()) make_game_files(config);   // the package folder is readable and holds packages (throws otherwise)
             logger.info("verification passed");
             return Exit::ok;
         } catch (const std::exception& e) {
@@ -366,6 +417,7 @@ int run(int argc, char** argv) {
         options.window = services.window.get();
         options.display = services.display.get();
         options.d3d9_device = d3d9_device_on_nue_gfx(gfx);
+        if (config.nue_files) options.storage_factory = [&config] { return make_game_files(config); };
         const fs::path settings_dir = game / "UserFiles", registry_file = settings_dir / "registry64.txt";
         if (fs::exists(registry_file)) options.registry_text = read_file(registry_file);
         Win32Facade facade(p, options, services.input.get());

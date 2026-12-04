@@ -74,7 +74,7 @@ constexpr uint32_t kHandleBias = 0x00C00000u;   // the library's handles live ab
 
 struct Win32Facade::Impl {
     Impl(GuestPlatform& p, const Win32LayerOptions& o)
-        : platform(p), options(o), clock(plat::stdlib::make_clock()), threads(plat::stdlib::make_threads()), system(plat::stdlib::make_system()), storage(make_game_storage(p)),
+        : platform(p), options(o), clock(plat::stdlib::make_clock()), threads(plat::stdlib::make_threads()), system(plat::stdlib::make_system()), storage(make_game_storage(p, o)),
           handles(kHandleBias), time(*clock), text(system->info().ansi_code_page, system->info().oem_code_page, system->info().user_lcid),
           sync(*threads, *clock, handles), space(make_space(o)), heaps(*space), process(*system, handles, process_config(*system)),
           files(*storage, handles, file_config(p)) {}
@@ -114,8 +114,9 @@ struct Win32Facade::Impl {
     }
     // Without a real Windows the guest's world is the game's folder: it is the storage root "data" and the guest's drive C: and current directory (the game opens its
     // files relative to where it was started, and checks that its disc is in).
-    static std::unique_ptr<plat::Storage> make_game_storage(GuestPlatform& p) {
-        auto storage = plat::stdlib::make_storage();
+    static std::unique_ptr<plat::Storage> make_game_storage(GuestPlatform& p, const Win32LayerOptions& o) {
+        auto storage = o.storage_factory ? o.storage_factory() : plat::stdlib::make_storage();
+        if (!storage) throw Fault("Win32LayerOptions::storage_factory returned no storage");
 #ifndef NFSU2_FACADE_REAL_OS
         if (!p.game_directory().empty()) {
             plat::MountDesc mount;

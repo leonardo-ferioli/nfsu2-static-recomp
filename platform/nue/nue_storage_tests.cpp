@@ -1,0 +1,467 @@
+// platform/nue storage on NUE's null backend (no window, no game data):
+//   1. NueStorage (the game's files through nue_vfs_* / nue_file_*) against the std::filesystem storage the port has always used: the same calls on the same files
+//      must give the same statuses and bytes (reads, seeks, case-insensitive names, listings, writes, renames, missing paths).
+//   2. PackStorage over NueStorage with synthetic .BUN / .LZC files and their packages: the package serves the game's bytes (a .LZC: the same content, compressed
+//      again), the policy picks between a loose file and a package, what has no package falls through, folders that only exist in the packages are synthesised, the
+//      cache keeps and evicts rebuilt files without breaking an open handle.
+//     nue_storage_tests
+#include "platform/nue/nue_pack_storage.hpp"
+#include "platform/nue/nue_storage.hpp"
+#include "platform/std/std_platform.hpp"
+#include "nue/assets.h"
+#include "nue/nue.h"
+#include "nue/storage.h"
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace fs = std::filesystem;
+using namespace nfsu2::platform;
+using nfsu2::platform::nue_backend::PackPolicy;
+
+namespace {
+int failures = 0;
+void check(bool ok, const std::string& what) { if (!ok) { ++failures; std::fprintf(stderr, "FAIL: %s\n", what.c_str()); } }
+
+std::vector<uint8_t> noise(size_t n, uint32_t seed) {
+    std::vector<uint8_t> v(n);
+    for (auto& x : v) { seed = seed * 1664525u + 1013904223u; x = uint8_t(seed >> 24); }
+    return v;
+}
+void write_file(const fs::path& p, const std::vector<uint8_t>& bytes) {
+    fs::create_directories(p.parent_path());
+    std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+}
+std::vector<uint8_t> read_file(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+// Everything a storage says about a file, read the way the game does.
+std::vector<uint8_t> slurp(Storage& s, const std::string& path, Status* status = nullptr) {
+    auto h = s.open(path, open_flags::read);
+    if (status) *status = h.status;
+    if (!h) return {};
+    uint64_t size = 0;
+    s.size(h.value, size);
+    std::vector<uint8_t> out(size_t(size) + 16);
+    size_t got = 0;
+    s.read(h.value, {reinterpret_cast<std::byte*>(out.data()), out.size()}, got);
+    out.resize(got);
+    s.close(h.value);
+    return out;
+}
+
+// ---- 1. the files of a game folder
+
+void build_game(const fs::path& root) {
+    write_file(root / "GLOBAL" / "GlobalA.BUN", noise(70000, 1));
+    write_file(root / "GLOBAL" / "frontend.bin", noise(1234, 2));
+    write_file(root / "CARS" / "240SX" / "GEOMETRY.BIN", noise(9000, 3));
+    write_file(root / "CARS" / "240SX" / "Textures.bin", noise(5, 4));
+    write_file(root / "SPEED2.EXE", noise(4096, 5));
+    write_file(root / "UserFiles" / "settings.cfg", noise(300, 6));
+    write_file(root / "Empty.dat", {});
+    fs::create_directories(root / "MOVIES");
+}
+
+std::vector<std::string> names(Storage& s, const std::string& dir, Status* status = nullptr) {
+    std::vector<DirEntry> entries;
+    const Status st = s.list(dir, entries);
+    if (status) *status = st;
+    std::vector<std::string> out;
+    for (const auto& e : entries) out.push_back(e.name + (e.info.kind == EntryKind::directory ? "/" : "") + (e.info.kind == EntryKind::file ? ":" + std::to_string(e.info.size) : ""));
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+// The same scripted use of a storage; returns a transcript to compare.
+std::string script(Storage& s) {
+    std::string t;
+    auto note = [&](const std::string& what, Status st) { t += what + "=" + std::to_string(int(st)) + "\n"; };
+    Status st;
+    // reads: names the game uses (backslashes, mixed case) and ones that are not there
+    for (const char* p : {"data:GLOBAL/GlobalA.BUN", "data:global\\GLOBALA.bun", "data:CARS\\240sx\\geometry.bin", "data:Empty.dat", "data:nothing.bin", "data:GLOBAL/missing/x.bin",
+                          "nowhere:GLOBAL/GlobalA.BUN", "data:../escape.bin", "data:GLOBAL//GlobalA.BUN", "data:./GLOBAL/./frontend.bin"}) {
+        const auto bytes = slurp(s, p, &st);
+        note(std::string("read ") + p, st);
+        t += "  " + std::to_string(bytes.size()) + " " + std::to_string(std::hash<std::string>()(std::string(bytes.begin(), bytes.end()))) + "\n";
+    }
+    // position, seeks, read_at
+    if (auto h = s.open("data:GLOBAL/frontend.bin", open_flags::read)) {
+        std::byte buf[100];
+        size_t got = 0;
+        uint64_t pos = 0;
+        note("seek end", s.seek(h.value, -10, SeekOrigin::end, pos)); t += "  pos " + std::to_string(pos) + "\n";
+        note("read tail", s.read(h.value, buf, got)); t += "  got " + std::to_string(got) + "\n";
+        note("read at eof", s.read(h.value, buf, got)); t += "  got " + std::to_string(got) + "\n";
+        note("seek set", s.seek(h.value, 1000, SeekOrigin::set, pos)); t += "  pos " + std::to_string(pos) + "\n";
+        note("read_at", s.read_at(h.value, 1200, buf, got)); t += "  got " + std::to_string(got) + "\n";
+        note("read after read_at", s.read(h.value, buf, got)); t += "  got " + std::to_string(got) + " " + std::to_string(int(buf[0])) + "\n";
+        note("seek cur", s.seek(h.value, -5, SeekOrigin::current, pos)); t += "  pos " + std::to_string(pos) + "\n";
+        note("seek before start", s.seek(h.value, -99999, SeekOrigin::set, pos));
+        note("write on a read handle", [&] { size_t w = 0; std::byte b{}; return s.write(h.value, {&b, 1}, w); }());
+        s.close(h.value);
+        note("close twice", s.close(h.value));
+    }
+    // stat and listings
+    for (const char* p : {"data:GLOBAL/GlobalA.BUN", "data:CARS", "data:cars/240sx", "data:nothing", "data:MOVIES"}) {
+        StatInfo info;
+        st = s.stat(p, info);
+        note(std::string("stat ") + p, st);
+        t += "  kind " + std::to_string(int(info.kind)) + " size " + std::to_string(info.size) + "\n";
+    }
+    for (const char* d : {"data:", "data:GLOBAL", "data:cars\\240SX", "data:MOVIES", "data:nothing"}) {
+        const auto list = names(s, d, &st);
+        note(std::string("list ") + d, st);
+        for (const auto& n : list) t += "  " + n + "\n";
+    }
+    // writes: a new file, append, truncate, positioned write, size, in an existing and a missing folder
+    {
+        auto h = s.open("data:UserFiles/save1.dat", open_flags::write | open_flags::create);
+        note("create", h.status);
+        if (h) {
+            const auto data = noise(500, 9);
+            size_t w = 0;
+            note("write", s.write(h.value, {reinterpret_cast<const std::byte*>(data.data()), data.size()}, w)); t += "  wrote " + std::to_string(w) + "\n";
+            note("write_at", s.write_at(h.value, 100, {reinterpret_cast<const std::byte*>(data.data()), 10}, w));
+            note("set_size", s.set_size(h.value, 400));
+            note("flush", s.flush(h.value));
+            uint64_t size = 0;
+            note("size", s.size(h.value, size)); t += "  size " + std::to_string(size) + "\n";
+            s.close(h.value);
+        }
+        const auto back = slurp(s, "data:UserFiles/save1.dat", &st);
+        note("read back", st); t += "  " + std::to_string(back.size()) + " " + std::to_string(std::hash<std::string>()(std::string(back.begin(), back.end()))) + "\n";
+        auto again = s.open("data:UserFiles/save1.dat", open_flags::write | open_flags::create | open_flags::exclusive);
+        note("create exclusive on an existing file", again.status);
+        if (again) s.close(again.value);
+        auto app = s.open("data:UserFiles/save1.dat", open_flags::append);
+        note("append", app.status);
+        if (app) { size_t w = 0; std::byte b{7}; s.write(app.value, {&b, 1}, w); s.close(app.value); }
+        t += "  size after append " + std::to_string(slurp(s, "data:UserFiles/SAVE1.DAT").size()) + "\n";
+        auto trunc = s.open("data:UserFiles/save1.dat", open_flags::write | open_flags::truncate);
+        note("truncate", trunc.status);
+        if (trunc) s.close(trunc.value);
+        t += "  size after truncate " + std::to_string(slurp(s, "data:UserFiles/save1.dat").size()) + "\n";
+        note("create in a missing folder", s.open("data:NoSuchFolder/x.dat", open_flags::write | open_flags::create).status);
+        note("open a missing file for write", s.open("data:UserFiles/missing.dat", open_flags::write).status);
+        note("create_directory", s.create_directory("data:UserFiles/sub/deeper"));
+        note("create file in it", [&] { auto f = s.open("data:UserFiles/sub/deeper/a.dat", open_flags::write | open_flags::create); if (f) s.close(f.value); return f.status; }());
+        note("rename", s.rename("data:UserFiles/sub/deeper/a.dat", "data:UserFiles/sub/b.dat"));
+        note("rename a missing file", s.rename("data:UserFiles/sub/zzz.dat", "data:UserFiles/sub/c.dat"));
+        note("remove a folder with files", s.remove("data:UserFiles/sub"));
+        note("remove file", s.remove("data:UserFiles/sub/b.dat"));
+        note("remove empty folders", s.remove("data:UserFiles/sub/deeper"));
+        note("remove missing", s.remove("data:UserFiles/sub/deeper"));
+        for (const auto& n : names(s, "data:UserFiles")) t += "  " + n + "\n";
+    }
+    note("has_root data", s.has_root("DATA") ? Status::ok : Status::not_found);
+    note("has_root user", s.has_root("user") ? Status::ok : Status::not_found);
+    std::string n;
+    note("normalize", s.normalize("data:A\\B/../C//d.e", n) ? Status::ok : Status::invalid_argument); t += "  " + n + "\n";
+    note("normalize above the root", s.normalize("data:../x", n) ? Status::ok : Status::invalid_argument);
+    auto r = s.resolve("data:global/globala.bun", false);
+    note("resolve", r.status); t += "  ends with " + (r.value.size() > 12 ? fs::path(r.value).filename().string() : r.value) + "\n";
+    return t;
+}
+
+void test_storage_parity(const fs::path& work) {
+    const fs::path a = work / "std_game", b = work / "nue_game";
+    build_game(a);
+    build_game(b);
+    auto std_storage = stdlib::make_storage();
+    auto nue_storage = nue_backend::make_nue_storage();
+    MountDesc ma, mb;
+    ma.root = mb.root = "data";
+    ma.native_path = a.string();
+    mb.native_path = b.string();
+    check(std_storage->mount(ma) == Status::ok, "std mounts the game folder");
+    check(nue_storage->mount(mb) == Status::ok, "nue mounts the game folder");
+    MountDesc missing;
+    missing.root = "data";
+    missing.native_path = (work / "no_such_folder").string();
+    check(nue_storage->mount(missing) == Status::not_found, "a mount of a missing folder is refused");
+    check(!nue_storage->has_root("user"), "no user root before it is mounted");
+    const std::string t_std = script(*std_storage), t_nue = script(*nue_storage);
+    if (t_std != t_nue) {
+        // the first differing line
+        size_t i = 0, line = 1;
+        while (i < t_std.size() && i < t_nue.size() && t_std[i] == t_nue[i]) { if (t_std[i] == '\n') ++line; ++i; }
+        const auto show = [&](const std::string& t) { size_t s = t.rfind('\n', i ? i - 1 : 0); s = s == std::string::npos ? 0 : s + 1; return t.substr(s, t.find('\n', i) - s); };
+        check(false, "storage transcripts differ at line " + std::to_string(line) + "\n  std: " + show(t_std) + "\n  nue: " + show(t_nue));
+    }
+    // what the writes left on disk
+    check(read_file(a / "UserFiles" / "save1.dat").size() == read_file(b / "UserFiles" / "save1.dat").size(), "both wrote the same save");
+    // a second instance does not see the first one's mounts
+    auto other = nue_backend::make_nue_storage();
+    check(!other->has_root("data") && slurp(*other, "data:GLOBAL/GlobalA.BUN").empty(), "a second storage has no mounts of the first");
+    // a native path goes through
+    check(slurp(*nue_storage, (b / "GLOBAL" / "frontend.bin").generic_string()).size() == 1234, "a native path is read as it is");
+    // a root that is a NUE root of the host's: "user" is mounted by nue_init
+    check(other->use_nue_root("user", "user") == Status::ok && other->has_root("user"), "use_nue_root adopts a NUE root");
+    check(other->use_nue_root("x", "no-such-root") == Status::not_found, "use_nue_root of an unknown root fails");
+    // positioned reads from several threads on one handle (the streamer's way)
+    auto h = nue_storage->open("data:GLOBAL/GlobalA.BUN", open_flags::read);
+    const auto whole = read_file(b / "GLOBAL" / "GlobalA.BUN");
+    bool same = true;
+    std::vector<std::thread> threads;
+    for (int k = 0; k < 4; ++k) threads.emplace_back([&, k] {
+        for (int i = 0; i < 200; ++i) {
+            const size_t offset = size_t((i * 977 + k * 313) % 60000);
+            std::byte buf[512];
+            size_t got = 0;
+            nue_storage->read_at(h.value, offset, buf, got);
+            if (got != 512 || std::memcmp(buf, whole.data() + offset, 512) != 0) same = false;
+        }
+    });
+    for (auto& th : threads) th.join();
+    check(same, "concurrent read_at on one handle");
+    nue_storage->close(h.value);
+}
+
+// ---- 2. packages
+
+// A BUN of the shape the game's files have: chunks (id, size, payload), one compressible, one odd sized at the end.
+std::vector<uint8_t> make_bun(uint32_t seed) {
+    std::vector<uint8_t> b;
+    auto put32 = [&](uint32_t x) { for (int i = 0; i < 4; ++i) b.push_back(uint8_t(x >> (8 * i))); };
+    auto chunk = [&](uint32_t id, const std::vector<uint8_t>& payload) { put32(id); put32(uint32_t(payload.size())); b.insert(b.end(), payload.begin(), payload.end()); };
+    chunk(0x00030201u, noise(4464, seed));
+    std::vector<uint8_t> pattern(30000);
+    for (size_t i = 0; i < pattern.size(); ++i) pattern[i] = uint8_t("chunk-data "[i % 11]);
+    chunk(0x00030220u, pattern);
+    chunk(0x00030203u, noise(1048, seed + 1));
+    chunk(0x0003B700u, noise(77, seed + 2));
+    return b;
+}
+
+// A package of `content` as it would be made from a file called `name` (".bun" or ".lzc"; `file` is what that file holds).
+std::vector<uint8_t> make_package(nue_assets_context ctx, const std::string& name, const std::vector<uint8_t>& file) {
+    nue_asset_open_desc od;
+    NUE_STRUCT_INIT(&od);
+    od.memory = file.data();
+    od.memory_size = file.size();
+    od.name_hint = name.c_str();
+    nue_asset_container c = nullptr;
+    if (nue_asset_container_open(ctx, &od, &c) < 0) { std::fprintf(stderr, "container_open %s: %s\n", name.c_str(), nue_get_last_error_message()); return {}; }
+    nue_pack_builder_desc bd;
+    NUE_STRUCT_INIT(&bd);
+    bd.source_name = name.c_str();
+    nue_pack_builder builder = nullptr;
+    nue_pack_builder_create(ctx, &bd, &builder);
+    nue_pack_convert_options co;
+    NUE_STRUCT_INIT(&co);
+    co.variants = 0;   // the source variant only: what the storage rebuilds from
+    const nue_result added = nue_pack_builder_add_container(builder, c, &co);
+    if (added < 0) std::fprintf(stderr, "add_container %s: %s\n", name.c_str(), nue_get_last_error_message());
+    void* data = nullptr;
+    size_t size = 0;
+    std::vector<uint8_t> out;
+    if (nue_pack_builder_write(builder, nullptr, &data, &size) >= 0 && data) out.assign(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
+    if (data) nue_free(data);
+    nue_pack_builder_destroy(builder);
+    nue_asset_container_close(c);
+    return out;
+}
+
+std::vector<uint8_t> jdlz(nue_assets_context ctx, const std::vector<uint8_t>& content) {
+    void* data = nullptr;
+    size_t size = 0;
+    if (nue_assets_codec_encode(ctx, "jdlz", content.data(), content.size(), 0, &data, &size) < 0) return {};
+    std::vector<uint8_t> out(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
+    nue_free(data);
+    return out;
+}
+std::vector<uint8_t> unjdlz(nue_assets_context ctx, const std::vector<uint8_t>& stream) {
+    void* data = nullptr;
+    size_t size = 0;
+    if (stream.empty() || nue_assets_codec_decode(ctx, "jdlz", stream.data(), stream.size(), &data, &size) < 0) return {};
+    std::vector<uint8_t> out(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
+    nue_free(data);
+    return out;
+}
+
+std::unique_ptr<nue_backend::PackStorage> pack_storage(const fs::path& game, const fs::path& packs, PackPolicy policy, uint64_t cache_bytes) {
+    auto inner = nue_backend::make_nue_storage();
+    MountDesc m;
+    m.root = "data";
+    m.native_path = game.string();
+    if (inner->mount(m) != Status::ok) return nullptr;
+    nue_backend::PackOptions o;
+    o.package_root = packs.string();
+    o.policy = policy;
+    o.cache_bytes = cache_bytes;
+    std::string error;
+    auto s = nue_backend::make_pack_storage(std::move(inner), o, &error);
+    if (!s) std::fprintf(stderr, "make_pack_storage: %s\n", error.c_str());
+    return s;
+}
+
+void test_packages(const fs::path& work) {
+    nue_assets_context ctx = nullptr;
+    nue_assets_context_create(nullptr, &ctx);
+    const fs::path game = work / "pack_game", packs = work / "pack_root";
+    const auto bun_a = make_bun(10), bun_b = make_bun(20), bun_track = make_bun(30), lzc_content = make_bun(40);
+    const auto lzc_file = jdlz(ctx, lzc_content);
+    check(!lzc_file.empty(), "a .LZC for the test");
+    // the game folder: GLOBALA.BUN is there in a different version (to tell the policies apart), GLOBALB.BUN is not, plus unpackaged files
+    write_file(game / "GLOBAL" / "GLOBALA.BUN", bun_b);
+    write_file(game / "GLOBAL" / "LOOSE_ONLY.BIN", noise(777, 50));
+    write_file(game / "CARS" / "X" / "VINYLS.BIN", noise(4000, 51));
+    write_file(packs / "GLOBAL" / "GLOBALA.BUN.nuepack", make_package(ctx, "GLOBALA.BUN", bun_a));
+    write_file(packs / "GLOBAL" / "GlobalB.lzc.nuepack", make_package(ctx, "GlobalB.lzc", lzc_file));
+    write_file(packs / "TRACKS" / "STREAML4RA.BUN.nuepack", make_package(ctx, "STREAML4RA.BUN", bun_track));
+    write_file(game / "GLOBAL" / "DAMAGED.BUN", bun_a);                          // a package that cannot be rebuilt, with and without a loose file
+    write_file(packs / "GLOBAL" / "DAMAGED.BUN.nuepack", noise(3000, 77));
+    write_file(packs / "GLOBAL" / "DAMAGED2.BUN.nuepack", noise(3000, 78));
+    write_file(packs / "notes.txt", noise(10, 1));    // not a package: ignored
+    check(!read_file(packs / "GLOBAL" / "GLOBALA.BUN.nuepack").empty() && !read_file(packs / "TRACKS" / "STREAML4RA.BUN.nuepack").empty(), "the test packages were built");
+
+    {   // loose first: the loose file wins, the package fills in what is missing
+        auto s = pack_storage(game, packs, PackPolicy::loose_first, 64u << 20);
+        check(s != nullptr, "pack storage opens");
+        if (!s) return;
+        check(s->stats().packages == 5, "five packages found (two of them damaged)");
+        Status st;
+        check(slurp(*s, "data:GLOBAL/GLOBALA.BUN", &st) == bun_b && st == Status::ok, "loose_first: the loose GLOBALA.BUN");
+        check(slurp(*s, "data:GLOBAL/LOOSE_ONLY.BIN") == read_file(game / "GLOBAL" / "LOOSE_ONLY.BIN"), "a file with no package is the inner storage's");
+        check(slurp(*s, "data:CARS\\X\\vinyls.bin") == read_file(game / "CARS" / "X" / "VINYLS.BIN"), "the vinyls, as before");
+        check(slurp(*s, "data:tracks\\streaml4ra.bun", &st) == bun_track && st == Status::ok, "a file only the package has: the game's bytes, any case");
+        check(slurp(*s, "data:GLOBAL/GLOBALA.BUN.nuepack", &st).empty() && st == Status::not_found, "the package itself is not a game file");
+        slurp(*s, "data:GLOBAL/NOTHING.BUN", &st);
+        check(st == Status::not_found, "a file with neither is missing, as before");
+        slurp(*s, "data:NOTHING/NOTHING.BUN", &st);
+        check(st == Status::not_found, "and in a folder that is missing");
+        check(slurp(*s, "data:GLOBAL/DAMAGED.BUN") == bun_a, "loose_first: a damaged package is not looked at while the loose file exists");
+        slurp(*s, "data:GLOBAL/DAMAGED2.BUN", &st);
+        check(st == Status::io_error && s->stats().failures == 1 && !s->stats().last_failure.empty(), "a damaged package and no loose file: an error, counted");
+        slurp(*s, "data:GLOBAL/DAMAGED2.BUN", &st);
+        check(st == Status::io_error && s->stats().failures == 1, "and it is not tried again");
+        // a .LZC: not the original stream, the same content
+        const auto got = slurp(*s, "data:GLOBAL/GlobalB.lzc", &st);
+        check(st == Status::ok && !got.empty(), "the .LZC is served");
+        check(unjdlz(ctx, got) == lzc_content, "the .LZC decodes to the original content");
+        // handles
+        auto h = s->open("data:TRACKS/STREAML4RA.BUN", open_flags::read);
+        check(h.status == Status::ok, "open a packaged file");
+        uint64_t size = 0, pos = 0;
+        check(s->size(h.value, size) == Status::ok && size == bun_track.size(), "its size");
+        size_t got_n = 0;
+        std::vector<std::byte> buf(100);
+        check(s->read_at(h.value, 50, buf, got_n) == Status::ok && got_n == 100 && std::memcmp(buf.data(), bun_track.data() + 50, 100) == 0, "read_at");
+        check(s->seek(h.value, -20, SeekOrigin::end, pos) == Status::ok && pos == bun_track.size() - 20, "seek from the end");
+        check(s->read(h.value, buf, got_n) == Status::ok && got_n == 20 && std::memcmp(buf.data(), bun_track.data() + bun_track.size() - 20, 20) == 0, "read the tail");
+        check(s->read(h.value, buf, got_n) == Status::ok && got_n == 0, "end of file reads zero");
+        check(s->seek(h.value, -1, SeekOrigin::set, pos) == Status::invalid_argument, "a seek before the start is refused");
+        size_t w = 0;
+        std::byte one{};
+        check(s->write(h.value, {&one, 1}, w) != Status::ok, "a package file cannot be written");
+        check(s->close(h.value) == Status::ok && s->close(h.value) == Status::invalid_argument, "close, and close again");
+        // stat and folders
+        StatInfo info;
+        check(s->stat("data:TRACKS/STREAML4RA.BUN", info) == Status::ok && info.kind == EntryKind::file && info.size == bun_track.size(), "stat of a packaged file");
+        check(s->stat("data:TRACKS", info) == Status::ok && info.kind == EntryKind::directory, "a folder that only the packages have");
+        check(s->stat("data:GLOBAL/GlobalB.lzc", info) == Status::ok && info.size == got.size(), "stat of the .LZC reports the size served");
+        check(s->stat("data:NOWHERE", info) == Status::not_found, "no such folder");
+        check(names(*s, "data:TRACKS") == std::vector<std::string>{"STREAML4RA.BUN:0"} || names(*s, "data:TRACKS")[0].rfind("STREAML4RA.BUN:", 0) == 0, "list of a synthesised folder");
+        const auto root = names(*s, "data:");
+        check(std::find(root.begin(), root.end(), "TRACKS/") != root.end() && std::find(root.begin(), root.end(), "GLOBAL/") != root.end() && std::find(root.begin(), root.end(), "CARS/") != root.end(), "the root lists the loose and the packaged folders");
+        const auto global = names(*s, "data:GLOBAL");
+        check(std::count_if(global.begin(), global.end(), [](const std::string& n) { return n.rfind("GlobalB.lzc", 0) == 0; }) == 1 &&
+              std::count_if(global.begin(), global.end(), [](const std::string& n) { return n.rfind("GLOBALA.BUN", 0) == 0; }) == 1, "a file with a loose copy and a package is listed once");
+        // writes go to the game folder, even over a packaged name
+        auto wh = s->open("data:UserFiles/save.dat", open_flags::write | open_flags::create);
+        check(wh.status == Status::not_found, "no folder to create in (as before)");
+        s->create_directory("data:UserFiles");
+        wh = s->open("data:UserFiles/save.dat", open_flags::write | open_flags::create);
+        check(wh.status == Status::ok, "create in a folder that exists");
+        if (wh) s->close(wh.value);
+        auto over = s->open("data:TRACKS/STREAML4RA.BUN", open_flags::write | open_flags::create);
+        check(over.status == Status::not_found, "a packaged name in a folder that is only in the packages is not writable (the folder does not exist)");
+        if (over) s->close(over.value);
+        // stats: the rebuilt files are kept
+        const auto stats = s->stats();
+        check(stats.rebuilds >= 2 && stats.cached_bytes > 0, "rebuilds counted and bytes cached");
+        const uint64_t rebuilds = stats.rebuilds;
+        slurp(*s, "data:TRACKS/STREAML4RA.BUN");
+        check(s->stats().rebuilds == rebuilds && s->stats().cache_hits > stats.cache_hits, "a second read comes from the cache");
+        s->drop_cache();
+        check(s->stats().cached_bytes == 0, "the cache can be dropped");
+    }
+    {   // pack first: the package wins over a loose file
+        auto s = pack_storage(game, packs, PackPolicy::pack_first, 64u << 20);
+        check(s != nullptr, "pack storage (pack_first) opens");
+        if (!s) return;
+        check(slurp(*s, "data:GLOBAL/GLOBALA.BUN") == bun_a, "pack_first: the packaged GLOBALA.BUN");
+        check(slurp(*s, "data:GLOBAL/LOOSE_ONLY.BIN") == read_file(game / "GLOBAL" / "LOOSE_ONLY.BIN"), "pack_first: a file with no package is still the loose one");
+        check(slurp(*s, "data:GLOBAL/DAMAGED.BUN") == bun_a, "pack_first: a damaged package falls back to the loose file");
+        StatInfo damaged;
+        check(s->stat("data:GLOBAL/DAMAGED.BUN", damaged) == Status::ok && damaged.size == bun_a.size(), "and so does stat");
+        StatInfo info;
+        check(s->stat("data:GLOBAL/GLOBALA.BUN", info) == Status::ok && info.size == bun_a.size(), "pack_first: stat is the package's");
+    }
+    {   // a cache too small for two files: the older is evicted, an open handle keeps reading
+        auto s = pack_storage(game, packs, PackPolicy::pack_first, uint64_t(bun_a.size() + bun_track.size() - 1));
+        check(s != nullptr, "pack storage (small cache) opens");
+        if (!s) return;
+        auto h = s->open("data:GLOBAL/GLOBALA.BUN", open_flags::read);
+        uint64_t size = 0;
+        s->size(h.value, size);
+        check(slurp(*s, "data:TRACKS/STREAML4RA.BUN") == bun_track, "the second file");
+        check(s->stats().evictions >= 1 && s->stats().cached_bytes <= bun_a.size() + bun_track.size() - 1, "the first was evicted to stay under the budget");
+        std::vector<std::byte> buf(bun_a.size());
+        size_t got = 0;
+        check(s->read_at(h.value, 0, buf, got) == Status::ok && got == bun_a.size() && std::memcmp(buf.data(), bun_a.data(), got) == 0, "a handle opened before the eviction still reads its file");
+        s->close(h.value);
+        check(slurp(*s, "data:GLOBAL/GLOBALA.BUN") == bun_a, "and the evicted file is rebuilt on the next open");
+        // zero budget: nothing is kept, every open rebuilds, the bytes are right
+        auto none = pack_storage(game, packs, PackPolicy::pack_first, 0);
+        const auto first = slurp(*none, "data:GLOBAL/GLOBALA.BUN");
+        const auto second = slurp(*none, "data:GLOBAL/GLOBALA.BUN");
+        check(first == bun_a && second == bun_a && none->stats().rebuilds == 2 && none->stats().cached_bytes == 0, "no cache: rebuilt each time");
+        // several threads opening the same packaged file rebuild it once
+        auto shared = pack_storage(game, packs, PackPolicy::pack_first, 64u << 20);
+        std::vector<std::thread> threads;
+        bool all_same = true;
+        for (int k = 0; k < 6; ++k) threads.emplace_back([&] { if (slurp(*shared, "data:TRACKS/STREAML4RA.BUN") != bun_track) all_same = false; });
+        for (auto& th : threads) th.join();
+        check(all_same && shared->stats().rebuilds == 1, "concurrent opens rebuild a file once");
+    }
+    {   // a package root that does not exist
+        auto inner = nue_backend::make_nue_storage();
+        nue_backend::PackOptions o;
+        o.package_root = (work / "no_packs_here").string();
+        std::string error;
+        check(nue_backend::make_pack_storage(std::move(inner), o, &error) == nullptr && !error.empty(), "a missing package root is an error, not an empty storage");
+    }
+    nue_assets_context_destroy(ctx);
+}
+}  // namespace
+
+int main() {
+    const fs::path work = fs::temp_directory_path() / ("nfsu2_nue_storage_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(work);
+    nue_init_desc init;
+    NUE_STRUCT_INIT(&init);
+    init.api_version = NUE_API_VERSION;
+    init.backend = NUE_BACKEND_NULL;
+    init.flags = NUE_INIT_HEADLESS | NUE_INIT_NO_LOG_FILE | NUE_INIT_NO_CRASH_HANDLER | NUE_INIT_NO_CONFIG_LOAD;
+    const std::string user = (work / "user").string();
+    init.user_data_path = user.c_str();
+    if (nue_init(&init) != NUE_OK) { std::fprintf(stderr, "FAIL: nue_init: %s\n", nue_get_last_error_message()); return 1; }
+    test_storage_parity(work);
+    test_packages(work);
+    nue_shutdown();
+    std::error_code ec;
+    fs::remove_all(work, ec);
+    if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
+    std::puts("nue_storage_tests: ok");
+    return 0;
+}

@@ -1,0 +1,53 @@
+// A Storage that serves the game's resource files from .nuepack packages (docs/NUEPACK_STORAGE.md; NUE's docs/NUEPACK.md): for a file of the game
+// root "TRACKS/STREAML4RA.BUN" it looks for "TRACKS/STREAML4RA.BUN.nuepack" under the package root and, when there is one, hands out the game's own bytes
+// rebuilt from the package's source variant (nue_pack_export_container). Everything else (files without a package, writes, folders, the saves) is the inner
+// storage's, so the game reads what it always read, from wherever it is.
+//
+// What the game receives. .BUN and .BIN: the very bytes of the original file (NUE tests this on every game file). .LZC: the original is JDLZ compressed and the package
+// keeps the decoded content, so the file is compressed again with NUE's encoder: the stream differs from the original's, the content it decodes to is identical (the
+// game decompresses it itself). Rebuilding costs time (a 120 MB streaming BUN takes about a second) and memory: the result is cached, whole, under a byte budget;
+// a file that is open is never evicted from under its reader.
+//
+// Which one wins when both exist is a policy: loose_first (default; the package serves what is not there) or pack_first. Writes are never served from a package.
+// A package that cannot be rebuilt (damaged, or a container NUE cannot export) is remembered as broken: its file is the inner storage's, and an error when there is none.
+// Folders that only exist in the package root (a phone whose game folder holds nothing but packages) are synthesised, so stat and list see the game's tree.
+// Links nue::assets. NUE must be initialised. Thread: [any].
+#pragma once
+#include "platform/storage.hpp"
+#include <cstdint>
+#include <memory>
+#include <string>
+
+namespace nfsu2::platform::nue_backend {
+
+enum class PackPolicy : uint8_t { loose_first, pack_first };
+
+struct PackOptions {
+    std::string package_root;                   // native folder (or NUE VFS path) holding the packages, in the game's folder layout
+    std::string game_root = "data";             // the root of the inner storage the packages stand for
+    PackPolicy policy = PackPolicy::loose_first;
+    uint64_t cache_bytes = 256ull << 20;        // rebuilt files kept for the next open; one bigger than this is rebuilt on every open
+};
+
+struct PackStats {
+    uint64_t packages = 0;                      // packages found under the root
+    uint64_t rebuilds = 0, cache_hits = 0, evictions = 0;
+    uint64_t cached_bytes = 0, peak_cached_bytes = 0;
+    uint64_t rebuild_microseconds = 0;          // all rebuilds together
+    uint64_t last_rebuild_bytes = 0, last_rebuild_microseconds = 0;
+    uint64_t failures = 0;                      // packages that could not be rebuilt (damaged, or not exportable): their files come from the inner storage
+    std::string last_failure;
+};
+
+class PackStorage : public Storage {
+public:
+    virtual PackStats stats() = 0;
+    // True when `path` (the game's) has a package; its rebuilt size is not known without rebuilding it.
+    virtual bool has_package(std::string_view path) = 0;
+    virtual void drop_cache() = 0;
+};
+
+// null when the package root cannot be read. `inner` is wrapped: mounts, writes and everything unpackaged go to it.
+std::unique_ptr<PackStorage> make_pack_storage(std::unique_ptr<Storage> inner, const PackOptions& options, std::string* error = nullptr);
+
+}  // namespace nfsu2::platform::nue_backend

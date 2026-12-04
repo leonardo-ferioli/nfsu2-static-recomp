@@ -110,6 +110,23 @@ if(NFSU2_WITH_NUE AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SO
     set_property(TARGET nue_platform_tests PROPERTY INCLUDE_DIRECTORIES "")
     target_link_libraries(nue_platform_tests PRIVATE nfsu2_platform_nue)
     add_test(NAME nue_platform COMMAND nue_platform_tests)
+    # The game's files through NUE's virtual file system (platform/nue/nue_storage.hpp) and from .nuepack packages (platform/nue/nue_pack_storage.hpp, docs/NUEPACK_STORAGE.md).
+    # Their tests run on NUE's null backend with synthetic files; nue_pack_real_tests reads the real game folder and a folder of packages (see NFSU2_NUEPACK_DIR below).
+    set(NUE_ASSETS_TOOLS OFF CACHE BOOL "" FORCE)
+    add_library(nfsu2_storage_nue STATIC platform/nue/nue_storage.cpp platform/nue/nue_pack_storage.cpp platform/storage_path.cpp)
+    set_property(TARGET nfsu2_storage_nue PROPERTY INCLUDE_DIRECTORIES "")   # NUE's headers, not the in-tree copy
+    target_include_directories(nfsu2_storage_nue PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")
+    target_link_libraries(nfsu2_storage_nue PUBLIC nue::nue nue::assets)
+    add_executable(nue_storage_tests platform/nue/nue_storage_tests.cpp platform/std/std_storage.cpp)
+    set_property(TARGET nue_storage_tests PROPERTY INCLUDE_DIRECTORIES "")
+    target_link_libraries(nue_storage_tests PRIVATE nfsu2_storage_nue)
+    add_test(NAME nue_storage COMMAND nue_storage_tests)
+    add_executable(nue_pack_real_tests platform/nue/nue_pack_real_tests.cpp)
+    set_property(TARGET nue_pack_real_tests PROPERTY INCLUDE_DIRECTORIES "")
+    target_link_libraries(nue_pack_real_tests PRIVATE nfsu2_storage_nue)
+    # The packages made from the real game (tools/make_nuepack.py; game data, never in the repository): the same files read from the game folder and through the packages
+    # must have the same bytes. Off without a folder of packages.
+    set(NFSU2_NUEPACK_DIR "" CACHE PATH "folder of .nuepack packages made from the game folder (tools/make_nuepack.py): enables the nue_pack_real test")
 else()
     message(STATUS "NUE left out of the 64-bit build: git submodule update --init --recursive third_party/nue-engine")
 endif()
@@ -269,6 +286,9 @@ target_compile_definitions(raw_resource_tests PRIVATE NFSU2_DIFF_TRACE=1)
 target_link_libraries(raw_resource_tests PRIVATE nfsu2_raw)
 # The user's own game files used by the tests (a git worktree is not next to them: pass -DGAME_DIR=...).
 set(GAME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../data game (pc)" CACHE PATH "Folder with the game data (GLOBAL, CARS, TRACKS...) for the tests")
+if(TARGET nue_pack_real_tests AND NFSU2_NUEPACK_DIR)
+    add_test(NAME nue_pack_real COMMAND nue_pack_real_tests "${GAME_DIR}" "${NFSU2_NUEPACK_DIR}")
+endif()
 enable_testing()
 # The Win32 subset and DirectInput as a library with no dependence on the host OS (docs/NUE_HANDOVER_WIN32_DINPUT.md); its tests are legacy_win32_*.
 add_subdirectory(legacy_win32)
@@ -305,8 +325,8 @@ if(NFSU2_HAVE_NUE)
     target_link_libraries(nue_sink_smoke_test PRIVATE nfsu2_audio_nue)
     add_test(NAME nue_sink_smoke COMMAND nue_sink_smoke_test)
     # The runner's --boot64 picks its output with NFSU2_BOOT64_AUDIO (null by default): nue/auto need this library.
-    target_link_libraries(speed_raw PRIVATE nfsu2_audio_nue)
-    target_compile_definitions(speed_raw PRIVATE NFSU2_RUNNER_AUDIO_NUE=1)
+    target_link_libraries(speed_raw PRIVATE nfsu2_audio_nue nfsu2_storage_nue)
+    target_compile_definitions(speed_raw PRIVATE NFSU2_RUNNER_AUDIO_NUE=1 NFSU2_RUNNER_STORAGE_NUE=1)   # --boot64: NFSU2_BOOT64_FILES=nue, NFSU2_BOOT64_PACKS=<folder>
 endif()
 # Fast backend on the 64-bit host (docs/PORTABLE_BACKEND.md): the pages generated with `python tools/generate_fast.py --host x86_64 --no-mods --out generated_fast64`
 # (not tracked: 400 MB of source; the mods still need the platform interface of GuestPlatform), run by Platform64 over the guest arena.
@@ -330,8 +350,8 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
     target_link_libraries(speed_fast64 PRIVATE nfsu2_fast64)
     target_compile_definitions(speed_fast64 PRIVATE NFSU2_HAS_MODS=1)
     if(NFSU2_HAVE_NUE)
-        target_link_libraries(speed_fast64 PRIVATE nfsu2_audio_nue)
-        target_compile_definitions(speed_fast64 PRIVATE NFSU2_RUNNER_AUDIO_NUE=1)
+        target_link_libraries(speed_fast64 PRIVATE nfsu2_audio_nue nfsu2_storage_nue)
+        target_compile_definitions(speed_fast64 PRIVATE NFSU2_RUNNER_AUDIO_NUE=1 NFSU2_RUNNER_STORAGE_NUE=1)
     endif()
     if(NFSU2_HAVE_NUE AND NFSU2_D3D9_GROUP)
         # The game in a NUE window (plan H5): NUE's window, input, audio and nue_gfx with NUE's Direct3D 9 layer. Opens a window: not a ctest.
@@ -350,7 +370,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
         add_executable(nfsu2_launcher64 WIN32 launcher64.cpp launcher_ini.cpp "${IMAGE_DATA64_CPP}")
         set_property(TARGET nfsu2_launcher64 PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")
         set_source_files_properties("${IMAGE_DATA64_CPP}" PROPERTIES COMPILE_OPTIONS "-Wno-c23-extensions;-Wno-c++-extensions")
-        target_link_libraries(nfsu2_launcher64 PRIVATE nue::entry nfsu2_platform_nue nfsu2_audio_nue nfsu2_fast64)
+        target_link_libraries(nfsu2_launcher64 PRIVATE nue::entry nfsu2_platform_nue nfsu2_audio_nue nfsu2_storage_nue nfsu2_fast64)
         if(TARGET Python3::Interpreter)
             add_test(NAME launcher64_cli COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_launcher64.py" $<TARGET_FILE:nfsu2_launcher64> "${GAME_DIR}")
         endif()

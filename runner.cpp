@@ -25,6 +25,11 @@ using ActivePlatform=nfsu2raw::Platform;
 #ifdef NFSU2_RUNNER_AUDIO_NUE
 #include "platform/audio/nue/nue_sink.hpp"
 #endif
+#ifdef NFSU2_RUNNER_STORAGE_NUE
+#include "platform/nue/nue_pack_storage.hpp"
+#include "platform/nue/nue_storage.hpp"
+#include "nue/nue.h"
+#endif
 #endif
 #include <chrono>
 #include <thread>
@@ -54,6 +59,33 @@ int main(int argc,char** argv){
             if(!arena){const char* error=nullptr;arena=nfsu2::guest::create_arena(nfsu2::guest::arena_config_from_environment(),&error);if(!arena)throw Fault(std::string("arena: ")+(error?error:"?"));}
             Cpu c;Platform64 p(c,argv[2],argv[3]);
             std::string error;auto options=parse_win32_layer(argc>5?argv[5]:"all",error);if(!error.empty())throw Fault("unknown Win32 group "+error);
+#ifdef NFSU2_RUNNER_STORAGE_NUE
+            // NFSU2_BOOT64_FILES=nue: the game's files through NUE's virtual file system (NUE started headless here) instead of std::filesystem; NFSU2_BOOT64_PACKS=<folder> adds
+            // the .nuepack packages in it (NFSU2_BOOT64_PACK_POLICY=pack|loose, default loose; NFSU2_BOOT64_PACK_CACHE_MB, default 256). The import trace must not change.
+            const char* want_files=std::getenv("NFSU2_BOOT64_FILES");
+            const char* want_packs=std::getenv("NFSU2_BOOT64_PACKS");
+            if((want_files&&std::string(want_files)=="nue")||(want_packs&&*want_packs)){
+                nue_init_desc init;NUE_STRUCT_INIT(&init);init.api_version=NUE_API_VERSION;init.backend=NUE_BACKEND_NULL;
+                init.flags=NUE_INIT_HEADLESS|NUE_INIT_NO_LOG_FILE|NUE_INIT_NO_CRASH_HANDLER|NUE_INIT_NO_CONFIG_LOAD;
+                const std::string user_dir=(std::filesystem::temp_directory_path()/("nfsu2_boot64_nue_"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))).string();
+                init.user_data_path=user_dir.c_str();
+                if(nue_init(&init)!=NUE_OK)throw Fault(std::string("nue_init: ")+nue_get_last_error_message());
+                options.storage_factory=[want_packs]()->std::unique_ptr<nfsu2::platform::Storage>{
+                    namespace nb=nfsu2::platform::nue_backend;
+                    std::unique_ptr<nfsu2::platform::Storage> storage=nb::make_nue_storage();
+                    if(!want_packs||!*want_packs)return storage;
+                    nb::PackOptions po;po.package_root=want_packs;
+                    const char* policy=std::getenv("NFSU2_BOOT64_PACK_POLICY");
+                    po.policy=policy&&std::string(policy)=="pack"?nb::PackPolicy::pack_first:nb::PackPolicy::loose_first;
+                    if(const char* mb=std::getenv("NFSU2_BOOT64_PACK_CACHE_MB"))po.cache_bytes=std::strtoull(mb,nullptr,10)<<20;
+                    std::string error;
+                    auto packs=nb::make_pack_storage(std::move(storage),po,&error);
+                    if(!packs)throw Fault("NFSU2_BOOT64_PACKS: "+error);
+                    std::cout<<"file storage: NUE virtual file system, "<<packs->stats().packages<<" packages in "<<want_packs<<std::endl;
+                    return packs;
+                };
+            }
+#endif
             Win32Facade facade(p,options);
             // DirectSound: the NUE layer over the output the host picks (NFSU2_BOOT64_AUDIO=null|wasapi|nue|auto). Default null: headless, no sound card is opened and
             // the clock keeps real time (a frozen clock keeps the game's audio start-up waiting for ever). The guest's handles mean what the Win32 layer says.

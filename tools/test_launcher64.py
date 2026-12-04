@@ -98,6 +98,30 @@ class Launcher64(unittest.TestCase):
         result = run(["--verify-only", "--config", str(self.tmp / "nope.ini"), "--game-dir", str(GAME)])
         self.assertEqual(result.returncode, 2)
 
+    def test_game_files_come_from_nue_and_packages_are_checked(self):
+        # NUE's virtual file system is the default; a package folder is listed (a .nuepack is only opened when its file is), a missing one is a verification failure
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("game files through NUE's file system", self.log())
+        packs = self.tmp / "packs"
+        (packs / "GLOBAL").mkdir(parents=True)
+        (packs / "GLOBAL" / "GLOBALA.BUN.nuepack").write_bytes(b"not read at this point")
+        (packs / "readme.txt").write_text("not a package")
+        result = run(["--verify-only", "--config", str(self.write_ini("[launcher]\npack_policy=pack\npack_cache_mb=64\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs),
+                      "--pack-dir", str(packs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("packages: 1 found in", self.log())
+        self.assertIn("(package first, cache 64 MB)", self.log())
+        missing = run(["--verify-only", "--game-dir", str(GAME), "--log-dir", str(self.logs), "--pack-dir", str(self.tmp / "no_packs")])
+        self.assertEqual(missing.returncode, 4)
+        self.assertIn("cannot be used", self.log())
+
+    def test_package_options_are_validated(self):
+        self.assertEqual(run(["--pack-policy", "both"]).returncode, 2)
+        self.assertEqual(run(["--file-backend", "ntfs"]).returncode, 2)
+        self.assertEqual(run(["--pack-dir", str(self.tmp), "--file-backend", "std"]).returncode, 2)
+        self.assertIn("--pack-dir", run(["--help"]).stdout)
+
     def test_detail_options_are_checked(self):
         self.assertEqual(run(["--world-detail", "ultra"]).returncode, 2)
         self.assertEqual(run(["--streamer-lookahead", "11"]).returncode, 2)
