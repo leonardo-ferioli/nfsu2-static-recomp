@@ -361,7 +361,15 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
         add_custom_command(OUTPUT "${IMAGE_DATA64_CPP}"
             COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_image.py" "${CMAKE_CURRENT_SOURCE_DIR}/generated/platform_image.inc" "${CMAKE_CURRENT_SOURCE_DIR}/export" "${IMAGE_DATA64_CPP}"
             DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_image.py" "${CMAKE_CURRENT_SOURCE_DIR}/generated/platform_image.inc" ${IMAGE_BLOCK_FILES64} VERBATIM)
-        add_executable(nfsu2_launcher64 WIN32 launcher64.cpp launcher_ini.cpp "${IMAGE_DATA64_CPP}")
+        if(ANDROID)
+            # Android: the app's native library, libmain.so, which SDL's activity loads and calls through SDL_main (nue::entry -> nue_main); 16 KB pages.
+            add_library(nfsu2_launcher64 SHARED launcher64.cpp launcher_ini.cpp "${IMAGE_DATA64_CPP}")
+            set_target_properties(nfsu2_launcher64 PROPERTIES OUTPUT_NAME main)
+            target_link_options(nfsu2_launcher64 PRIVATE -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384)
+            target_link_libraries(nfsu2_launcher64 PRIVATE log android)
+        else()
+            add_executable(nfsu2_launcher64 WIN32 launcher64.cpp launcher_ini.cpp "${IMAGE_DATA64_CPP}")
+        endif()
         set_property(TARGET nfsu2_launcher64 PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")
         set_source_files_properties("${IMAGE_DATA64_CPP}" PROPERTIES COMPILE_OPTIONS "-Wno-c23-extensions;-Wno-c++-extensions")
         target_link_libraries(nfsu2_launcher64 PRIVATE nue::entry nfsu2_platform_nue nfsu2_audio_nue nfsu2_fast64)
