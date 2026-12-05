@@ -62,6 +62,7 @@ int main(int argc,char** argv){
 #ifdef NFSU2_RUNNER_STORAGE_NUE
             // NFSU2_BOOT64_FILES=nue: the game's files through NUE's virtual file system (NUE started headless here) instead of std::filesystem; NFSU2_BOOT64_PACKS=<folder> adds
             // the .nuepack packages in it (NFSU2_BOOT64_PACK_POLICY=pack|loose, default loose; NFSU2_BOOT64_PACK_CACHE_MB, default 256). The import trace must not change.
+            struct NueEnd{bool started=false;~NueEnd(){if(started)nue_shutdown();}} nue_end;   // after the facade (declared before it): its storage unmounts first
             const char* want_files=std::getenv("NFSU2_BOOT64_FILES");
             const char* want_packs=std::getenv("NFSU2_BOOT64_PACKS");
             if((want_files&&std::string(want_files)=="nue")||(want_packs&&*want_packs)){
@@ -70,6 +71,7 @@ int main(int argc,char** argv){
                 const std::string user_dir=(std::filesystem::temp_directory_path()/("nfsu2_boot64_nue_"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))).string();
                 init.user_data_path=user_dir.c_str();
                 if(nue_init(&init)!=NUE_OK)throw Fault(std::string("nue_init: ")+nue_get_last_error_message());
+                nue_end.started=true;
                 options.storage_factory=[want_packs]()->std::unique_ptr<nfsu2::platform::Storage>{
                     namespace nb=nfsu2::platform::nue_backend;
                     std::unique_ptr<nfsu2::platform::Storage> storage=nb::make_nue_storage();
