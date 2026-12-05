@@ -3,6 +3,7 @@
 #include "guest_arena.hpp"
 #include "difftrace.hpp"
 #include "host_os.hpp"
+#include "x87_soft.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -159,6 +160,7 @@ uint64_t run(Cpu& c,uint32_t stop,uint64_t budget){
 
 // x87 80-bit operands are kept as ten raw bytes. Native long double on Windows
 // is only 64 bits; these operations deliberately use x87 memory instructions.
+#if defined(__i386__) || defined(__x86_64__) || defined(_M_IX86) || defined(_M_X64)
 struct F80 {uint8_t bytes[10];};
 static F80 unpack80(V v){F80 f{};std::memcpy(&f,&v,10);return f;}
 static V pack80(const F80& f){V v=0;std::memcpy(&v,&f,10);return v;}
@@ -210,6 +212,49 @@ V float_op(const char* op,V a,unsigned an,V b,unsigned bn,unsigned out){
     }else throw Fault(std::string("unlowered float operation ")+op);
     return from80(z,out);
 }
+#else
+// A host without the x87 (arm64): the same operations in exact 80-bit software (x87_soft.hpp) with the x87's power-on control word (round to nearest,
+// 64-bit significand), which is what the x87 path above runs with.
+V float_op(const char* op,V a,unsigned an,V b,unsigned bn,unsigned out){
+    namespace xs=x87soft;
+    const xs::Ctl ctl=xs::control(0x037f);
+    auto to80=[](V v,unsigned n)->xs::Ext{
+        if(n==10){uint8_t raw[10];std::memcpy(raw,&v,10);return xs::load(raw);}
+        if(n==4)return xs::from_f32(uint32_t(v));
+        if(n==8)return xs::from_f64(uint64_t(v));
+        throw Fault("unsupported floating point width");
+    };
+    auto from80=[&](xs::Ext x,unsigned n)->V{
+        if(n==10){uint8_t raw[10];xs::store(raw,x);V v=0;std::memcpy(&v,raw,10);return v;}
+        if(n==4)return xs::to_f32(x,ctl);
+        if(n==8)return xs::to_f64(x,ctl);
+        throw Fault("unsupported floating point result width");
+    };
+    if(std::strcmp(op,"INT2FLOAT")==0)return from80(xs::from_int(static_cast<int64_t>(signed_value(a,an))),out);
+    const xs::Ext x=to80(a,an);
+    if(std::strcmp(op,"FLOAT2FLOAT")==0)return from80(x,out);
+    if(std::strcmp(op,"FLOAT_NAN")==0)return (x.se&0x7fff)==0x7fff && (x.sig&0x7fffffffffffffffull)!=0;
+    if(std::strcmp(op,"FLOAT_NEG")==0)return from80(xs::negate(x),out);
+    if(std::strcmp(op,"FLOAT_ABS")==0)return from80(xs::absolute(x),out);
+    if(std::strcmp(op,"FLOAT_SQRT")==0)return from80(xs::sqrt(x,ctl),out);
+    if(std::strcmp(op,"ROUND")==0)return from80(xs::rndint(x,ctl),out);
+    if(std::strcmp(op,"TRUNC")==0){   // FISTTP: toward zero; out of range gives the integer indefinite
+        const xs::IntResult r=xs::to_int(x,3,64);
+        return static_cast<V>(r.ok?r.value:INT64_MIN)&mask(out);
+    }
+    const xs::Ext y=to80(b,bn);
+    if(std::strcmp(op,"FLOAT_ADD")==0)return from80(xs::add(x,y,ctl),out);
+    if(std::strcmp(op,"FLOAT_SUB")==0)return from80(xs::add(x,y,ctl,true),out);
+    if(std::strcmp(op,"FLOAT_MULT")==0)return from80(xs::mul(x,y,ctl),out);
+    if(std::strcmp(op,"FLOAT_DIV")==0)return from80(xs::div(x,y,ctl),out);
+    const xs::Order order=xs::compare(x,y);
+    if(std::strcmp(op,"FLOAT_EQUAL")==0)return order==xs::EQUAL;
+    if(std::strcmp(op,"FLOAT_NOTEQUAL")==0)return order!=xs::EQUAL;
+    if(std::strcmp(op,"FLOAT_LESS")==0)return order==xs::LESS;
+    if(std::strcmp(op,"FLOAT_LESSEQUAL")==0)return order==xs::LESS || order==xs::EQUAL;
+    throw Fault(std::string("unlowered float operation ")+op);
+}
+#endif
 #if __has_include("generated/template_instantiations.inc")
 #include "generated/template_instantiations.inc"
 #endif
