@@ -2,6 +2,7 @@
 #include "guest_memory.hpp"
 #include "guest_arena.hpp"
 #include "difftrace.hpp"
+#include "host_os.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -109,25 +110,25 @@ void Cpu::map(uint32_t base,size_t size) {
 #ifdef NFSU2_DIFF_TRACE
 thread_local DiffTrace* diff_trace=nullptr;
 static uint64_t env_range(bool high){
-    char text[64];if(!GetEnvironmentVariableA("NFSU2_DIFF_LOG_RANGE",text,sizeof(text)))return high?0:~0ull;
-    const char* colon=std::strchr(text,':');return high?(colon?std::strtoull(colon+1,nullptr,10):0):std::strtoull(text,nullptr,10);
+    const std::string text=host_os::environment("NFSU2_DIFF_LOG_RANGE");if(text.empty())return high?0:~0ull;
+    const char* colon=std::strchr(text.c_str(),':');return high?(colon?std::strtoull(colon+1,nullptr,10):0):std::strtoull(text.c_str(),nullptr,10);
 }
 uint64_t diff_log_lo=env_range(false),diff_log_hi=env_range(true);
 void diff_log(uint32_t pc,uint64_t index){
-    static FILE* log=[]{char path[260];return GetEnvironmentVariableA("NFSU2_DIFF_LOG_FILE",path,sizeof(path))?std::fopen(path,"w"):nullptr;}();
+    static FILE* log=[]{const std::string path=host_os::environment("NFSU2_DIFF_LOG_FILE");return path.empty()?nullptr:std::fopen(path.c_str(),"w");}();
     if(log)std::fprintf(log,"%llu %08x\n",(unsigned long long)index,pc);
 }
 void diff_trace_exit(Cpu& c,uint32_t to_pc){
     auto* t=diff_trace;if(!t)return;
     // Only the architectural register file; the shadow EIP at 644..647 differs by design between backends.
-    static const bool mask_flags=GetEnvironmentVariableA("NFSU2_DIFF_MASK_FLAGS",nullptr,0)!=0;
+    static const bool mask_flags=host_os::environment_set("NFSU2_DIFF_MASK_FLAGS");
     uint8_t snapshot[0x1400];std::memcpy(snapshot,c.regs.data(),sizeof(snapshot));std::memset(snapshot+644,0,4);
     if(mask_flags)std::memset(snapshot+0x200,0,0x20); // flag bytes proven dead are not materialized by the fast backend
     uint64_t h=t->reg_hash;
     for(size_t i=0;i<sizeof(snapshot);i+=8){uint64_t w;std::memcpy(&w,snapshot+i,8);h=(h^w)*1099511628211ull;}
     h=(h^to_pc)*1099511628211ull;t->reg_hash=h;t->last_exit[t->exits++%DiffTrace::ring]=to_pc;
     // Optional per-exit checkpoints to locate the first divergence between backends.
-    static FILE* checkpoints=[]{char path[260];return GetEnvironmentVariableA("NFSU2_DIFF_CHECKPOINTS",path,sizeof(path))?std::fopen(path,"w"):nullptr;}();
+    static FILE* checkpoints=[]{const std::string path=host_os::environment("NFSU2_DIFF_CHECKPOINTS");return path.empty()?nullptr:std::fopen(path.c_str(),"w");}();
     if(checkpoints)std::fprintf(checkpoints,"%llu %08x %016llx %llu\n",(unsigned long long)t->exits,to_pc,(unsigned long long)t->pc_hash,(unsigned long long)t->instructions);
 }
 #endif

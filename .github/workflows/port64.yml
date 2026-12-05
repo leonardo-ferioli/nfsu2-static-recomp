@@ -42,3 +42,36 @@ jobs:
           name: linux-x64-build-log
           path: build.log
           if-no-files-found: ignore
+
+  # Android arm64 (plan H8), first step: the core and the launcher compiled with the NDK for arm64-v8a (the guest's x87 in double, the generator's
+  # default on aarch64). No APK yet and nothing runs: the runner has no arm64 device.
+  android-arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build python3
+          echo "NDK: $ANDROID_NDK_LATEST_HOME"
+          "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++" --version
+      - name: Generate the translated code (aarch64)
+        run: python3 tools/generate_fast.py --host aarch64 --export-only --out generated_fast64
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26
+      - name: Build the core and the launcher
+        run: |
+          set -o pipefail
+          cmake --build build --target nfsu2_fast64 nfsu2_launcher64 -- -k 0 2>&1 | tee build.log
+      - name: Build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-build-log
+          path: build.log
+          if-no-files-found: ignore
