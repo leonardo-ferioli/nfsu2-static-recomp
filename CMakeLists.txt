@@ -365,7 +365,9 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
             # Android: the app's native library, libmain.so, which SDL's activity loads and calls through SDL_main (nue::entry -> nue_main); 16 KB pages.
             add_library(nfsu2_launcher64 SHARED launcher64.cpp launcher_ini.cpp "${IMAGE_DATA64_CPP}")
             set_target_properties(nfsu2_launcher64 PROPERTIES OUTPUT_NAME main)
-            target_link_options(nfsu2_launcher64 PRIVATE -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384)
+            # SDL_main (nue::entry's main, renamed by SDL_main.h) is in a static library and nothing in the program calls it: the activity looks it up
+            # by name, so the linker is told to keep it.
+            target_link_options(nfsu2_launcher64 PRIVATE -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -Wl,--undefined=SDL_main)
             target_link_libraries(nfsu2_launcher64 PRIVATE log android)
         else()
             add_executable(nfsu2_launcher64 WIN32 launcher64.cpp launcher_ini.cpp "${IMAGE_DATA64_CPP}")
