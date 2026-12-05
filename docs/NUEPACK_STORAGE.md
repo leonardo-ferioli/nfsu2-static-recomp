@@ -91,6 +91,16 @@ costs about 5 times a plain rebuild (JDLZ encoder). The first read of a track's 
 rebuilding whole files (section 6).
 
 
+### What was and was not exercised
+
+* ctest (Windows x64, `-DNFSU2_NUEPACK_DIR=<packages>`): `nue_storage` (synthetic, no game data), `nue_pack_real` (the sample of 11 files; `--all` for the 768) and the other
+  54 tests pass (`platform64_4g` failed once under `ctest -j4`, memory contention, and passes alone).
+* Headless boot `speed_raw --boot64` with the game folder: with `NFSU2_BOOT64_FILES=nue`, and with `NFSU2_BOOT64_PACKS=<packages> NFSU2_BOOT64_PACK_POLICY=pack`, it
+  makes the same calls in the same order and stops at the same import (`Direct3DCreate9`, no GPU in that program) after the same 684 110 translated instructions as with
+  std::filesystem. That boot only opens one file, so **the game has not yet read a packaged file**: that needs a real run of `nfsu2_launcher64 --pack-dir <packages>
+  --pack-policy pack` (a window; the 64-bit program needs `generated_fast64`, which this session did not build). `launcher64_cli` (new cases for the options) was not run for the
+  same reason; `launcher64.cpp` compiles.
+
 ## 5. How the `astc` variant would reach the GPU (design; nothing of this is built yet)
 
 Today (checked in `third_party/nue-engine/src/legacy/d3d9/src/layer/layer_resources.cpp` and `formats.cpp`): `create_texture` picks the GPU format once with
