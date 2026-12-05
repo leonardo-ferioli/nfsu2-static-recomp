@@ -229,6 +229,9 @@ fs::path resolve_game_dir(const Config& config, const fs::path& program_dir, std
         tried.push_back(c.string());
         std::error_code ec;
         if (fs::is_directory(c / "GLOBAL", ec)) return fs::absolute(c);   // the game folder is recognised by its data folders
+        // Started from the packages alone: the game folder is only where the game's saves and settings go (UserFiles) and any file that has no package; its data folders
+        // are the package folder's.
+        if (!config.pack_dir.empty() && fs::is_directory(config.pack_dir / "GLOBAL", ec) && fs::is_directory(c, ec)) return fs::absolute(c);
     }
     return {};
 }
@@ -346,7 +349,7 @@ int run(int argc, char** argv) {
     std::vector<std::string> missing;
     for (const char* directory : {"GLOBAL", "FRONTEND", "CARS", "TRACKS", "SOUND", "LANGUAGES"}) {
         std::error_code ec;
-        if (!fs::is_directory(game / directory, ec)) missing.push_back(directory);
+        if (!fs::is_directory(game / directory, ec) && (config.pack_dir.empty() || !fs::is_directory(config.pack_dir / directory, ec))) missing.push_back(directory);
     }
     if (!missing.empty()) {
         std::string text = "Faltan carpetas de datos del juego en " + game.string() + ":";

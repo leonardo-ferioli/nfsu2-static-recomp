@@ -116,6 +116,24 @@ class Launcher64(unittest.TestCase):
         self.assertEqual(missing.returncode, 4)
         self.assertIn("cannot be used", self.log())
 
+    def test_the_data_folders_may_be_the_packages(self):
+        # started from packages: GLOBAL, FRONTEND, CARS, TRACKS, LANGUAGES come from the package folder; SOUND (not packaged) is still loose
+        packs = self.tmp / "packs"
+        for folder in ("GLOBAL", "FRONTEND", "CARS", "TRACKS", "LANGUAGES"):
+            (packs / folder).mkdir(parents=True)
+        game = self.tmp / "game"
+        (game / "SOUND").mkdir(parents=True)
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(game), "--log-dir", str(self.logs), "--pack-dir", str(packs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("packages: 0 found in", self.log())
+        # without the package folder the same game folder is not a game folder
+        self.assertEqual(run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(game), "--log-dir", str(self.logs)]).returncode, 3)
+        # the packages cover everything but SOUND: that folder is still reported
+        shutil.rmtree(game / "SOUND")
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(game), "--log-dir", str(self.logs), "--pack-dir", str(packs)])
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("SOUND", self.log())
+
     def test_package_options_are_validated(self):
         self.assertEqual(run(["--pack-policy", "both"]).returncode, 2)
         self.assertEqual(run(["--file-backend", "ntfs"]).returncode, 2)

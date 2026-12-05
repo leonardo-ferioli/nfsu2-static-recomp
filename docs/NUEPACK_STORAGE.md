@@ -147,5 +147,12 @@ file's). Textures that the game creates with fewer levels than the file's chain 
   needed while the game decompresses the stream itself.
 * `list` reports size 0 for a packaged file that is not in the inner storage and not rebuilt yet (rebuilding every file of a folder to answer a listing would cost
   seconds); `stat` and handles report the real size.
-* Android: the launcher still demands the game folders (`GLOBAL`, `CARS`...) to exist as real folders; with `use_nue_root` and the synthesised folders of
-  `PackStorage` that check can go once the Android entry point exists (the integration session's work).
+* Where the code lives: `NueStorage` and `PackStorage` are plain port code (`platform/nue/`), compiled and statically linked into the program that carries the translated
+  game image (`nfsu2_launcher64`; `speed_raw`/`speed_fast64` for the headless boot). There is no separate tool or step: the program opens the packages itself. The game's
+  file accesses all go through the Win32 facade's file group (CreateFileA/W, ReadFile, mappings, FindFirstFile...), so no hook into the game's own functions (mods) was needed.
+* Starting from the packages alone: with `--pack-dir`, the launcher accepts a game folder that has none of the data folders when the package folder has `GLOBAL`, and a data
+  folder (`GLOBAL`, `FRONTEND`, `CARS`, `TRACKS`, `LANGUAGES`) may be the package folder's. The game folder is then only where `UserFiles` and the loose files go. Not
+  covered by the packages (they hold the `.BUN/.LZC/.BIN` resource containers only): `SOUND`, `MOVIES`, `SDATA`, `UserFiles`, the 63 `VINYLS.BIN`, the six non-container `.bin`
+  files and the 47 packages NUE cannot rebuild: those still have to be loose files. `SOUND` is still required to exist by the launcher's check.
+* Android: with `use_nue_root` and the synthesised folders of `PackStorage` the loose game folders could go too, once the Android entry point exists (the integration
+  session's work).
