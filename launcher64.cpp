@@ -40,6 +40,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <io.h>
 #endif
 
 // The guest image blocks held in the program (image_data.cpp, made by tools/embed_image.py).
@@ -221,10 +222,13 @@ bool attach_console() {
     return false;
 }
 // stdout and stderr into a file: what the layers print there (the Direct3D 9 layer, the audio banks, NFSU2_FRAME_TRACE) is kept.
+// The file is opened once, for stdout, and stderr shares its descriptor: opening it a second time for stderr fails (the file is in use), and a
+// stderr left closed ends the process at its first message without a word (that is what stopped the game after Direct3DCreate9). If stdout
+// cannot be redirected, both stay where they are.
 void output_to_file(const fs::path& file) {
     FILE* stream;
-    _wfreopen_s(&stream, file.wstring().c_str(), L"w", stdout);
-    _wfreopen_s(&stream, file.wstring().c_str(), L"a", stderr);
+    if (_wfreopen_s(&stream, file.wstring().c_str(), L"w", stdout) != 0) return;
+    if (_wfreopen_s(&stream, L"NUL", L"w", stderr) == 0) _dup2(_fileno(stdout), _fileno(stderr));
     std::setvbuf(stdout, nullptr, _IOLBF, 4096);
     std::setvbuf(stderr, nullptr, _IONBF, 0);
 }
