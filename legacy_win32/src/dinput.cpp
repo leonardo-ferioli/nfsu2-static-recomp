@@ -235,6 +235,10 @@ public:
             write_object(out, i);
         }
         if (kind_ == Kind::mouse && relative_) { rel_x_ = rel_y_ = rel_z_ = 0; }   // relative axes report the motion since the last read
+        // A mouse button pressed and released between two reads is reported down once. The real DirectInput reports only the state at the
+        // moment of the read and loses such a press; a tap on a touch screen (the platform's mouse emulation) can be shorter than a game's
+        // frame, and it is the only way to click there.
+        if (kind_ == Kind::mouse) for (bool& pressed : pressed_since_read_) pressed = false;
         return hr::ok;
     }
 
@@ -469,7 +473,10 @@ protected:
         case Kind::mouse:
             if (e.kind == platform::InputEventKind::mouse_motion) { rel_x_ += e.value; rel_y_ += e.value2; abs_x_ += e.value; abs_y_ += e.value2; }
             else if (e.kind == platform::InputEventKind::mouse_wheel) { rel_z_ += e.value; abs_z_ += e.value; }
-            else if (e.kind == platform::InputEventKind::mouse_button) { const uint32_t b = mouse_button_of(e.code); if (b < 5) buttons_[b] = e.value != 0; }
+            else if (e.kind == platform::InputEventKind::mouse_button) {
+                const uint32_t b = mouse_button_of(e.code);
+                if (b < 5) { buttons_[b] = e.value != 0; if (e.value) pressed_since_read_[b] = true; }
+            }
             break;
         case Kind::joystick:
             if (e.pad != instance_.pad) break;
@@ -517,7 +524,7 @@ protected:
         if (o.kind == 1) {
             bool down = false;
             if (kind_ == Kind::keyboard) down = key_down_[o.native_offset];
-            else if (kind_ == Kind::mouse) down = buttons_[o.index];
+            else if (kind_ == Kind::mouse) down = buttons_[o.index] || pressed_since_read_[o.index];
             else down = (pad_.buttons >> o.index) & 1;
             if (offset < out.size()) out[offset] = down ? std::byte{0x80} : std::byte{0};
         } else if (o.kind == 2) {
@@ -606,6 +613,7 @@ protected:
     std::array<uint32_t, kAxisCount> deadzone_{}, saturation_{};
     bool key_down_[256] = {};
     bool buttons_[8] = {};
+    bool pressed_since_read_[8] = {};              // mouse: a press seen since the last GetDeviceState (see get_device_state)
     int32_t rel_x_ = 0, rel_y_ = 0, rel_z_ = 0, abs_x_ = 0, abs_y_ = 0, abs_z_ = 0;
     platform::GamepadState pad_;
 };

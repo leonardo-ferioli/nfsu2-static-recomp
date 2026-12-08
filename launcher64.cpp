@@ -421,6 +421,9 @@ int nue_main(int argc, char** argv) {
     init.app_name = "Need for Speed Underground 2"; init.app_id = "nfsu2-port"; init.org_name = "NUE";
     init.log_level = NUE_LOG_INFO;
     if (!NUE_SUCCEEDED(nue_init(&init))) { std::cerr << "nue_init: " << nue_get_last_error_message() << "\n"; return 1; }
+    // A touch is the left mouse button at the touched point (the menus read the cursor with GetCursorPos and click with the left button):
+    // touch screens on Windows and Android work without a mouse.
+    nue_touch_set_mouse_emulation(NUE_TRUE);
     const int status = run(argc, argv);
     nue_shutdown();
     return status;

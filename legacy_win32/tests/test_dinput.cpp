@@ -137,6 +137,14 @@ static void test_dinput() {
     std::memcpy(axes, mstate.data(), 12);
     CHECK(axes[0] == 0 && axes[1] == 0 && axes[2] == 0);                       // the motion was consumed
     CHECK(mstate[13] == 0x80);                                                 // the buttons are state
+    // A press and release between two reads (a touch tap shorter than a frame) is reported down once, then up.
+    f.input.mouse_button(1 /* platform left */, true, f.next());
+    f.input.mouse_button(1, false, f.next());
+    f.input.pump();
+    CHECK_EQ(read_mouse(), hr::ok);
+    CHECK(mstate[12] == 0x80);
+    CHECK_EQ(read_mouse(), hr::ok);
+    CHECK(mstate[12] == 0);
     CHECK_EQ(mouse->unacquire(), hr::ok);
     CHECK_EQ(mouse->set_property_dword(prop::axismode, how::device, 0, axismode::absolute), hr::ok);
     CHECK_EQ(mouse->acquire(), hr::ok);
