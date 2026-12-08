@@ -83,7 +83,34 @@ private:
         input_.push_back(e);
         if (input_.size() > 65536) input_.erase(input_.begin(), input_.begin() + 32768);
     }
+    // NFSU2_NUE_WINDOW_TRACE: the window's focus, size and lifecycle events; NFSU2_NUE_INPUT_TRACE: also mouse buttons and touches (a touch with the
+    // mouse emulation on comes as a finger and as mouse events).
+    static void trace_event(const nue_event& e) {
+        const char* name = nullptr;
+        switch (e.type) {
+        case NUE_EVENT_WINDOW_FOCUS_GAINED: name = "focus gained"; break;
+        case NUE_EVENT_WINDOW_FOCUS_LOST: name = "focus lost"; break;
+        case NUE_EVENT_WINDOW_PIXEL_SIZE_CHANGED: name = "pixel size changed"; break;
+        case NUE_EVENT_WINDOW_DISPLAY_CHANGED: case NUE_EVENT_DISPLAY_CHANGED: name = "display changed"; break;
+        case NUE_EVENT_APP_PAUSED: name = "app paused"; break;
+        case NUE_EVENT_APP_RESUMED: name = "app resumed"; break;
+        case NUE_EVENT_SURFACE_LOST: name = "surface lost"; break;
+        case NUE_EVENT_SURFACE_CREATED: name = "surface created"; break;
+        case NUE_EVENT_WINDOW_MOUSE_ENTER: name = "mouse enter"; break;
+        case NUE_EVENT_WINDOW_MOUSE_LEAVE: name = "mouse leave"; break;
+        default: break;
+        }
+        if (name && (trace_window() || trace_input())) std::fprintf(stderr, "nue window: %s (window %u)\n", name, e.window_id);
+        if (!trace_input()) return;
+        if (e.type == NUE_EVENT_MOUSE_BUTTON_DOWN || e.type == NUE_EVENT_MOUSE_BUTTON_UP)
+            std::fprintf(stderr, "nue input: mouse button %u %s at %.0f,%.0f\n", unsigned(e.payload.button.button), e.type == NUE_EVENT_MOUSE_BUTTON_DOWN ? "down" : "up",
+                         e.payload.button.x, e.payload.button.y);
+        if (e.type == NUE_EVENT_FINGER_DOWN || e.type == NUE_EVENT_FINGER_UP || e.type == NUE_EVENT_FINGER_CANCELED)
+            std::fprintf(stderr, "nue input: finger %s at %.3f,%.3f\n", e.type == NUE_EVENT_FINGER_DOWN ? "down" : e.type == NUE_EVENT_FINGER_UP ? "up" : "canceled",
+                         e.payload.finger.x, e.payload.finger.y);
+    }
     void sort(const nue_event& e) {
+        trace_event(e);
         switch (e.type) {
         case NUE_EVENT_WINDOW_CLOSE_REQUESTED: window_event(EventKind::close); break;
         case NUE_EVENT_WINDOW_FOCUS_GAINED: window_event(EventKind::focus_gained); break;
