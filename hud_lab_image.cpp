@@ -84,14 +84,24 @@ void draw_text(Frame& f, int x, int y, const std::string& text, int scale, uint3
     }
 }
 
-int outline_groups(Frame& frame, const std::vector<GroupSeen>& groups, const std::vector<uint16_t>& only, float virtual_width, float virtual_height) {
+PixelBox fit_area(float vw, float vh, int fw, int fh) {
+    if (!(vw > 0) || !(vh > 0) || fw <= 0 || fh <= 0) return {0, 0, fw, fh};
+    const float scale = std::min(float(fw) / vw, float(fh) / vh);
+    const int w = int(std::lround(vw * scale)), h = int(std::lround(vh * scale));
+    const int x = (fw - w) / 2, y = (fh - h) / 2;
+    return {x, y, x + w, y + h};
+}
+
+int outline_groups(Frame& frame, const std::vector<GroupSeen>& groups, const std::vector<uint16_t>& only, float virtual_width, float virtual_height, PixelBox area) {
+    if (area.x1 <= area.x0 || area.y1 <= area.y0) area = {0, 0, frame.width, frame.height};
     int drawn = 0;
     const int scale = std::max(2, frame.height / 240);
     int index = 0;
     for (const GroupSeen& g : groups) {
         if (!only.empty() && std::find(only.begin(), only.end(), g.key) == only.end()) continue;
         const uint32_t color = kColors[size_t(index++) % (sizeof kColors / sizeof kColors[0])];
-        PixelBox p = to_pixels(g.shown, virtual_width, virtual_height, frame.width, frame.height);
+        PixelBox p = to_pixels(g.shown, virtual_width, virtual_height, area.x1 - area.x0, area.y1 - area.y0);
+        p.x0 += area.x0; p.x1 += area.x0; p.y0 += area.y0; p.y1 += area.y0;
         if (p.x1 < p.x0) std::swap(p.x0, p.x1);
         if (p.y1 < p.y0) std::swap(p.y0, p.y1);
         if (p.x1 - p.x0 < 4) p.x1 = p.x0 + 4;

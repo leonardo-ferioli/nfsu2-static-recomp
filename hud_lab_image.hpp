@@ -20,7 +20,11 @@ PixelBox to_pixels(const Box& b, float virtual_width, float virtual_height, int 
 
 // Draws the `shown` box of each group (or only `only` when not empty) with its key above the rectangle; different groups get different colours.
 // Returns the number of groups drawn.
-int outline_groups(Frame& frame, const std::vector<GroupSeen>& groups, const std::vector<uint16_t>& only, float virtual_width, float virtual_height);
+// `area` is where the interface sits inside the frame (the game is letterboxed into the window); width 0 = the whole frame.
+int outline_groups(Frame& frame, const std::vector<GroupSeen>& groups, const std::vector<uint16_t>& only, float virtual_width, float virtual_height, PixelBox area = {0, 0, 0, 0});
+
+// The rectangle the interface (aspect virtual_width/virtual_height) takes in a frame when it is fitted, centred, keeping its aspect.
+PixelBox fit_area(float virtual_width, float virtual_height, int frame_w, int frame_h);
 
 // PNG (8-bit RGB) from a BGRA frame. False with `error` when the file cannot be written.
 bool write_png(const std::string& path, const Frame& frame, std::string& error);

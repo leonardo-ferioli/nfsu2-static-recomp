@@ -19,6 +19,7 @@
 // Everywhere else (menus, dialogs, loading screens) nothing is scaled; a backdrop that is as tall as the screen and as wide as the
 // 4:3 area is stretched to the full width, so the picture has no black bars at the sides.
 #include "mods_internal.hpp"
+#include "mods_hud_lab_hook.hpp"
 #include "x87_hooks.hpp"
 #include <algorithm>
 #include <array>
@@ -26,6 +27,10 @@
 #include <limits>
 
 namespace nfsu2raw::mods {
+HudLabHook& hud_lab_hook() {
+    static HudLabHook hook;
+    return hook;
+}
 float current_fe_scale();      // mods_frontend.cpp: the scale the interface is drawn with now (1 outside races)
 bool fe_in_race();
 bool fe_movie_active();        // a video is playing (its own scale applies)
@@ -49,17 +54,32 @@ struct Decision {
     bool unscale_x = false, unscale_y = false;  // keeps filling the screen: undoes the scale about the centre
     float stretch_x = 1.0f;                     // backdrop: widened about the centre
     float scale = 1.0f;
+    // The HUD lab (mods_hud_lab_hook.hpp): applied after everything above, about the pivot (the group's centre as the game places it, after the above).
+    bool lab = false, lab_hidden = false;
+    float lab_dx = 0.0f, lab_dy = 0.0f, lab_scale = 1.0f, lab_pivot_x = 0.0f, lab_pivot_y = 0.0f;
 };
 struct Extent { float min_x, max_x, min_y, max_y; };
 
 struct Group {
     Extent extent;
     Decision decision;
+    uint16_t lab_key = 0;
 };
 constexpr size_t kMaxGroups = 32;
 std::array<Group, kMaxGroups> g_groups;
 size_t g_group_count = 0;
 uint32_t g_group_frame = 0;
+
+float apply(const Decision& d, float value, bool y);
+
+// The lab sees every object of a group: where the game places it and where it is drawn.
+void lab_observe(const Group& g, const Extent& box) {
+    const HudLabHook& hook = hud_lab_hook();
+    if (!hook.active || !hook.observe || !g.lab_key) return;
+    const float xs[2] = {apply(g.decision, box.min_x, false), apply(g.decision, box.max_x, false)};
+    const float ys[2] = {apply(g.decision, box.min_y, true), apply(g.decision, box.max_y, true)};
+    hook.observe(g.lab_key, {box.min_x, box.max_x, box.min_y, box.max_y}, {std::min(xs[0], xs[1]), std::max(xs[0], xs[1]), std::min(ys[0], ys[1]), std::max(ys[0], ys[1])});
+}
 
 Decision decide(const Extent& box, bool allow_fill) {
     Decision d;
@@ -75,9 +95,10 @@ Decision decide(const Extent& box, bool allow_fill) {
     }
 
     const float s = current_fe_scale();
-    if (std::fabs(s - 1.0f) < 0.001f || !(s > 0.05f)) return d;
+    const bool lab = hud_lab_hook().active;    // the lab groups the HUD even when nothing is scaled
+    if (!(s > 0.05f) || (!lab && std::fabs(s - 1.0f) < 0.001f)) return d;
     d.scale = s;
-    if (g_settings.fe_anchor == false) return d;
+    if (g_settings.fe_anchor == false && !lab) return d;
     if (allow_fill && (width >= 0.85f * screen.width || height >= 0.85f * screen.height)) {   // fills the screen: stays full
         d.unscale_x = width >= 0.85f * screen.width;
         d.unscale_y = height >= 0.85f * screen.height;
@@ -92,6 +113,7 @@ Decision decide(const Extent& box, bool allow_fill) {
         const float union_w = std::max(e.max_x, box.max_x) - std::min(e.min_x, box.min_x), union_h = std::max(e.max_y, box.max_y) - std::min(e.min_y, box.min_y);
         if (touches && union_w <= 0.60f * screen.width && union_h <= 0.60f * screen.height) {
             e = {std::min(e.min_x, box.min_x), std::max(e.max_x, box.max_x), std::min(e.min_y, box.min_y), std::max(e.max_y, box.max_y)};
+            lab_observe(g_groups[i], box);
             return g_groups[i].decision;
         }
     }
@@ -104,7 +126,21 @@ Decision decide(const Extent& box, bool allow_fill) {
     else if (mid_y > (1.0f - zone) * screen.height) pivot_y = screen.height;
     d.dx = (pivot_x - 0.5f * screen.width) * k;
     d.dy = (pivot_y - 0.5f * screen.height) * k;
-    if (g_group_count < kMaxGroups) g_groups[g_group_count++] = {box, d};
+    Group made{box, d, 0};
+    if (lab && hud_lab_hook().lookup) {
+        HudLabTransform t;
+        hud_lab_hook().lookup({box.min_x, box.max_x, box.min_y, box.max_y}, made.lab_key, t);
+        made.decision.lab_pivot_x = apply(d, t.pivot_x, false);    // `d` has no lab part yet: the pivot as the game places it, with the scale and anchoring
+        made.decision.lab_pivot_y = apply(d, t.pivot_y, true);
+        made.decision.lab = true;
+        made.decision.lab_dx = t.dx;
+        made.decision.lab_dy = t.dy;
+        made.decision.lab_scale = t.scale;
+        made.decision.lab_hidden = t.hidden;
+        d = made.decision;
+    }
+    if (g_group_count < kMaxGroups) g_groups[g_group_count++] = made;
+    lab_observe(made, box);
     return d;
 }
 
@@ -114,7 +150,11 @@ float apply(const Decision& d, float value, bool y) {
     const float center = (y ? screen.height : screen.width) * 0.5f;
     if (!y && d.stretch_x != 1.0f) return center + (value - center) * d.stretch_x;
     if (d.scale != 1.0f && (y ? d.unscale_y : d.unscale_x)) return center + (value - center) / d.scale;
-    return value + (y ? d.dy : d.dx);
+    const float moved = value + (y ? d.dy : d.dx);
+    if (!d.lab) return moved;
+    const float pivot = y ? d.lab_pivot_y : d.lab_pivot_x;
+    if (d.lab_hidden) return pivot;
+    return pivot + (moved - pivot) * d.lab_scale + (y ? d.lab_dy : d.lab_dx);
 }
 
 Decision g_quad, g_line, g_batch;
@@ -172,8 +212,16 @@ void line_load(Cpu& c) {
 void install_interface_anchoring(const WidescreenSettings& settings) {
     g_settings = settings;
     const bool scaled = settings.fe_scale != 1.0f || settings.auto_fit_fe;
-    if (!(settings.fe_anchor && scaled) && !settings.fe_stretch_backdrops) return;
-    events().process.push_back([] { ++g_frame; });
+    if (!(settings.fe_anchor && scaled) && !settings.fe_stretch_backdrops && !hud_lab_hook().active) return;
+    events().process.push_back([] {
+        ++g_frame;
+        const HudLabHook& hook = hud_lab_hook();
+        Screen screen{0.0f, 0.0f};
+        if (hook.active && hook.begin_frame) {
+            screen_size(screen);
+            hook.begin_frame(g_frame, screen.width, screen.height);
+        }
+    });
     install_hook("fe_batch_begin", batch_begin);
     install_hook("fe_batch_end", batch_end);
     install_hook("fe_quad_x0", quad_load<0, false>);

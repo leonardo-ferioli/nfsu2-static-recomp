@@ -21,6 +21,9 @@
 #include "mods_detail.hpp"
 #include "hud_mode.hpp"
 #include "hud_mode_input.hpp"
+#ifndef __ANDROID__
+#include "hud_lab_glue.hpp"
+#endif
 #include "platform/nue/nue_platform.hpp"
 #include "platform/services.hpp"
 #include "platform/audio/dsound_install.hpp"
@@ -73,6 +76,9 @@ const char* usage_text =
     "  --width N --height N resolucion de pantalla ancha; con estas opciones se usa siempre, aunque haya otra guardada\n"
     "  --windowed           abre el juego en una ventana con borde (1280x720 salvo que se indique otra con --width/--height)\n"
     "  --hud auto|classic|touch          HUD de carrera: auto = clasico con teclado o mando conectado, tactil sin ninguno\n"
+    "  --hud-lab            laboratorio de HUD: edita el HUD de carrera en vivo con comandos de texto (tools/hudlab.py); ver docs/HUD_LAB.md\n"
+    "  --hud-lab-dir CARPETA  carpeta del laboratorio (disposiciones .ini, cmd.txt/reply.txt, capturas; por defecto hud_lab)\n"
+    "  --hud-lab-layout NOMBRE disposicion que se carga al empezar (por defecto: original = el HUD del juego tal cual)\n"
     "  --world-detail original|high|max   distancia de los modelos detallados del escenario ([detail] world_detail)\n"
     "  --car-detail original|max          coches y ruedas siempre con su modelo detallado ([detail] car_detail)\n"
     "  --streamer-lookahead SEGUNDOS      el cargador de la pista carga tambien lo que hay SEGUNDOS por delante del coche (0 = no; experimental)\n"
@@ -89,6 +95,8 @@ struct Config {
     WidescreenSettings widescreen;
     DetailSettings detail;
     nfsu2::hud::HudSetting hud = nfsu2::hud::HudSetting::automatic;   // [touch] hud / --hud
+    bool hud_lab = false;                                             // --hud-lab: the HUD lab (hud_lab.hpp)
+    std::string hud_lab_dir = "hud_lab", hud_lab_layout;
     std::vector<std::string> notes;   // [launcher] keys of the 32-bit launcher that this one does not use (written to the log)
 };
 
@@ -179,6 +187,9 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--height") { widescreen_overrides.emplace_back("height", value()); widescreen_overrides.emplace_back("force_resolution", "on"); given_size = true; }
         else if (arg == "--windowed") windowed_requested = true;
         else if (arg == "--hud") touch_overrides.emplace_back("hud", value());
+        else if (arg == "--hud-lab") config.hud_lab = true;
+        else if (arg == "--hud-lab-dir") config.hud_lab_dir = value();
+        else if (arg == "--hud-lab-layout") config.hud_lab_layout = value();
         else throw std::runtime_error("opcion desconocida: " + arg);
     }
     if (windowed_requested) {
@@ -374,6 +385,7 @@ int run(int argc, char** argv) {
     // The game asks for 16x anisotropic filtering on most draws. Without this flag bgfx resets every anisotropic sampler to 1x (on Direct3D 11:
     // MaxAnisotropy 1): far and grazing surfaces (road, map, traffic) blur, and the sharp top mip level only shows close to the camera.
     gd.flags = NUE_GFX_MAXANISOTROPY;
+    if (config.hud_lab) gd.flags |= NUE_GFX_CAPTURE;   // the lab's screenshots (the next presented frame)
     gd.max_texture_handles = 16384; gd.max_buffer_handles = 16384; gd.max_framebuffer_handles = 1024;
     gd.transient_vertex_mb = 64; gd.transient_index_mb = 16;
     gd.shader_cache_dir = "cache:shaders/d3d9";
@@ -419,6 +431,14 @@ int run(int argc, char** argv) {
 
         // The mods with the launcher.ini settings. The game's saves and settings go to UserFiles in the game folder: this host has no shell folders.
         if (config.widescreen.custom_user_directory.empty() || config.widescreen.custom_user_directory == "0") config.widescreen.custom_user_directory = "UserFiles";
+#ifndef __ANDROID__
+        if (config.hud_lab) {
+            // Before the widescreen layer: it installs the interface hooks the lab rides on. The game is not changed otherwise.
+            const std::string lab_error = nfsu2::hudlab::install_hud_lab(config.hud_lab_dir, config.hud_lab_layout, gfx);
+            say(lab_error.empty() ? "HUD lab: on, folder " + fs::absolute(utf8_path(config.hud_lab_dir)).string() + ", layout " + (config.hud_lab_layout.empty() ? "original" : config.hud_lab_layout)
+                                  : "HUD lab: not started: " + lab_error);
+        }
+#endif
         say(install_widescreen(config.widescreen));
         say(install_detail(config.detail));
 

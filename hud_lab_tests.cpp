@@ -108,6 +108,14 @@ int main(int argc, char** argv) {
     check(outline_groups(f, list, {0x00ab}, 640.0f, 480.0f) == 1, "only the chosen group");
     const PixelBox pb = to_pixels({0, 100, 0, 240}, 200.0f, 480.0f, 400, 480);
     check(pb.x0 == 0 && pb.x1 == 200 && pb.y1 == 240, "pixel mapping");
+    const PixelBox wide = fit_area(640.0f, 480.0f, 1280, 720);   // 4:3 in a 16:9 frame: bars at the sides
+    check(wide.y0 == 0 && wide.y1 == 720 && wide.x0 == 160 && wide.x1 == 1120, "fit_area: pillarbox");
+    const PixelBox tall = fit_area(853.0f, 480.0f, 800, 800);    // wide interface in a square frame: bars above and below
+    check(tall.x0 == 0 && tall.x1 == 800 && tall.y0 > 100 && tall.y1 < 700, "fit_area: letterbox");
+    Frame g2;
+    g2.width = 1280; g2.height = 720; g2.bgra.assign(size_t(1280) * 720 * 4, 0);
+    check(outline_groups(g2, list, {}, 640.0f, 480.0f, wide) == 2, "outlines inside the fitted area");
+    check(g2.bgra[(size_t(10) * 1280 + 10) * 4 + 3] == 0, "nothing is drawn in the bars");
     const std::string png_path = (dir / "t.png").string();
     check(write_png(png_path, f, error), "png written");
     std::ifstream in(png_path, std::ios::binary);
