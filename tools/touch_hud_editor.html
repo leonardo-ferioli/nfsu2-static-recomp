@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor del HUD táctil</title>
+<!--
+  Editor of the touch HUD of the NFSU2 64-bit port, outside the game. Open this file in a browser (no server, no network).
+  It edits touch_layout.ini, the file nfsu2_launcher64 reads from the touch assets folder (--touch-assets / [touch] assets):
+  every control on the user's 1200 x 800 reference screen (top-left corner and size, the image's transparent border, opacity).
+  The game scales the reference to the real screen with one factor and keeps each control at its distance from the nearest edges
+  (touch_layout.hpp); the preview sizes here apply the same rule.
+-->
+<style>
+:root{color-scheme:dark;--bg:#0e1116;--panel:#161b22;--line:#2a313c;--ink:#e6e9ee;--muted:#8b95a3;--accent:#f2b33d;--sel:#4fc3f7}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,"Segoe UI",sans-serif;height:100vh;display:grid;grid-template-rows:auto 1fr;overflow:hidden}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+header h1{font-size:16px;margin:0 12px 0 0;font-weight:600}
+button,select,label.btn{font:inherit;color:var(--ink);background:#222935;border:1px solid var(--line);border-radius:6px;padding:6px 10px;cursor:pointer;min-height:34px;display:inline-flex;align-items:center;gap:6px}
+button:hover,label.btn:hover{border-color:#47505e}
+button.primary{background:var(--accent);color:#1b1404;border-color:var(--accent);font-weight:600}
+input[type=file]{display:none}
+.main{display:grid;grid-template-columns:220px 1fr 260px;min-height:0}
+aside{background:var(--panel);overflow:auto;padding:10px}
+aside h2{font-size:12px;color:var(--muted);font-weight:600;margin:6px 0 8px}
+#list{list-style:none;margin:0;padding:0}
+#list li{padding:6px 8px;border-radius:6px;cursor:pointer;display:flex;justify-content:space-between;gap:6px}
+#list li:hover{background:#1f2630}
+#list li.on{background:#13394d;color:#bfe9ff}
+#list small{color:var(--muted)}
+.stagewrap{display:grid;place-items:center;overflow:hidden;padding:16px;background:repeating-conic-gradient(#12161c 0 25%,#151a21 0 50%) 0 0/24px 24px}
+#stage{position:relative;background:#000 center/cover no-repeat;box-shadow:0 0 0 1px #3a4250;overflow:hidden;touch-action:none;user-select:none}
+.el{position:absolute;outline:1px dashed rgba(255,255,255,.18)}
+.el img{width:100%;height:100%;display:block;pointer-events:none}
+.el.on{outline:2px solid var(--sel)}
+.h{position:absolute;width:12px;height:12px;background:var(--sel);border:2px solid #0b2733;border-radius:2px;display:none}
+.el.on .h{display:block}
+.h.nw{left:-7px;top:-7px;cursor:nwse-resize}.h.ne{right:-7px;top:-7px;cursor:nesw-resize}.h.sw{left:-7px;bottom:-7px;cursor:nesw-resize}.h.se{right:-7px;bottom:-7px;cursor:nwse-resize}
+.fields{display:grid;grid-template-columns:auto 1fr;gap:6px 8px;align-items:center}
+.fields input,.fields select{font:inherit;color:var(--ink);background:#0f141a;border:1px solid var(--line);border-radius:6px;padding:5px 7px;width:100%;min-height:32px}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.hint{color:var(--muted);font-size:12px;margin-top:12px}
+#status{margin-left:auto;color:var(--muted)}
+textarea{width:100%;height:180px;font:12px/1.4 ui-monospace,Consolas,monospace;color:var(--ink);background:#0f141a;border:1px solid var(--line);border-radius:6px;padding:6px}
+@media(max-width:900px){.main{grid-template-columns:1fr}aside{max-height:30vh}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Editor del HUD táctil</h1>
+  <label class="btn">Carpeta de assets<input id="folder" type="file" webkitdirectory multiple></label>
+  <label class="btn">Añadir imagen<input id="addimg" type="file" accept="image/png,image/webp,image/svg+xml" multiple></label>
+  <label class="btn">Captura de fondo<input id="bg" type="file" accept="image/*"></label>
+  <label class="btn">Abrir touch_layout.ini<input id="open" type="file" accept=".ini,.txt"></label>
+  <select id="screen" aria-label="Pantalla">
+    <option value="1200x800">Referencia 1200 × 800</option>
+    <option value="1280x720">16:9 (1280 × 720)</option>
+    <option value="1284x744">Ventana del juego (1284 × 744)</option>
+    <option value="2400x1080">Móvil 20:9 (2400 × 1080)</option>
+    <option value="2000x1125">Captura 2000 × 1125</option>
+  </select>
+  <button id="undo" title="Ctrl+Z">Deshacer</button>
+  <button id="save" class="primary">Guardar touch_layout.ini</button>
+  <span id="status"></span>
+</header>
+<div class="main">
+  <aside>
+    <h2>Elementos</h2>
+    <ul id="list"></ul>
+    <div class="row">
+      <button id="dup">Duplicar</button>
+      <button id="del">Borrar</button>
+      <button id="up">Subir capa</button>
+      <button id="down">Bajar capa</button>
+    </div>
+    <p class="hint">Arrastra para mover. Tiradores de las esquinas o rueda del ratón para redimensionar (Mayús: libre). Flechas: 1 px (Mayús: 10).</p>
+  </aside>
+  <div class="stagewrap" id="wrap"><div id="stage"></div></div>
+  <aside>
+    <h2>Seleccionado</h2>
+    <div class="fields" id="fields">
+      <label for="f-id">Nombre</label><input id="f-id">
+      <label for="f-image">Imagen</label><input id="f-image">
+      <label for="f-x">X</label><input id="f-x" type="number" step="1">
+      <label for="f-y">Y</label><input id="f-y" type="number" step="1">
+      <label for="f-w">Ancho</label><input id="f-w" type="number" step="1" min="1">
+      <label for="f-h">Alto</label><input id="f-h" type="number" step="1" min="1">
+      <label for="f-pad">Borde</label><input id="f-pad" type="number" step="0.5" min="0">
+      <label for="f-op">Opacidad</label><input id="f-op" type="number" step="0.05" min="0" max="1">
+    </div>
+    <p class="hint">Unidades de la pantalla de referencia 1200 × 800. "Borde" es el margen transparente de la imagen alrededor del botón. Una imagen que empieza por @ la dibuja el juego (discos y chevrones).</p>
+    <h2>touch_layout.ini</h2>
+    <textarea id="text" spellcheck="false" aria-label="Contenido de touch_layout.ini"></textarea>
+    <div class="row"><button id="copy">Copiar</button><button id="apply">Aplicar texto</button></div>
+  </aside>
+</div>
+<script>
+{
+const REF_W = 1200, REF_H = 800;
+// The controls as the game has them by default (touch_layout.cpp, movement_touch_elements).
+const gasH = 82, gasW = 96 * gasH / 180, brakeH = 53, brakeW = 112 * brakeH / 104;
+const defaults = () => [
+  {id: 'steer_left_pad', image: '@disc', x: 0, y: 565, w: 214, h: 214, pad: 0, opacity: 1},
+  {id: 'steer_right_pad', image: '@disc', x: 206, y: 565, w: 214, h: 214, pad: 0, opacity: 1},
+  {id: 'steer_left', image: '@chevron_left', x: 75, y: 629.5, w: 50, h: 71, pad: 0, opacity: 1},
+  {id: 'steer_right', image: '@chevron_right', x: 309, y: 629.5, w: 50, h: 71, pad: 0, opacity: 1},
+  {id: 'brake', image: 'pedals/brake_pedal_rest.png', x: 1200 - 252 - brakeW / 2, y: 800 - 60 - brakeH / 2, w: brakeW, h: brakeH, pad: 6 * brakeH / 104, opacity: 1},
+  {id: 'gas', image: 'pedals/gas_pedal_rest.png', x: 1200 - 252 - gasW / 2, y: 800 - 167 - gasH / 2, w: gasW, h: gasH, pad: 6 * gasH / 180, opacity: 1},
+];
+let els = defaults(), sel = 0, history = [], screen = {w: 1200, h: 800}, view = 1;
+const images = new Map();      // image name -> object URL (assets folder, added images, built-ins)
+const $ = id => document.getElementById(id);
+const stage = $('stage');
+const status = t => { $('status').textContent = t; };
+
+// ---- built-in images (the game draws the same shapes: touch_overlay.cpp)
+function builtin(name) {
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  if (name.startsWith('@disc')) {
+    const pressed = name === '@disc_pressed', s = 256, r = s / 2 - 1;
+    c.width = c.height = s;
+    const grad = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, r);
+    grad.addColorStop(0, `rgba(255,255,255,${pressed ? .22 : .07})`);
+    grad.addColorStop(1, `rgba(255,255,255,${pressed ? .42 : .20})`);
+    g.fillStyle = grad; g.beginPath(); g.arc(s / 2, s / 2, r, 0, 7); g.fill();
+    const sheen = g.createLinearGradient(0, 0, s, s);
+    sheen.addColorStop(0, 'rgba(255,255,255,.10)'); sheen.addColorStop(.5, 'rgba(255,255,255,0)');
+    g.fillStyle = sheen; g.beginPath(); g.arc(s / 2, s / 2, r, 0, 7); g.fill();
+    g.strokeStyle = `rgba(255,255,255,${pressed ? .7 : .42})`; g.lineWidth = s * .016;
+    g.beginPath(); g.arc(s / 2, s / 2, r - s * .012, 0, 7); g.stroke();
+  } else if (name.startsWith('@chevron')) {
+    const doubled = name.includes('double'), left = name.includes('left'), h = 144, w = doubled ? 168 : 100, t = .17 * h;
+    c.width = w; c.height = h;
+    if (left) { g.translate(w, 0); g.scale(-1, 1); }
+    const grad = g.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, 'rgba(255,255,255,.92)'); grad.addColorStop(1, 'rgba(199,199,199,.92)');
+    g.strokeStyle = grad; g.lineWidth = 2 * t; g.lineCap = 'round'; g.lineJoin = 'round';
+    const span = doubled ? .46 * w : 0, head = doubled ? .54 * w - 2 * t : w - 2 * t;
+    for (let k = 0; k < (doubled ? 2 : 1); k++) {
+      const x0 = t + k * span, x1 = x0 + head;
+      g.beginPath(); g.moveTo(x0, t); g.lineTo(x1, h / 2); g.lineTo(x0, h - t); g.stroke();
+    }
+  } else return null;
+  return c.toDataURL();
+}
+function src(name) {
+  if (images.has(name)) return images.get(name);
+  if (name.startsWith('@')) { const u = builtin(name); if (u) { images.set(name, u); return u; } }
+  // A bare file name finds the image wherever it is in the loaded folder (the game does the same).
+  const base = name.split('/').pop();
+  for (const [k, v] of images) if (k.split('/').pop() === base) return v;
+  return '';
+}
+
+// ---- placement: the game's rule (touch_layout.cpp, place_touch_element)
+const scaleOf = () => Math.min(screen.w / REF_W, screen.h / REF_H);
+function place(e, withPad) {
+  const s = scaleOf(), p = withPad ? e.pad : 0;
+  const x = e.x - p, y = e.y - p, w = e.w + 2 * p, h = e.h + 2 * p;
+  const right = e.x + e.w / 2 > REF_W / 2, bottom = e.y + e.h / 2 > REF_H / 2;
+  const x0 = right ? screen.w - (REF_W - x) * s : x * s, y0 = bottom ? screen.h - (REF_H - y) * s : y * s;
+  return {x0, y0, x1: x0 + w * s, y1: y0 + h * s};
+}
+
+// ---- drawing
+function fit() {
+  const wrap = $('wrap').getBoundingClientRect();
+  view = Math.min((wrap.width - 32) / screen.w, (wrap.height - 32) / screen.h);
+  stage.style.width = screen.w * view + 'px';
+  stage.style.height = screen.h * view + 'px';
+}
+function render() {
+  fit();
+  stage.innerHTML = els.map((e, i) => {
+    const r = place(e, true);
+    const u = src(e.image);
+    return `<div class="el${i === sel ? ' on' : ''}" data-i="${i}" style="left:${r.x0 * view}px;top:${r.y0 * view}px;width:${(r.x1 - r.x0) * view}px;height:${(r.y1 - r.y0) * view}px;opacity:${e.opacity}">` +
+      (u ? `<img src="${u}" alt="">` : `<div style="width:100%;height:100%;display:grid;place-items:center;background:rgba(242,179,61,.25);font-size:11px;text-align:center">falta ${esc(e.image)}</div>`) +
+      `<span class="h nw" data-h="nw"></span><span class="h ne" data-h="ne"></span><span class="h sw" data-h="sw"></span><span class="h se" data-h="se"></span></div>`;
+  }).join('');
+  $('list').innerHTML = els.map((e, i) => `<li class="${i === sel ? 'on' : ''}" data-i="${i}">${esc(e.id)} <small>${Math.round(e.w)}×${Math.round(e.h)}</small></li>`).join('');
+  const e = els[sel];
+  for (const k of ['id', 'image', 'x', 'y', 'w', 'h', 'pad']) $('f-' + k).value = e ? (typeof e[k] === 'number' ? +e[k].toFixed(2) : e[k]) : '';
+  $('f-op').value = e ? e.opacity : '';
+  $('text').value = toIni();
+}
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+// ---- the file
+const num = v => +(+v).toFixed(2);
+function toIni() {
+  let t = '; Touch HUD layout for nfsu2_launcher64 (tools/touch_hud_editor.html). Units: the 1200 x 800 reference screen.\n';
+  t += '; Each control: top-left corner x, y and size w, h of the button; pad = transparent border of the image; opacity 0..1.\n';
+  t += '; image: a file in the touch assets folder (a bare name is searched in its subfolders), or @disc, @disc_pressed, @chevron_left, @chevron_right, @chevron_left_double, @chevron_right_double.\n';
+  for (const e of els) t += `\n[element ${e.id}]\nimage=${e.image}\nx=${num(e.x)}\ny=${num(e.y)}\nw=${num(e.w)}\nh=${num(e.h)}\npad=${num(e.pad)}\nopacity=${num(e.opacity)}\n`;
+  return t;
+}
+function fromIni(text) {
+  const out = []; let cur = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/[;#].*$/, '').trim();
+    if (!line) continue;
+    const m = line.match(/^\[element\s+(.+)\]$/);
+    if (m) { cur = {id: m[1].trim(), image: '', x: 0, y: 0, w: 50, h: 50, pad: 0, opacity: 1}; out.push(cur); continue; }
+    if (line.startsWith('[')) { cur = null; continue; }
+    const eq = line.indexOf('=');
+    if (!cur || eq < 0) continue;
+    const k = line.slice(0, eq).trim(), v = line.slice(eq + 1).trim();
+    if (k === 'image') cur.image = v; else if (k in cur) cur[k] = parseFloat(v);
+  }
+  return out;
+}
+
+// ---- history
+const snap = () => { history.push(JSON.stringify(els)); if (history.length > 200) history.shift(); };
+function undo() { if (!history.length) return; els = JSON.parse(history.pop()); sel = Math.min(sel, els.length - 1); render(); }
+
+// ---- pointer editing
+let drag = null;
+stage.addEventListener('pointerdown', ev => {
+  const el = ev.target.closest('.el');
+  if (!el) return;
+  sel = +el.dataset.i;
+  const e = els[sel];
+  snap();
+  drag = {handle: ev.target.dataset.h || '', x: ev.clientX, y: ev.clientY, start: {...e}};
+  stage.setPointerCapture(ev.pointerId);
+  render();
+});
+stage.addEventListener('pointermove', ev => {
+  if (!drag) return;
+  const e = els[sel], k = 1 / (view * scaleOf());                 // screen px -> reference units
+  const dx = (ev.clientX - drag.x) * k, dy = (ev.clientY - drag.y) * k, s = drag.start;
+  if (!drag.handle) { e.x = s.x + dx; e.y = s.y + dy; }
+  else {
+    let w = s.w + (drag.handle.includes('e') ? dx : -dx), h = s.h + (drag.handle.includes('s') ? dy : -dy);
+    if (!ev.shiftKey) { const f = Math.max(w / s.w, h / s.h); w = s.w * f; h = s.h * f; }   // keeps the proportions
+    w = Math.max(4, w); h = Math.max(4, h);
+    const f = w / s.w;
+    e.pad = s.pad * f;
+    e.x = drag.handle.includes('w') ? s.x + s.w - w : s.x;
+    e.y = drag.handle.includes('n') ? s.y + s.h - h : s.y;
+    e.w = w; e.h = h;
+  }
+  render();
+});
+const end = () => { if (drag) { drag = null; status('sin guardar'); } };
+stage.addEventListener('pointerup', end);
+stage.addEventListener('pointercancel', end);
+stage.addEventListener('wheel', ev => {
+  const el = ev.target.closest('.el');
+  if (!el) return;
+  ev.preventDefault();
+  sel = +el.dataset.i;
+  snap();
+  const e = els[sel], f = Math.pow(1.05, -Math.sign(ev.deltaY)), cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+  e.w *= f; e.h *= f; e.pad *= f; e.x = cx - e.w / 2; e.y = cy - e.h / 2;
+  status('sin guardar');
+  render();
+}, {passive: false});
+document.addEventListener('keydown', ev => {
+  if (ev.target.matches('input,textarea')) return;
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); undo(); return; }
+  const e = els[sel]; if (!e) return;
+  const step = ev.shiftKey ? 10 : 1, moves = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step]};
+  if (moves[ev.key]) { ev.preventDefault(); snap(); e.x += moves[ev.key][0]; e.y += moves[ev.key][1]; render(); }
+  if (ev.key === 'Delete') { snap(); els.splice(sel, 1); sel = Math.max(0, sel - 1); render(); }
+});
+
+// ---- panels
+$('list').addEventListener('click', ev => { const li = ev.target.closest('li'); if (li) { sel = +li.dataset.i; render(); } });
+for (const k of ['id', 'image', 'x', 'y', 'w', 'h', 'pad', 'op']) $('f-' + k).addEventListener('change', ev => {
+  const e = els[sel]; if (!e) return;
+  snap();
+  const v = ev.target.value, key = k === 'op' ? 'opacity' : k;
+  e[key] = key === 'id' || key === 'image' ? v.trim() : Math.max(key === 'w' || key === 'h' ? 1 : -9999, parseFloat(v) || 0);
+  if (key === 'opacity') e.opacity = Math.min(1, Math.max(0, e.opacity));
+  render();
+});
+$('dup').onclick = () => { const e = els[sel]; if (!e) return; snap(); els.splice(sel + 1, 0, {...e, id: e.id + '_copia', x: e.x + 20, y: e.y + 20}); sel++; render(); };
+$('del').onclick = () => { if (!els[sel]) return; snap(); els.splice(sel, 1); sel = Math.max(0, sel - 1); render(); };
+$('up').onclick = () => { if (sel >= els.length - 1) return; snap(); [els[sel], els[sel + 1]] = [els[sel + 1], els[sel]]; sel++; render(); };
+$('down').onclick = () => { if (sel <= 0) return; snap(); [els[sel], els[sel - 1]] = [els[sel - 1], els[sel]]; sel--; render(); };
+$('undo').onclick = undo;
+$('screen').onchange = ev => { const [w, h] = ev.target.value.split('x').map(Number); screen = {w, h}; render(); };
+window.addEventListener('resize', render);
+
+// ---- files
+$('folder').onchange = ev => {
+  let n = 0;
+  for (const f of ev.target.files) {
+    if (!/\.(png|webp|svg)$/i.test(f.name)) continue;
+    const rel = f.webkitRelativePath.split('/').slice(1).join('/');   // relative to the chosen folder, as the game reads it
+    images.set(rel, URL.createObjectURL(f)); n++;
+  }
+  status(`${n} imágenes cargadas`);
+  render();
+};
+$('addimg').onchange = ev => {
+  snap();
+  for (const f of ev.target.files) {
+    images.set(f.name, URL.createObjectURL(f));
+    const im = new Image();
+    im.onload = () => {
+      const h = 100, w = h * im.naturalWidth / im.naturalHeight;
+      els.push({id: f.name.replace(/\.[^.]+$/, ''), image: f.name, x: 600 - w / 2, y: 400 - h / 2, w, h, pad: 0, opacity: 1});
+      sel = els.length - 1; status('sin guardar'); render();
+    };
+    im.src = images.get(f.name);
+  }
+};
+$('bg').onchange = ev => { const f = ev.target.files[0]; if (f) stage.style.backgroundImage = `url("${URL.createObjectURL(f)}")`; };
+$('open').onchange = async ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  const list = fromIni(await f.text());
+  if (!list.length) { status('ese archivo no tiene elementos'); return; }
+  snap(); els = list; sel = 0; status(`abierto ${f.name}`); render();
+};
+$('apply').onclick = () => { const list = fromIni($('text').value); if (!list.length) { status('el texto no tiene elementos'); return; } snap(); els = list; sel = 0; render(); };
+$('copy').onclick = async () => { try { await navigator.clipboard.writeText(toIni()); status('copiado'); } catch { $('text').select(); status('selecciona y copia con Ctrl+C'); } };
+$('save').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([toIni()], {type: 'text/plain'}));
+  a.download = 'touch_layout.ini';
+  a.click();
+  status('guardado: pon touch_layout.ini en tu carpeta de assets');
+};
+
+render();
+}
+</script>
+</body>
+</html>

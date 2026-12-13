@@ -423,7 +423,19 @@ int run(int argc, char** argv) {
         options.d3d9_device = d3d9_device_on_nue_gfx(gfx);
         // The touch controls over the game: the user's images, drawn while the HUD is touch and a race or free roam is on screen.
         const fs::path touch_assets = config.touch_assets.empty() ? program_dir / "touch" : config.touch_assets;
-        nfsu2::hud::TouchOverlay touch_overlay(touch_assets, nfsu2::hud::movement_touch_elements(),
+        // The controls: touch_layout.ini in the assets folder (written by tools/touch_hud_editor.html), or the built-in layout.
+        std::vector<nfsu2::hud::TouchElement> touch_elements = nfsu2::hud::movement_touch_elements();
+        const fs::path touch_layout_file = touch_assets / "touch_layout.ini";
+        if (std::error_code exists_error; fs::exists(touch_layout_file, exists_error)) {
+            std::string layout_error;
+            if (nfsu2::hud::parse_touch_layout(read_file(touch_layout_file), touch_elements, layout_error))
+                say("touch HUD: " + std::to_string(touch_elements.size()) + " controls from " + touch_layout_file.string());
+            else
+                say("touch HUD: " + touch_layout_file.string() + " not used (" + layout_error + "); built-in layout");
+        } else {
+            say("touch HUD: built-in layout (no " + touch_layout_file.string() + ")");
+        }
+        nfsu2::hud::TouchOverlay touch_overlay(touch_assets, touch_elements,
                                                [] { return nfsu2::hud::current_hud_mode() == nfsu2::hud::HudMode::touch && nfsu2raw::mods::fe_in_race(); }, say);
         options.d3d9_overlay = [&touch_overlay](nue::d3d9::Device& device, uint32_t width, uint32_t height) { touch_overlay.draw(device, width, height); };
         say("touch HUD: images from " + touch_assets.string());
