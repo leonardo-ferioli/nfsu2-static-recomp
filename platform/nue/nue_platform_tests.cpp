@@ -4,6 +4,8 @@
 #include "nue/nue.h"
 #include "nue/null_backend.h"
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <cstdio>
 #include <filesystem>
@@ -129,6 +131,28 @@ int main() {
         input.pump();
         check(wheel.size() == 1 && wheel[0].value == 240, "wheel notches are 120 per unit");
         input.remove_listener(wheel_listener);
+
+        // ---- fingers: down, motion and up with their window position (the touch HUD reads these; two fingers at once)
+        std::vector<InputEvent> fingers;
+        const uint32_t finger_listener = input.add_listener([&](const InputEvent& event) {
+            if (event.kind == InputEventKind::finger_down || event.kind == InputEventKind::finger_motion || event.kind == InputEventKind::finger_up) fingers.push_back(event);
+        });
+        nue_null_touch(7, 0.25f, 0.75f, 0);
+        nue_null_touch(9, 0.90f, 0.50f, 0);
+        nue_null_touch(7, 0.30f, 0.75f, 1);
+        nue_null_touch(7, 0.30f, 0.75f, 2);
+        input.pump();
+        const auto near_unit = [](int32_t value, float expected) { return std::abs(value - int32_t(std::lround(expected * float(kFingerUnit)))) <= 1; };
+        check(fingers.size() == 4, "four finger events");
+        if (fingers.size() == 4) {
+            check(fingers[0].kind == InputEventKind::finger_down && fingers[0].code == 7 && near_unit(fingers[0].value, 0.25f) && near_unit(fingers[0].value2, 0.75f), "finger 7 down at 0.25,0.75");
+            check(fingers[1].kind == InputEventKind::finger_down && fingers[1].code == 9 && near_unit(fingers[1].value, 0.90f), "finger 9 down while 7 is held");
+            check(fingers[2].kind == InputEventKind::finger_motion && fingers[2].code == 7 && near_unit(fingers[2].value, 0.30f), "finger 7 moves");
+            check(fingers[3].kind == InputEventKind::finger_up && fingers[3].code == 7, "finger 7 up");
+        }
+        nue_null_touch(9, 0.90f, 0.50f, 2);
+        input.pump();
+        input.remove_listener(finger_listener);
 
         // ---- a gamepad: added, listed with its raw layout, removed
         std::vector<InputEvent> pad_events;

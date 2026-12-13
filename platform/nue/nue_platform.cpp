@@ -137,6 +137,13 @@ private:
         case NUE_EVENT_MOUSE_WHEEL:
             input_event(InputEventKind::mouse_wheel, e.timestamp_ns, 0, int32_t(std::lround(e.payload.wheel.y * 120.0f)), int32_t(std::lround(e.payload.wheel.x * 120.0f)));
             break;
+        case NUE_EVENT_FINGER_DOWN: case NUE_EVENT_FINGER_MOTION: case NUE_EVENT_FINGER_UP: case NUE_EVENT_FINGER_CANCELED: {
+            const InputEventKind kind = e.type == NUE_EVENT_FINGER_DOWN ? InputEventKind::finger_down
+                                      : e.type == NUE_EVENT_FINGER_MOTION ? InputEventKind::finger_motion : InputEventKind::finger_up;
+            const auto unit = [](float v) { return int32_t(std::lround(std::clamp(v, 0.0f, 1.0f) * float(kFingerUnit))); };
+            input_event(kind, e.timestamp_ns, uint32_t(e.payload.finger.finger_id), unit(e.payload.finger.x), unit(e.payload.finger.y));
+            break;
+        }
         default: break;
         }
     }

@@ -19,6 +19,8 @@
 #include "win32_facade_d3d9_nue.hpp"
 #include "mods_widescreen.hpp"
 #include "mods_detail.hpp"
+#include "hud_mode.hpp"
+#include "hud_mode_input.hpp"
 #include "platform/nue/nue_platform.hpp"
 #include "platform/services.hpp"
 #include "platform/audio/dsound_install.hpp"
@@ -70,6 +72,7 @@ const char* usage_text =
     "  --no-widescreen      desactiva el parche de pantalla ancha (resolucion original 640x480)\n"
     "  --width N --height N resolucion de pantalla ancha; con estas opciones se usa siempre, aunque haya otra guardada\n"
     "  --windowed           abre el juego en una ventana con borde (1280x720 salvo que se indique otra con --width/--height)\n"
+    "  --hud auto|classic|touch          HUD de carrera: auto cambia en vivo entre el clasico (teclado o mando) y el tactil (pantalla tactil)\n"
     "  --world-detail original|high|max   distancia de los modelos detallados del escenario ([detail] world_detail)\n"
     "  --car-detail original|max          coches y ruedas siempre con su modelo detallado ([detail] car_detail)\n"
     "  --streamer-lookahead SEGUNDOS      el cargador de la pista carga tambien lo que hay SEGUNDOS por delante del coche (0 = no; experimental)\n"
@@ -85,6 +88,7 @@ struct Config {
     bool trace = true, verify_only = false, info = false, help = false, version = false;
     WidescreenSettings widescreen;
     DetailSettings detail;
+    nfsu2::hud::HudSetting hud = nfsu2::hud::HudSetting::automatic;   // [touch] hud / --hud
     std::vector<std::string> notes;   // [launcher] keys of the 32-bit launcher that this one does not use (written to the log)
 };
 
@@ -121,11 +125,19 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
     else throw std::runtime_error(origin + ": unknown key " + key);
 }
 
+// [touch]: the race HUDs (hud_mode.hpp).
+void apply_touch_setting(Config& config, const std::string& key, const std::string& value, const std::string& origin) {
+    if (key == "hud") {
+        if (!nfsu2::hud::parse_hud_setting(value, config.hud)) throw std::runtime_error(origin + ": hud must be auto, classic or touch");
+    } else throw std::runtime_error(origin + ": unknown key " + key + " in [touch]");
+}
+
 void load_ini(const fs::path& file, Config& config, bool explicit_file) {
     const bool read = read_ini(file, [&](const IniLine& line) {
         if (is_widescreen_section(line.section)) { apply_widescreen_setting(config.widescreen, line.section, line.key, value_before_comment(line.value), line.origin); return; }
         if (line.section == "detail") { apply_detail_setting(config.detail, line.key, line.value, line.origin); return; }
         if (line.section == "speed") { config.notes.push_back(line.origin + ": [speed] is a section of the 32-bit launcher; not used here"); return; }
+        if (line.section == "touch") { apply_touch_setting(config, line.key, value_before_comment(line.value), line.origin); return; }
         if (!line.section.empty() && line.section != "launcher") return;   // other sections belong to future components
         apply_setting(config, line.key, line.value, line.base, line.origin);
     });
@@ -141,7 +153,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
     config.detail.cars = true;
     fs::path ini_override;
     std::map<std::string, std::string> overrides;
-    std::vector<std::pair<std::string, std::string>> widescreen_overrides, detail_overrides;
+    std::vector<std::pair<std::string, std::string>> widescreen_overrides, detail_overrides, touch_overrides;
     bool windowed_requested = false, given_size = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -166,6 +178,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--width") { widescreen_overrides.emplace_back("width", value()); widescreen_overrides.emplace_back("force_resolution", "on"); given_size = true; }
         else if (arg == "--height") { widescreen_overrides.emplace_back("height", value()); widescreen_overrides.emplace_back("force_resolution", "on"); given_size = true; }
         else if (arg == "--windowed") windowed_requested = true;
+        else if (arg == "--hud") touch_overrides.emplace_back("hud", value());
         else throw std::runtime_error("opcion desconocida: " + arg);
     }
     if (windowed_requested) {
@@ -182,6 +195,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
     for (const auto& [key, value] : overrides) apply_setting(config, key, value, fs::current_path(), "command line");
     for (const auto& [key, value] : widescreen_overrides) apply_widescreen_setting(config.widescreen, "widescreen", key, value, "command line");
     for (const auto& [key, value] : detail_overrides) apply_detail_setting(config.detail, key, value, "command line");
+    for (const auto& [key, value] : touch_overrides) apply_touch_setting(config, key, value, "command line");
     return config;
 }
 
@@ -253,7 +267,7 @@ std::string describe(const Config& config) {
     text << "settings: scenery " << world[config.detail.world < 0 || config.detail.world > 2 ? 0 : config.detail.world]
          << ", cars " << (config.detail.cars ? "max" : "original") << ", streamer look-ahead " << config.detail.streamer_lookahead << " s"
          << ", widescreen " << (w.enabled ? "on" : "off") << ", fps limit " << w.fps_limit << ", window mode " << w.windowed_mode
-         << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off");
+         << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off") << ", hud " << nfsu2::hud::name(config.hud);
     return text.str();
 }
 
@@ -335,6 +349,24 @@ int run(int argc, char** argv) {
         return Exit::stopped;
     }
     nfsu2::platform::set_services({services.display.get(), services.window.get()});
+    // The race HUD: classic (keyboard, gamepad) or touch, chosen live from the device in use (hud_mode.hpp). The listener runs on the thread that pumps
+    // the input (the game's window thread); the choice is published for the parts that draw the HUD.
+#if defined(__ANDROID__) || (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
+    constexpr bool touch_platform = true;
+#else
+    constexpr bool touch_platform = false;
+#endif
+    std::vector<nfsu2::platform::GamepadId> pads;
+    for (const auto& pad : services.input->gamepads()) pads.push_back(pad.id);
+    nfsu2::hud::HudModeSelector hud_selector(config.hud, touch_platform, !pads.empty());
+    nfsu2::hud::HudInputFeed hud_feed(hud_selector, std::move(pads));
+    nfsu2::hud::set_current_hud_mode(hud_selector.mode());
+    logger.info(std::string("HUD: ") + nfsu2::hud::name(hud_selector.mode()) + " (setting " + nfsu2::hud::name(config.hud) + ", " + hud_selector.reason() + ")");
+    const uint32_t hud_listener = services.input->add_listener([&](const nfsu2::platform::InputEvent& e) {
+        if (!hud_feed.feed(e)) return;
+        nfsu2::hud::set_current_hud_mode(hud_selector.mode());
+        logger.info(std::string("HUD: ") + nfsu2::hud::name(hud_selector.mode()) + " (" + hud_selector.reason() + ")");
+    });
     // nue_gfx on that window: bgfx on the platform's renderer, with the handle counts the Direct3D 9 layer needs for a race of this game.
     nue_gfx_desc gd;
     NUE_STRUCT_INIT(&gd);
@@ -411,6 +443,7 @@ int run(int argc, char** argv) {
         status = Exit::stopped;
     }
     arena.reset();
+    services.input->remove_listener(hud_listener);
     nfsu2::platform::set_services({});
     nue_gfx_destroy(gfx);
     services = {};

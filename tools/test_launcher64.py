@@ -98,6 +98,23 @@ class Launcher64(unittest.TestCase):
         result = run(["--verify-only", "--config", str(self.tmp / "nope.ini"), "--game-dir", str(GAME)])
         self.assertEqual(result.returncode, 2)
 
+    def test_the_hud_setting(self):
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", hud auto", self.log())
+        ini = self.write_ini("[touch]\nhud = touch ; the touch HUD always\n")
+        result = run(["--verify-only", "--config", str(ini), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", hud touch", self.log())
+        result = run(["--verify-only", "--config", str(ini), "--game-dir", str(GAME), "--log-dir", str(self.logs), "--hud", "classic"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", hud classic", self.log(), "--hud wins over [touch] hud")
+        for text in ("[touch]\nhud=on\n", "[touch]\nbuttons=big\n"):
+            with self.subTest(text=text):
+                result = run(["--verify-only", "--config", str(self.write_ini(text)), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(run(["--hud", "mouse"]).returncode, 2)
+
     def test_detail_options_are_checked(self):
         self.assertEqual(run(["--world-detail", "ultra"]).returncode, 2)
         self.assertEqual(run(["--streamer-lookahead", "11"]).returncode, 2)

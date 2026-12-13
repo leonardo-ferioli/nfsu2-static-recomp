@@ -49,6 +49,11 @@ car_detail=max
 ; Experimental: the track streamer also loads the map sections that many seconds ahead of the car (0 = off, at most 10).
 ;streamer_lookahead=0
 
+[touch]
+; The race HUD. auto = switches live: a touch shows the touch HUD, a key press or a gamepad shows the classic one (the game's own).
+; classic or touch keep that HUD for the whole run.
+;hud=auto
+
 """
 # The widescreen fix's sections ([widescreen], [MAIN], [MISC], ...) are the 32-bit template's, unchanged.
 INI = LAUNCHER_SECTION + INI32[INI32.index("[widescreen]"):]
