@@ -53,7 +53,7 @@ ul.list small{color:var(--muted)}
 .el.hidden{opacity:.25}
 .h{position:absolute;width:12px;height:12px;background:var(--sel);border:2px solid #0b2733;border-radius:2px;display:none;pointer-events:auto}
 .el.piece .h{background:var(--hud)}
-.el.on .h{display:block}
+.el.primary .h{display:block}
 .h.nw{left:-7px;top:-7px;cursor:nwse-resize}.h.ne{right:-7px;top:-7px;cursor:nesw-resize}.h.sw{left:-7px;bottom:-7px;cursor:nesw-resize}.h.se{right:-7px;bottom:-7px;cursor:nwse-resize}
 .fields{display:grid;grid-template-columns:auto 1fr;gap:6px 8px;align-items:center}
 .fields input{font:inherit;color:var(--ink);background:#0f141a;border:1px solid var(--line);border-radius:6px;padding:5px 7px;width:100%;min-height:32px}
@@ -97,7 +97,7 @@ textarea{width:100%;height:150px;font:12px/1.4 ui-monospace,Consolas,monospace;c
       <button id="up">Subir capa</button>
       <button id="down">Bajar capa</button>
     </div>
-    <p class="hint">Clic en lo que se ve para elegirlo (las zonas transparentes no cuentan); Alt + clic pasa a la capa de debajo. "ver" lo oculta solo en el editor; "fijar" hace que el clic lo atraviese. Arrastra para mover; esquinas o rueda para redimensionar (Mayús: libre, solo botones). Flechas: 1 px (Mayús: 10). Supr: borrar botón u ocultar pieza en el juego.</p>
+    <p class="hint">Clic en lo que se ve para elegirlo (las zonas transparentes no cuentan). Ctrl + clic (o Mayús + clic) añade o quita capas de la selección: se mueven y escalan juntas. Ctrl + A: todas. Alt + clic: la capa de debajo. "ver" lo oculta solo en el editor; "fijar" hace que el clic lo atraviese. Arrastra para mover; esquinas o rueda para redimensionar (Mayús: libre, solo botones). Flechas: 1 px (Mayús: 10). Supr: borrar botón u ocultar pieza en el juego.</p>
   </aside>
   <div class="stagewrap" id="wrap"><div id="stage"></div></div>
   <aside>
@@ -141,10 +141,18 @@ const defaults = () => [
 let els = defaults();          // touch controls (reference units)
 let pieces = [];               // the game's HUD from a scene: {key, name, url, x0, y0, x1, y1 (frame px now), dx, dy, scale, hide, start: values when loaded}
 let scene = null;              // {w, h, upp, layout, groups: lab layout of everything (incl. off screen)}
-let sel = {k: 't', i: 0}, history = [], screen = {w: 1200, h: 800}, view = 1, lastText = 't';
+let sel = {k: 't', i: 0}, multi = [{k: 't', i: 0}], history = [], screen = {w: 1200, h: 800}, view = 1, lastText = 't';
 const images = new Map();
 const hiddenInEditor = new Set(), locked = new Set();   // editor-only, never saved: 'p:<key>' / 't:<id>'
 const tag = (k, i) => k === 'p' ? 'p:' + pieces[i].key : 't:' + els[i].id;
+const same = (a, b) => a.k === b.k && a.i === b.i;
+const isSel = (k, i) => multi.some(c => c.k === k && c.i === i);
+const itemOf = c => c.k === 'p' ? pieces[c.i] : els[c.i];
+function selectOnly(c) { sel = c || {k: 't', i: -1}; multi = c ? [c] : []; if (c) lastText = c.k; }
+function toggleSel(c) {                                     // Ctrl / Shift + click
+  if (isSel(c.k, c.i)) { multi = multi.filter(x => !same(x, c)); if (same(sel, c) && multi.length) sel = multi[multi.length - 1]; }
+  else { multi.push(c); sel = c; lastText = c.k; }
+}
 const masks = new Map();                                 // image URL -> {w, h, data} (alpha for picking by pixel)
 function mask(url) {
   if (!url) return null;
@@ -257,18 +265,18 @@ const handles = '<span class="h nw" data-h="nw"></span><span class="h ne" data-h
 function render() {
   fit();
   const ph = pieces.map((p, i) => {
-    const on = sel.k === 'p' && sel.i === i;
-    return `<div class="el piece${on ? ' on' : ''}${p.hide ? ' hidden' : ''}${hiddenInEditor.has(tag('p', i)) ? ' gone' : ''}" data-k="p" data-i="${i}" style="left:${p.x0 * view}px;top:${p.y0 * view}px;width:${(p.x1 - p.x0) * view}px;height:${(p.y1 - p.y0) * view}px"><img src="${p.url}" alt="">${handles}</div>`;
+    const on = isSel('p', i);
+    return `<div class="el piece${on ? ' on' : ''}${sel.k === 'p' && sel.i === i ? ' primary' : ''}${p.hide ? ' hidden' : ''}${hiddenInEditor.has(tag('p', i)) ? ' gone' : ''}" data-k="p" data-i="${i}" style="left:${p.x0 * view}px;top:${p.y0 * view}px;width:${(p.x1 - p.x0) * view}px;height:${(p.y1 - p.y0) * view}px"><img src="${p.url}" alt="">${handles}</div>`;
   });
   const th = els.map((e, i) => {
-    const r = place(e, true), u = src(e.image), on = sel.k === 't' && sel.i === i;
-    return `<div class="el${on ? ' on' : ''}${hiddenInEditor.has(tag('t', i)) ? ' gone' : ''}" data-k="t" data-i="${i}" style="left:${r.x0 * view}px;top:${r.y0 * view}px;width:${(r.x1 - r.x0) * view}px;height:${(r.y1 - r.y0) * view}px;opacity:${e.opacity}">` +
+    const r = place(e, true), u = src(e.image), on = isSel('t', i);
+    return `<div class="el${on ? ' on' : ''}${sel.k === 't' && sel.i === i ? ' primary' : ''}${hiddenInEditor.has(tag('t', i)) ? ' gone' : ''}" data-k="t" data-i="${i}" style="left:${r.x0 * view}px;top:${r.y0 * view}px;width:${(r.x1 - r.x0) * view}px;height:${(r.y1 - r.y0) * view}px;opacity:${e.opacity}">` +
       (u ? `<img src="${u}" alt="">` : `<div style="width:100%;height:100%;display:grid;place-items:center;background:rgba(242,179,61,.25);font-size:11px;text-align:center">falta ${esc(e.image)}</div>`) + handles + '</div>';
   });
   stage.innerHTML = ph.join('') + th.join('');
   const row = (k, i, label, small, off) => {
     const t = tag(k, i), seen = !hiddenInEditor.has(t), fixed = locked.has(t);
-    return `<li class="${sel.k === k && sel.i === i ? 'on' : ''}${off ? ' off' : ''}" data-k="${k}" data-i="${i}"><span>${esc(label)} <small>${esc(small)}</small></span>` +
+    return `<li class="${isSel(k, i) ? 'on' : ''}${off ? ' off' : ''}" data-k="${k}" data-i="${i}"><span>${esc(label)} <small>${esc(small)}</small></span>` +
       `<span class="tg"><button data-act="eye" class="${seen ? '' : 'off'}" title="Mostrar u ocultar en el editor">ver</button><button data-act="lock" class="${fixed ? 'lock' : ''}" title="Fijar: el clic lo atraviesa">${fixed ? 'fija' : 'fijar'}</button></span></li>`;
   };
   // Top layer first, as they are drawn: the last control is on top.
@@ -340,7 +348,13 @@ function layoutGroups(text) {
 
 // ---- history
 const snap = () => { history.push(JSON.stringify({els, pieces})); if (history.length > 200) history.shift(); };
-function undo() { if (!history.length) return; const h = JSON.parse(history.pop()); els = h.els; pieces = h.pieces; sel.i = Math.min(sel.i, (sel.k === 'p' ? pieces : els).length - 1); render(); }
+function undo() {
+  if (!history.length) return;
+  const h = JSON.parse(history.pop()); els = h.els; pieces = h.pieces;
+  multi = multi.filter(c => itemOf(c));
+  if (!itemOf(sel)) selectOnly(els.length ? {k: 't', i: 0} : pieces.length ? {k: 'p', i: 0} : null);
+  render();
+}
 
 // ---- editing
 function movePiece(p, dxPx, dyPx) { p.x0 += dxPx; p.x1 += dxPx; p.y0 += dyPx; p.y1 += dyPx; p.dx += dxPx * scene.upp; p.dy += dyPx * scene.upp; }
@@ -348,23 +362,41 @@ function scalePiece(p, f) {
   const cx = (p.x0 + p.x1) / 2, cy = (p.y0 + p.y1) / 2, w = (p.x1 - p.x0) * f, h = (p.y1 - p.y0) * f;
   p.x0 = cx - w / 2; p.x1 = cx + w / 2; p.y0 = cy - h / 2; p.y1 = cy + h / 2; p.scale *= f;
 }
+function moveLayer(c, start, dxPx, dyPx) {               // from its values at the start of the drag
+  const it = itemOf(c);
+  if (!it) return;
+  Object.assign(it, JSON.parse(JSON.stringify(start)));
+  if (c.k === 'p') movePiece(it, dxPx, dyPx);
+  else { it.x = start.x + dxPx / scaleOf(); it.y = start.y + dyPx / scaleOf(); }
+}
+function scaleLayer(c, f) {
+  const it = itemOf(c);
+  if (!it) return;
+  if (c.k === 'p') scalePiece(it, f);
+  else { const cx = it.x + it.w / 2, cy = it.y + it.h / 2; it.w *= f; it.h *= f; it.pad *= f; it.x = cx - it.w / 2; it.y = cy - it.h / 2; }
+}
 let drag = null;
 stage.addEventListener('pointerdown', ev => {
-  const handle = ev.target.dataset.h ? ev.target.closest('.el') : null;   // a handle of the selected layer: resize it
+  const handle = ev.target.dataset.h ? ev.target.closest('.el') : null;   // a handle of the primary layer: resize it
   const hit = handle ? {k: handle.dataset.k, i: +handle.dataset.i} : pick(ev, ev.altKey);
-  if (!hit) return;
+  const adding = ev.ctrlKey || ev.metaKey || ev.shiftKey;
+  if (!hit) { if (!adding) { multi = []; render(); } return; }
   ev.preventDefault();
-  sel = hit;
-  lastText = sel.k;
+  if (handle) selectOnly(hit);
+  else if (adding) { toggleSel(hit); if (!isSel(hit.k, hit.i)) { render(); return; } }
+  else if (!isSel(hit.k, hit.i)) selectOnly(hit);
+  else { sel = hit; lastText = hit.k; }                    // a click on a selected layer drags the whole selection
   snap();
-  const item = sel.k === 'p' ? pieces[sel.i] : els[sel.i];
-  drag = {handle: ev.target.dataset.h || '', x: ev.clientX, y: ev.clientY, start: JSON.parse(JSON.stringify(item))};
+  const item = itemOf(sel);
+  drag = {handle: ev.target.dataset.h || '', x: ev.clientX, y: ev.clientY, start: JSON.parse(JSON.stringify(item)),
+          group: multi.map(c => ({c, start: JSON.parse(JSON.stringify(itemOf(c)))}))};
   stage.setPointerCapture(ev.pointerId);
   render();
 });
 stage.addEventListener('pointermove', ev => {
   if (!drag) return;
   const dxPx = (ev.clientX - drag.x) / view, dyPx = (ev.clientY - drag.y) / view, s = drag.start;
+  if (!drag.handle) { for (const g of drag.group) moveLayer(g.c, g.start, dxPx, dyPx); render(); return; }
   if (sel.k === 'p') {
     const p = pieces[sel.i];
     Object.assign(p, JSON.parse(JSON.stringify(s)));
@@ -392,8 +424,8 @@ stage.addEventListener('pointermove', ev => {
 });
 const end = () => {
   if (!drag) return;
-  const item = sel.k === 'p' ? pieces[sel.i] : els[sel.i];
-  if (JSON.stringify(item) !== JSON.stringify(drag.start)) status('sin guardar');
+  const moved = drag.group.some(g => JSON.stringify(itemOf(g.c)) !== JSON.stringify(g.start)) || JSON.stringify(itemOf(sel)) !== JSON.stringify(drag.start);
+  if (moved) status('sin guardar');
   else history.pop();                                      // a click that moved nothing leaves no undo step
   drag = null;
 };
@@ -403,28 +435,36 @@ stage.addEventListener('wheel', ev => {
   const list = (() => { const r = stage.getBoundingClientRect(); return under((ev.clientX - r.left) / view, (ev.clientY - r.top) / view); })();
   if (!list.length) return;
   ev.preventDefault();
-  // The selected layer when it is under the pointer, else the top one.
-  sel = list.find(c => c.k === sel.k && c.i === sel.i) || list[0];
-  lastText = sel.k;
+  // The whole selection when the pointer is over one of its layers, else the top layer alone.
+  const over = list.find(c => isSel(c.k, c.i));
+  if (over) { sel = over; lastText = over.k; } else selectOnly(list[0]);
   snap();
   const f = Math.pow(1.05, -Math.sign(ev.deltaY));
-  if (sel.k === 'p') scalePiece(pieces[sel.i], f);
-  else { const e = els[sel.i], cx = e.x + e.w / 2, cy = e.y + e.h / 2; e.w *= f; e.h *= f; e.pad *= f; e.x = cx - e.w / 2; e.y = cy - e.h / 2; }
+  for (const c of multi) scaleLayer(c, f);
   status('sin guardar');
   render();
 }, {passive: false});
 document.addEventListener('keydown', ev => {
   if (ev.target.matches('input,textarea')) return;
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); undo(); return; }
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'a') {
+    ev.preventDefault();
+    multi = [...pieces.map((_, i) => ({k: 'p', i})), ...els.map((_, i) => ({k: 't', i}))].filter(c => !hiddenInEditor.has(tag(c.k, c.i)) && !locked.has(tag(c.k, c.i)));
+    if (multi.length && !isSel(sel.k, sel.i)) sel = multi[0];
+    render(); return;
+  }
   const step = ev.shiftKey ? 10 : 1, moves = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step]};
-  if (sel.k === 'p') {
-    const p = pieces[sel.i]; if (!p) return;
-    if (moves[ev.key]) { ev.preventDefault(); snap(); movePiece(p, moves[ev.key][0], moves[ev.key][1]); render(); }
-    if (ev.key === 'Delete') { snap(); p.hide = !p.hide; render(); }
-  } else {
-    const e = els[sel.i]; if (!e) return;
-    if (moves[ev.key]) { ev.preventDefault(); snap(); e.x += moves[ev.key][0] / scaleOf(); e.y += moves[ev.key][1] / scaleOf(); render(); }
-    if (ev.key === 'Delete') { snap(); els.splice(sel.i, 1); sel.i = Math.max(0, sel.i - 1); render(); }
+  if (moves[ev.key] && multi.length) {
+    ev.preventDefault(); snap();
+    for (const c of multi) moveLayer(c, JSON.parse(JSON.stringify(itemOf(c))), moves[ev.key][0], moves[ev.key][1]);
+    status('sin guardar'); render();
+  }
+  if (ev.key === 'Delete' && multi.length) {
+    snap();
+    for (const c of multi) if (c.k === 'p') pieces[c.i].hide = !pieces[c.i].hide;
+    const gone = new Set(multi.filter(c => c.k === 't').map(c => c.i));
+    if (gone.size) { els = els.filter((_, i) => !gone.has(i)); selectOnly(els.length ? {k: 't', i: 0} : pieces.length ? {k: 'p', i: 0} : null); }
+    render();
   }
 });
 
@@ -434,7 +474,8 @@ for (const id of ['plist', 'tlist']) $(id).addEventListener('click', ev => {
   const k = li.dataset.k, i = +li.dataset.i, t = tag(k, i), act = ev.target.dataset.act;
   if (act === 'eye') { hiddenInEditor.has(t) ? hiddenInEditor.delete(t) : hiddenInEditor.add(t); render(); return; }
   if (act === 'lock') { locked.has(t) ? locked.delete(t) : locked.add(t); render(); return; }
-  sel = {k, i}; lastText = k; render();
+  if (ev.ctrlKey || ev.metaKey || ev.shiftKey) toggleSel({k, i}); else selectOnly({k, i});
+  render();
 });
 for (const k of ['id', 'image', 'x', 'y', 'w', 'h', 'pad', 'opacity']) $('f-' + k).addEventListener('change', ev => {
   const e = els[sel.i]; if (!e || sel.k !== 't') return;
@@ -455,13 +496,13 @@ for (const k of ['dx', 'dy']) $('p-' + k).addEventListener('change', ev => {
 });
 $('p-scale').addEventListener('change', ev => { const p = pieces[sel.i]; if (!p) return; snap(); scalePiece(p, Math.max(.05, parseFloat(ev.target.value) || 1) / p.scale); render(); });
 $('p-hide').addEventListener('change', ev => { const p = pieces[sel.i]; if (!p) return; snap(); p.hide = ev.target.checked; render(); });
-$('dup').onclick = () => { if (sel.k !== 't') return; const e = els[sel.i]; if (!e) return; snap(); els.splice(sel.i + 1, 0, {...e, id: e.id + '_copia', x: e.x + 20, y: e.y + 20}); sel.i++; render(); };
+$('dup').onclick = () => { if (sel.k !== 't') return; const e = els[sel.i]; if (!e) return; snap(); els.splice(sel.i + 1, 0, {...e, id: e.id + '_copia', x: e.x + 20, y: e.y + 20}); selectOnly({k: 't', i: sel.i + 1}); render(); };
 $('del').onclick = () => {
   if (sel.k === 'p') { const p = pieces[sel.i]; if (p) { snap(); p.hide = !p.hide; render(); } return; }
-  if (!els[sel.i]) return; snap(); els.splice(sel.i, 1); sel.i = Math.max(0, sel.i - 1); render();
+  if (!els[sel.i]) return; snap(); els.splice(sel.i, 1); selectOnly(els.length ? {k: 't', i: Math.max(0, sel.i - 1)} : null); render();
 };
-$('up').onclick = () => { if (sel.k !== 't' || sel.i >= els.length - 1) return; snap(); [els[sel.i], els[sel.i + 1]] = [els[sel.i + 1], els[sel.i]]; sel.i++; render(); };
-$('down').onclick = () => { if (sel.k !== 't' || sel.i <= 0) return; snap(); [els[sel.i], els[sel.i - 1]] = [els[sel.i - 1], els[sel.i]]; sel.i--; render(); };
+$('up').onclick = () => { if (sel.k !== 't' || sel.i >= els.length - 1) return; snap(); [els[sel.i], els[sel.i + 1]] = [els[sel.i + 1], els[sel.i]]; selectOnly({k: 't', i: sel.i + 1}); render(); };
+$('down').onclick = () => { if (sel.k !== 't' || sel.i <= 0) return; snap(); [els[sel.i], els[sel.i - 1]] = [els[sel.i - 1], els[sel.i]]; selectOnly({k: 't', i: sel.i - 1}); render(); };
 $('undo').onclick = undo;
 $('screen').onchange = ev => {
   const [w, h] = ev.target.value.split('x').map(Number);
@@ -488,7 +529,7 @@ function loadScene(iniText, layoutText, urlOf) {
   if (![...$('screen').options].some(o => o.value === `${scene.w}x${scene.h}`))
     $('screen').insertAdjacentHTML('afterbegin', `<option value="${scene.w}x${scene.h}">Escena ${scene.w} × ${scene.h}</option>`);
   $('screen').value = `${scene.w}x${scene.h}`;
-  history = []; sel = {k: pieces.length ? 'p' : 't', i: 0}; lastText = sel.k;
+  history = []; selectOnly({k: pieces.length ? 'p' : 't', i: 0});
   status(`escena: ${pieces.length} piezas, disposición ${scene.layout}`);
 }
 $('scene').onchange = async ev => {
@@ -511,7 +552,7 @@ $('folder').onchange = ev => {
     images.set(f.webkitRelativePath.split('/').slice(1).join('/'), URL.createObjectURL(f)); n++;   // relative to the folder, as the game reads it
   }
   const ini = [...ev.target.files].find(f => f.webkitRelativePath.split('/').length === 2 && f.name === 'touch_layout.ini');
-  if (ini) ini.text().then(t => { const list = fromIni(t); if (list.length) { snap(); els = list; sel = {k: 't', i: 0}; render(); status(`${n} imágenes y su touch_layout.ini`); } });
+  if (ini) ini.text().then(t => { const list = fromIni(t); if (list.length) { snap(); els = list; selectOnly({k: 't', i: 0}); render(); status(`${n} imágenes y su touch_layout.ini`); } });
   status(`${n} imágenes cargadas`);
   render();
 };
@@ -523,7 +564,7 @@ $('addimg').onchange = ev => {
     im.onload = () => {
       const h = 100, w = h * im.naturalWidth / im.naturalHeight;
       els.push({id: f.name.replace(/\.[^.]+$/, ''), image: f.name, x: 600 - w / 2, y: 400 - h / 2, w, h, pad: 0, opacity: 1});
-      sel = {k: 't', i: els.length - 1}; lastText = 't'; status('sin guardar'); render();
+      selectOnly({k: 't', i: els.length - 1}); status('sin guardar'); render();
     };
     im.src = images.get(f.name);
   }
@@ -533,12 +574,12 @@ $('open').onchange = async ev => {
   const f = ev.target.files[0]; if (!f) return;
   const list = fromIni(await f.text());
   if (!list.length) { status('ese archivo no tiene botones'); return; }
-  snap(); els = list; sel = {k: 't', i: 0}; lastText = 't'; status(`abierto ${f.name}`); render();
+  snap(); els = list; selectOnly({k: 't', i: 0}); status(`abierto ${f.name}`); render();
 };
 $('apply').onclick = () => {
   if (lastText === 'p' && scene) { status('el texto del HUD del juego se edita moviendo las piezas'); return; }
   const list = fromIni($('text').value); if (!list.length) { status('el texto no tiene botones'); return; }
-  snap(); els = list; sel = {k: 't', i: 0}; render();
+  snap(); els = list; selectOnly({k: 't', i: 0}); render();
 };
 $('copy').onclick = async () => { try { await navigator.clipboard.writeText($('text').value); status('copiado'); } catch { $('text').select(); status('selecciona y copia con Ctrl+C'); } };
 function download(name, text) {
@@ -559,7 +600,7 @@ $('savehud').onclick = () => {
 const pre = window.EDITOR_PRELOAD;
 if (pre) {
   for (const [name, url] of Object.entries(pre.assets || {})) images.set(name, url);
-  if (pre.touchLayout) { const list = fromIni(pre.touchLayout); if (list.length) els = list; }
+  if (pre.touchLayout) { const list = fromIni(pre.touchLayout); if (list.length) { els = list; selectOnly({k: 't', i: 0}); } }
   if (pre.scene) loadScene(pre.scene.ini, pre.scene.layout || '', name => (pre.scene.files || {})[name] || '');
   else status(`${Object.keys(pre.assets || {}).length} imágenes incluidas`);
 }
