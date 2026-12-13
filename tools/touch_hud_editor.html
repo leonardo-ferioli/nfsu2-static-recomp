@@ -398,28 +398,37 @@ $('screen').onchange = ev => {
 window.addEventListener('resize', render);
 
 // ---- loading
+// A scene: scene.ini's text, layout.ini's text (or ''), and the URL of a picture by its file name.
+function loadScene(iniText, layoutText, urlOf) {
+  const secs = sections(iniText), head = secs.find(s => s.name === 'scene');
+  if (!head) { status('scene.ini sin sección [scene]'); return; }
+  const v = head.values;
+  scene = {w: +v.width, h: +v.height, upp: parseFloat(v.units_per_pixel) || 1, layout: v.layout || 'tactil_v1', groups: layoutText ? layoutGroups(layoutText) : new Map()};
+  const bg = urlOf(v.background || 'clean.png');
+  if (bg) stage.style.backgroundImage = `url("${bg}")`;
+  pieces = secs.filter(s => s.name === 'piece' && urlOf(s.values.image)).map(s => {
+    const p = s.values;
+    return {key: s.rest, name: p.name || '', url: urlOf(p.image), x0: +p.x0, y0: +p.y0, x1: +p.x1, y1: +p.y1,
+            dx: parseFloat(p.dx) || 0, dy: parseFloat(p.dy) || 0, scale: parseFloat(p.scale) || 1, hide: p.hide === '1'};
+  });
+  screen = {w: scene.w, h: scene.h};
+  if (![...$('screen').options].some(o => o.value === `${scene.w}x${scene.h}`))
+    $('screen').insertAdjacentHTML('afterbegin', `<option value="${scene.w}x${scene.h}">Escena ${scene.w} × ${scene.h}</option>`);
+  $('screen').value = `${scene.w}x${scene.h}`;
+  history = []; sel = {k: pieces.length ? 'p' : 't', i: 0}; lastText = sel.k;
+  status(`escena: ${pieces.length} piezas, disposición ${scene.layout}`);
+}
 $('scene').onchange = async ev => {
   const files = [...ev.target.files], byName = new Map(files.map(f => [f.name, f]));
   const ini = byName.get('scene.ini');
   if (!ini) { status('esa carpeta no tiene scene.ini: elige hud_lab/scene'); return; }
-  const secs = sections(await ini.text()), head = secs.find(s => s.name === 'scene');
-  if (!head) { status('scene.ini sin sección [scene]'); return; }
-  const v = head.values;
   const layoutFile = byName.get('layout.ini');
-  scene = {w: +v.width, h: +v.height, upp: parseFloat(v.units_per_pixel) || 1, layout: v.layout || 'tactil_v1', groups: layoutFile ? layoutGroups(await layoutFile.text()) : new Map()};
-  const bgFile = byName.get(v.background || 'clean.png');
-  if (bgFile) stage.style.backgroundImage = `url("${URL.createObjectURL(bgFile)}")`;
-  pieces = secs.filter(s => s.name === 'piece' && byName.has(s.values.image)).map(s => {
-    const p = s.values;
-    return {key: s.rest, name: p.name || '', url: URL.createObjectURL(byName.get(p.image)), x0: +p.x0, y0: +p.y0, x1: +p.x1, y1: +p.y1,
-            dx: parseFloat(p.dx) || 0, dy: parseFloat(p.dy) || 0, scale: parseFloat(p.scale) || 1, hide: p.hide === '1'};
+  const urls = new Map();
+  loadScene(await ini.text(), layoutFile ? await layoutFile.text() : '', name => {
+    if (!byName.has(name)) return '';
+    if (!urls.has(name)) urls.set(name, URL.createObjectURL(byName.get(name)));
+    return urls.get(name);
   });
-  screen = {w: scene.w, h: scene.h};
-  const opt = [...$('screen').options].find(o => o.value === `${scene.w}x${scene.h}`);
-  if (!opt) $('screen').insertAdjacentHTML('afterbegin', `<option value="${scene.w}x${scene.h}">Escena ${scene.w} × ${scene.h}</option>`);
-  $('screen').value = `${scene.w}x${scene.h}`;
-  history = []; sel = {k: 'p', i: 0}; lastText = 'p';
-  status(`escena: ${pieces.length} piezas, disposición ${scene.layout}`);
   render();
 };
 $('folder').onchange = ev => {
@@ -473,6 +482,14 @@ $('savehud').onclick = () => {
   status(`guardado ${name}.ini: ponlo en hud_lab (sustituye al de antes)`);
 };
 
+// Everything bundled into this page by tools/make_hud_editor.py: the scene, the assets and touch_layout.ini, so nothing has to be opened.
+const pre = window.EDITOR_PRELOAD;
+if (pre) {
+  for (const [name, url] of Object.entries(pre.assets || {})) images.set(name, url);
+  if (pre.touchLayout) { const list = fromIni(pre.touchLayout); if (list.length) els = list; }
+  if (pre.scene) loadScene(pre.scene.ini, pre.scene.layout || '', name => (pre.scene.files || {})[name] || '');
+  else status(`${Object.keys(pre.assets || {}).length} imágenes incluidas`);
+}
 render();
 }
 </script>
