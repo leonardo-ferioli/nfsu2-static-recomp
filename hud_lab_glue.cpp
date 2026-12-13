@@ -188,11 +188,14 @@ std::string install_hud_lab(const std::string& directory, const std::string& lay
     if (g_session) return "the HUD lab is already installed";
     if (!gfx) return "no graphics device";
     std::error_code ec;
-    fs::create_directories(directory, ec);
-    if (ec) return "cannot create " + directory + ": " + ec.message();
+    // Fixed once, as an absolute path: every later use (commands, layouts, snapshots) must not depend on the process's current directory.
+    const fs::path folder = fs::absolute(fs::path(std::u8string(directory.begin(), directory.end())), ec);
+    if (ec) return "cannot resolve " + directory + ": " + ec.message();
+    fs::create_directories(folder, ec);
+    if (ec) return "cannot create " + folder.string() + ": " + ec.message();
     auto* s = new Session;
-    s->lab = std::make_unique<Lab>(directory);
-    s->dir = directory;
+    s->lab = std::make_unique<Lab>(folder.string());
+    s->dir = folder;
     s->gfx = gfx;
     if (!layout.empty()) {
         std::string error;
