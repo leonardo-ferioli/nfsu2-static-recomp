@@ -1,7 +1,6 @@
 #include "hud_mode.hpp"
 
 #include <cctype>
-#include <cstdlib>
 
 namespace nfsu2::hud {
 
@@ -32,42 +31,31 @@ bool parse_hud_setting(std::string_view text, HudSetting& out) {
     return true;
 }
 
-HudModeSelector::HudModeSelector(HudSetting setting, bool touch_platform, bool gamepad_connected)
-    : setting_(setting), touch_platform_(touch_platform) {
-    if (setting == HudSetting::classic) { mode_ = HudMode::classic; reason_ = "hud=classic"; }
-    else if (setting == HudSetting::touch) { mode_ = HudMode::touch; reason_ = "hud=touch"; }
-    else if (gamepad_connected) { mode_ = HudMode::classic; reason_ = "start: a gamepad is connected"; }
-    else if (touch_platform) { mode_ = HudMode::touch; reason_ = "start: touch device, no gamepad"; }
-    else { mode_ = HudMode::classic; reason_ = "start: desktop"; }
+HudMode mode_for_devices(uint32_t keyboards, uint32_t gamepads) {
+    return keyboards > 0 || gamepads > 0 ? HudMode::classic : HudMode::touch;
 }
 
-bool HudModeSelector::select(HudMode mode, const char* reason) {
-    if (setting_ != HudSetting::automatic || mode == mode_) return false;
-    mode_ = mode;
-    reason_ = reason;
-    return true;
+HudModeSelector::HudModeSelector(HudSetting setting, uint32_t keyboards, uint32_t gamepads)
+    : setting_(setting), keyboards_(keyboards), gamepads_(gamepads) {
+    decide();
 }
 
-bool HudModeSelector::on_input(InputSource source) {
-    switch (source) {
-    case InputSource::touch: return select(HudMode::touch, "a touch");
-    case InputSource::keyboard: return select(HudMode::classic, "a key press");
-    case InputSource::gamepad: return select(HudMode::classic, "a gamepad button");
-    case InputSource::mouse: return false;
-    }
-    return false;
+void HudModeSelector::decide() {
+    if (setting_ == HudSetting::classic) { mode_ = HudMode::classic; reason_ = "hud=classic"; return; }
+    if (setting_ == HudSetting::touch) { mode_ = HudMode::touch; reason_ = "hud=touch"; return; }
+    mode_ = mode_for_devices(keyboards_, gamepads_);
+    if (keyboards_ > 0 && gamepads_ > 0) reason_ = "a keyboard and a gamepad are connected";
+    else if (keyboards_ > 0) reason_ = "a keyboard is connected";
+    else if (gamepads_ > 0) reason_ = "a gamepad is connected";
+    else reason_ = "no keyboard or gamepad is connected";
 }
 
-bool HudModeSelector::on_axis(int32_t value) {
-    if (std::abs(value) < kAxisThreshold) return false;
-    return select(HudMode::classic, "a gamepad stick or trigger");
-}
-
-bool HudModeSelector::on_gamepad_added() { return select(HudMode::classic, "a gamepad was connected"); }
-
-bool HudModeSelector::on_gamepad_removed(size_t gamepads_left) {
-    if (gamepads_left != 0 || !touch_platform_) return false;
-    return select(HudMode::touch, "the last gamepad was disconnected");
+bool HudModeSelector::on_devices(uint32_t keyboards, uint32_t gamepads) {
+    const HudMode before = mode_;
+    keyboards_ = keyboards;
+    gamepads_ = gamepads;
+    decide();
+    return mode_ != before;
 }
 
 namespace {

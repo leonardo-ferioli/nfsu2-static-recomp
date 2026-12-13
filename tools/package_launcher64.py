@@ -50,8 +50,8 @@ car_detail=max
 ;streamer_lookahead=0
 
 [touch]
-; The race HUD. auto = switches live: a touch shows the touch HUD, a key press or a gamepad shows the classic one (the game's own).
-; classic or touch keep that HUD for the whole run.
+; The race HUD. auto = the classic HUD (the game's own) while a keyboard or a gamepad is connected, the touch HUD while neither is; it
+; changes when one is connected or disconnected (a laptop's built-in keyboard counts). classic or touch keep that HUD for the whole run.
 ;hud=auto
 
 """

@@ -137,6 +137,9 @@ private:
         case NUE_EVENT_MOUSE_WHEEL:
             input_event(InputEventKind::mouse_wheel, e.timestamp_ns, 0, int32_t(std::lround(e.payload.wheel.y * 120.0f)), int32_t(std::lround(e.payload.wheel.x * 120.0f)));
             break;
+        case NUE_EVENT_KEYBOARD_ADDED: case NUE_EVENT_KEYBOARD_REMOVED:
+            input_event(e.type == NUE_EVENT_KEYBOARD_ADDED ? InputEventKind::keyboard_added : InputEventKind::keyboard_removed, e.timestamp_ns, e.payload.key.device_id, 0);
+            break;
         case NUE_EVENT_FINGER_DOWN: case NUE_EVENT_FINGER_MOTION: case NUE_EVENT_FINGER_UP: case NUE_EVENT_FINGER_CANCELED: {
             const InputEventKind kind = e.type == NUE_EVENT_FINGER_DOWN ? InputEventKind::finger_down
                                       : e.type == NUE_EVENT_FINGER_MOTION ? InputEventKind::finger_motion : InputEventKind::finger_up;
@@ -369,6 +372,7 @@ public:
     uint32_t mouse_state(float* x, float* y) override { return nue_mouse_get_state(x, y); }
     uint32_t mouse_relative(float* dx, float* dy) override { return nue_mouse_get_relative_state(dx, dy); }
     bool mouse_present() override { return nue_mouse_is_present() != NUE_FALSE; }
+    uint32_t keyboards() override { return nue_keyboard_get_count(); }
 
     std::vector<GamepadInfo> gamepads() override {
         std::vector<GamepadInfo> out;

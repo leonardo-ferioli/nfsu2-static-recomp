@@ -31,7 +31,8 @@ struct GamepadState {
 };
 
 enum class InputEventKind : uint8_t { key, mouse_button, mouse_motion, mouse_wheel, pad_button, pad_axis, pad_hat, pad_added, pad_removed,
-                                      finger_down, finger_motion, finger_up };   // finger_up also ends a touch the system cancelled
+                                      finger_down, finger_motion, finger_up,     // finger_up also ends a touch the system cancelled
+                                      keyboard_added, keyboard_removed };        // a hardware keyboard connected / disconnected (code = its id)
 
 constexpr int32_t kFingerUnit = 65536;          // finger positions: fractions of the window's width and height in 1/65536
 
@@ -54,6 +55,8 @@ public:
     virtual uint32_t mouse_state(float* x, float* y) = 0;                    // button mask (1 << (button - 1)), position in the window
     virtual uint32_t mouse_relative(float* dx, float* dy) = 0;               // motion since the last call (consumes)
     virtual bool mouse_present() = 0;
+    // Hardware keyboards connected now; an on-screen keyboard never counts (NUE: nue_keyboard_get_count). Backends that cannot tell report one.
+    virtual uint32_t keyboards() { return 1; }
     virtual std::vector<GamepadInfo> gamepads() = 0;
     virtual bool gamepad_state(GamepadId, GamepadState& out) = 0;
     // The event stream. Every listener sees every event, in order, from the pump that produced it.

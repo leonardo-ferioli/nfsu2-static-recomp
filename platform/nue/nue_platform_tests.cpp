@@ -154,6 +154,23 @@ int main() {
         input.pump();
         input.remove_listener(finger_listener);
 
+        // ---- hardware keyboards: the count and the connect / disconnect events (the HUD choice follows them)
+        std::vector<InputEvent> keyboard_events;
+        const uint32_t keyboard_listener = input.add_listener([&](const InputEvent& event) {
+            if (event.kind == InputEventKind::keyboard_added || event.kind == InputEventKind::keyboard_removed) keyboard_events.push_back(event);
+        });
+        input.pump();
+        keyboard_events.clear();
+        check(input.keyboards() == 1, "the null backend starts with one keyboard");
+        nue_null_set_keyboard_present(NUE_FALSE);
+        input.pump();
+        check(input.keyboards() == 0 && keyboard_events.size() == 1 && keyboard_events[0].kind == InputEventKind::keyboard_removed, "keyboard disconnected: count 0, one removed event");
+        nue_null_set_keyboard_present(NUE_TRUE);
+        input.pump();
+        check(input.keyboards() == 1 && keyboard_events.size() == 2 && keyboard_events[1].kind == InputEventKind::keyboard_added
+              && keyboard_events[1].code == keyboard_events[0].code, "keyboard connected again: count 1, one added event with the same id");
+        input.remove_listener(keyboard_listener);
+
         // ---- a gamepad: added, listed with its raw layout, removed
         std::vector<InputEvent> pad_events;
         const uint32_t pad_listener = input.add_listener([&](const InputEvent& event) { pad_events.push_back(event); });

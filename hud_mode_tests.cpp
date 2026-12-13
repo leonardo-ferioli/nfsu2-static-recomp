@@ -1,8 +1,9 @@
-// The HUD selector without a window: start choice, live switching with the device in use, forced settings, gamepads coming and going.
+// The HUD selector without a window: keyboard or gamepad connected -> classic, neither -> touch; decided at start and when a device comes or goes.
 #include "hud_mode.hpp"
 #include "hud_mode_input.hpp"
 
 #include <cstdio>
+#include <string_view>
 
 using namespace nfsu2::hud;
 using nfsu2::platform::InputEvent;
@@ -13,9 +14,9 @@ int failures = 0;
 void check(bool ok, const char* what) {
     if (!ok) { std::fprintf(stderr, "FAIL %s\n", what); ++failures; }
 }
-InputEvent event(InputEventKind kind, int32_t value = 1, uint32_t pad = 0) {
+InputEvent event(InputEventKind kind, int32_t value = 1) {
     InputEvent e;
-    e.kind = kind; e.value = value; e.pad = pad;
+    e.kind = kind; e.value = value;
     return e;
 }
 }  // namespace
@@ -28,56 +29,75 @@ int main() {
     check(parse_hud_setting("CLASSIC", s) && s == HudSetting::classic, "classic");
     check(!parse_hud_setting("on", s) && !parse_hud_setting("", s), "anything else is refused");
 
+    // ---- the rule
+    check(mode_for_devices(1, 0) == HudMode::classic, "a keyboard: classic");
+    check(mode_for_devices(0, 1) == HudMode::classic, "a gamepad: classic");
+    check(mode_for_devices(2, 3) == HudMode::classic, "both: classic");
+    check(mode_for_devices(0, 0) == HudMode::touch, "neither: touch");
+
     // ---- start
-    check(HudModeSelector(HudSetting::automatic, false, false).mode() == HudMode::classic, "desktop starts classic");
-    check(HudModeSelector(HudSetting::automatic, true, false).mode() == HudMode::touch, "phone without gamepad starts touch");
-    check(HudModeSelector(HudSetting::automatic, true, true).mode() == HudMode::classic, "phone with gamepad starts classic");
-    check(HudModeSelector(HudSetting::touch, false, true).mode() == HudMode::touch, "hud=touch on a desktop with a gamepad");
-    check(HudModeSelector(HudSetting::classic, true, false).mode() == HudMode::classic, "hud=classic on a phone");
+    check(HudModeSelector(HudSetting::automatic, 1, 0).mode() == HudMode::classic, "desktop with a keyboard starts classic");
+    check(HudModeSelector(HudSetting::automatic, 0, 0).mode() == HudMode::touch, "phone without keyboard or gamepad starts touch");
+    check(HudModeSelector(HudSetting::automatic, 0, 1).mode() == HudMode::classic, "phone with a gamepad starts classic");
+    check(HudModeSelector(HudSetting::touch, 1, 1).mode() == HudMode::touch, "hud=touch with a keyboard and a gamepad");
+    check(HudModeSelector(HudSetting::classic, 0, 0).mode() == HudMode::classic, "hud=classic with nothing connected");
 
-    // ---- live switching on a desktop (touch screen laptop)
+    // ---- devices coming and going, through the event feed
     {
-        HudModeSelector sel(HudSetting::automatic, false, false);
-        HudInputFeed feed(sel, {});
-        check(!feed.feed(event(InputEventKind::mouse_button)) && sel.mode() == HudMode::classic, "a mouse click changes nothing");
-        check(feed.feed(event(InputEventKind::finger_down)) && sel.mode() == HudMode::touch, "a touch selects the touch HUD");
-        check(!feed.feed(event(InputEventKind::finger_motion)) && !feed.feed(event(InputEventKind::finger_up)), "finger motion and lift change nothing");
-        check(!feed.feed(event(InputEventKind::mouse_button)) && sel.mode() == HudMode::touch, "the mouse click a touch also makes keeps the touch HUD");
-        check(!feed.feed(event(InputEventKind::key, 0)) && sel.mode() == HudMode::touch, "a key release alone changes nothing");
-        check(feed.feed(event(InputEventKind::key, 1)) && sel.mode() == HudMode::classic, "a key press selects the classic HUD");
-        check(!feed.feed(event(InputEventKind::key, 1)), "a second key press: no change reported");
-        check(feed.feed(event(InputEventKind::finger_down)) && sel.mode() == HudMode::touch, "back to touch");
-        check(!feed.feed(event(InputEventKind::pad_axis, 3000)) && sel.mode() == HudMode::touch, "stick drift does not count");
-        check(feed.feed(event(InputEventKind::pad_axis, -20000)) && sel.mode() == HudMode::classic, "a stick pushed past the dead zone selects classic");
-        check(feed.feed(event(InputEventKind::finger_down)) && feed.feed(event(InputEventKind::pad_button, 1)) && sel.mode() == HudMode::classic, "a gamepad button selects classic");
-        check(feed.feed(event(InputEventKind::finger_down)) && feed.feed(event(InputEventKind::pad_hat, 4)) && sel.mode() == HudMode::classic, "the d-pad selects classic");
-        check(feed.feed(event(InputEventKind::finger_down)) && !feed.feed(event(InputEventKind::pad_hat, 0)), "a released d-pad changes nothing");
+        uint32_t keyboards = 0, pads = 0;
+        HudModeSelector sel(HudSetting::automatic, keyboards, pads);
+        HudInputFeed feed(sel, [&] { return keyboards; }, [&] { return pads; });
+        check(sel.mode() == HudMode::touch, "start: nothing connected, touch");
+        // Input never changes the HUD: only devices do.
+        check(!feed.feed(event(InputEventKind::key)) && !feed.feed(event(InputEventKind::pad_button)) && !feed.feed(event(InputEventKind::pad_axis, 30000))
+              && !feed.feed(event(InputEventKind::mouse_button)) && !feed.feed(event(InputEventKind::finger_down)) && sel.mode() == HudMode::touch,
+              "keys, buttons, sticks, mouse and touches leave the HUD alone");
+        keyboards = 1;
+        check(feed.feed(event(InputEventKind::keyboard_added)) && sel.mode() == HudMode::classic, "a keyboard connected: classic");
+        pads = 1;
+        check(!feed.feed(event(InputEventKind::pad_added)) && sel.mode() == HudMode::classic, "a gamepad too: still classic, no change");
+        keyboards = 0;
+        check(!feed.feed(event(InputEventKind::keyboard_removed)) && sel.mode() == HudMode::classic, "keyboard gone, gamepad left: classic");
+        pads = 0;
+        check(feed.feed(event(InputEventKind::pad_removed)) && sel.mode() == HudMode::touch, "the last device gone: touch");
+        check(std::string_view(sel.reason()) == "no keyboard or gamepad is connected", "the reason says why");
+        pads = 2;
+        check(feed.feed(event(InputEventKind::pad_added)) && sel.mode() == HudMode::classic && sel.gamepads() == 2, "a gamepad connected: classic");
+        pads = 1;
+        check(!feed.feed(event(InputEventKind::pad_removed)) && sel.mode() == HudMode::classic, "one of two gamepads removed: classic");
+        // NUE sends one KEYBOARD_ADDED per keyboard already there at start: counting again from the platform cannot double them.
+        keyboards = 1;
+        check(!feed.feed(event(InputEventKind::keyboard_added)) && !feed.feed(event(InputEventKind::keyboard_added)) && sel.keyboards() == 1, "repeated added events: the count comes from the platform");
     }
 
-    // ---- gamepads on a phone
+    // ---- a platform whose keyboard count is not wired yet (NUE on Android today): the events alone track the keyboards
     {
-        HudModeSelector sel(HudSetting::automatic, true, false);
-        HudInputFeed feed(sel, {});
-        check(sel.mode() == HudMode::touch, "phone: touch");
-        check(feed.feed(event(InputEventKind::pad_added, 0, 5)) && sel.mode() == HudMode::classic && feed.gamepads() == 1, "a gamepad connected: classic");
-        check(!feed.feed(event(InputEventKind::pad_added, 0, 6)) && feed.gamepads() == 2, "a second gamepad");
-        check(!feed.feed(event(InputEventKind::pad_removed, 0, 5)) && sel.mode() == HudMode::classic, "one of two removed: still classic");
-        check(feed.feed(event(InputEventKind::pad_removed, 0, 6)) && sel.mode() == HudMode::touch, "the last one removed: touch");
-    }
-    {
-        HudModeSelector sel(HudSetting::automatic, false, true);
-        HudInputFeed feed(sel, {3});
-        check(!feed.feed(event(InputEventKind::pad_removed, 0, 3)) && sel.mode() == HudMode::classic, "desktop: removing the last gamepad keeps classic (the keyboard is there)");
+        HudModeSelector sel(HudSetting::automatic, 0, 0);
+        HudInputFeed feed(sel, [] { return 0u; }, [] { return 0u; });
+        InputEvent added = event(InputEventKind::keyboard_added);
+        added.code = 0x40000005;
+        check(feed.feed(added) && sel.mode() == HudMode::classic && sel.keyboards() == 1, "a Bluetooth keyboard announced by event: classic");
+        InputEvent second = added;
+        second.code = 0x40000009;
+        check(!feed.feed(second) && sel.keyboards() == 2, "a second keyboard");
+        InputEvent removed = added;
+        removed.kind = InputEventKind::keyboard_removed;
+        check(!feed.feed(removed) && sel.mode() == HudMode::classic && sel.keyboards() == 1, "one of two removed: classic");
+        removed.code = second.code;
+        check(feed.feed(removed) && sel.mode() == HudMode::touch && sel.keyboards() == 0, "the last one removed: touch");
+        check(!feed.feed(removed) && sel.keyboards() == 0, "a removal of an unknown keyboard is harmless");
     }
 
     // ---- forced settings never switch
     {
-        HudModeSelector sel(HudSetting::classic, false, false);
-        HudInputFeed feed(sel, {});
-        check(!feed.feed(event(InputEventKind::finger_down)) && sel.mode() == HudMode::classic, "hud=classic ignores touches");
-        HudModeSelector sel2(HudSetting::touch, false, false);
-        HudInputFeed feed2(sel2, {});
-        check(!feed2.feed(event(InputEventKind::key)) && !feed2.feed(event(InputEventKind::pad_added, 0, 1)) && sel2.mode() == HudMode::touch, "hud=touch ignores keys and gamepads");
+        uint32_t keyboards = 0, pads = 0;
+        HudModeSelector sel(HudSetting::classic, keyboards, pads);
+        HudInputFeed feed(sel, [&] { return keyboards; }, [&] { return pads; });
+        check(!feed.feed(event(InputEventKind::pad_removed)) && sel.mode() == HudMode::classic, "hud=classic with nothing connected stays classic");
+        keyboards = 1;
+        HudModeSelector sel2(HudSetting::touch, 0, 0);
+        HudInputFeed feed2(sel2, [&] { return keyboards; }, [&] { return pads; });
+        check(!feed2.feed(event(InputEventKind::keyboard_added)) && sel2.mode() == HudMode::touch, "hud=touch ignores a keyboard being connected");
     }
 
     // ---- the process-wide mode

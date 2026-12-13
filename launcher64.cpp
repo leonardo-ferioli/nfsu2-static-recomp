@@ -72,7 +72,7 @@ const char* usage_text =
     "  --no-widescreen      desactiva el parche de pantalla ancha (resolucion original 640x480)\n"
     "  --width N --height N resolucion de pantalla ancha; con estas opciones se usa siempre, aunque haya otra guardada\n"
     "  --windowed           abre el juego en una ventana con borde (1280x720 salvo que se indique otra con --width/--height)\n"
-    "  --hud auto|classic|touch          HUD de carrera: auto cambia en vivo entre el clasico (teclado o mando) y el tactil (pantalla tactil)\n"
+    "  --hud auto|classic|touch          HUD de carrera: auto = clasico con teclado o mando conectado, tactil sin ninguno\n"
     "  --world-detail original|high|max   distancia de los modelos detallados del escenario ([detail] world_detail)\n"
     "  --car-detail original|max          coches y ruedas siempre con su modelo detallado ([detail] car_detail)\n"
     "  --streamer-lookahead SEGUNDOS      el cargador de la pista carga tambien lo que hay SEGUNDOS por delante del coche (0 = no; experimental)\n"
@@ -349,23 +349,22 @@ int run(int argc, char** argv) {
         return Exit::stopped;
     }
     nfsu2::platform::set_services({services.display.get(), services.window.get()});
-    // The race HUD: classic (keyboard, gamepad) or touch, chosen live from the device in use (hud_mode.hpp). The listener runs on the thread that pumps
-    // the input (the game's window thread); the choice is published for the parts that draw the HUD.
-#if defined(__ANDROID__) || (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
-    constexpr bool touch_platform = true;
-#else
-    constexpr bool touch_platform = false;
-#endif
-    std::vector<nfsu2::platform::GamepadId> pads;
-    for (const auto& pad : services.input->gamepads()) pads.push_back(pad.id);
-    nfsu2::hud::HudModeSelector hud_selector(config.hud, touch_platform, !pads.empty());
-    nfsu2::hud::HudInputFeed hud_feed(hud_selector, std::move(pads));
+    // The race HUD (hud_mode.hpp): classic while a hardware keyboard or a gamepad is connected, touch while neither is; decided now and again whenever
+    // one is connected or disconnected. The listener runs on the thread that pumps the input (the game's window thread); the choice is published for
+    // the parts that draw the HUD.
+    auto* hud_input = services.input.get();
+    const auto keyboard_count = [hud_input] { return hud_input->keyboards(); };
+    const auto gamepad_count = [hud_input] { return uint32_t(hud_input->gamepads().size()); };
+    nfsu2::hud::HudModeSelector hud_selector(config.hud, keyboard_count(), gamepad_count());
+    nfsu2::hud::HudInputFeed hud_feed(hud_selector, keyboard_count, gamepad_count);
     nfsu2::hud::set_current_hud_mode(hud_selector.mode());
-    logger.info(std::string("HUD: ") + nfsu2::hud::name(hud_selector.mode()) + " (setting " + nfsu2::hud::name(config.hud) + ", " + hud_selector.reason() + ")");
+    logger.info(std::string("HUD: ") + nfsu2::hud::name(hud_selector.mode()) + " (setting " + nfsu2::hud::name(config.hud) + ", " + hud_selector.reason() +
+                ", keyboards " + std::to_string(hud_selector.keyboards()) + ", gamepads " + std::to_string(hud_selector.gamepads()) + ")");
     const uint32_t hud_listener = services.input->add_listener([&](const nfsu2::platform::InputEvent& e) {
         if (!hud_feed.feed(e)) return;
         nfsu2::hud::set_current_hud_mode(hud_selector.mode());
-        logger.info(std::string("HUD: ") + nfsu2::hud::name(hud_selector.mode()) + " (" + hud_selector.reason() + ")");
+        logger.info(std::string("HUD: ") + nfsu2::hud::name(hud_selector.mode()) + " (" + hud_selector.reason() + ", keyboards " +
+                    std::to_string(hud_selector.keyboards()) + ", gamepads " + std::to_string(hud_selector.gamepads()) + ")");
     });
     // nue_gfx on that window: bgfx on the platform's renderer, with the handle counts the Direct3D 9 layer needs for a race of this game.
     nue_gfx_desc gd;
