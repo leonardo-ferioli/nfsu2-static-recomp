@@ -436,7 +436,13 @@ int run(int argc, char** argv) {
             say("touch HUD: built-in layout (no " + touch_layout_file.string() + ")");
         }
         nfsu2::hud::TouchOverlay touch_overlay(touch_assets, touch_elements,
-                                               [] { return nfsu2::hud::current_hud_mode() == nfsu2::hud::HudMode::touch && nfsu2raw::mods::fe_in_race(); }, say);
+                                               [] {
+            if (nfsu2::hud::current_hud_mode() != nfsu2::hud::HudMode::touch || !nfsu2raw::mods::fe_in_race()) return false;
+#ifndef __ANDROID__
+            if (nfsu2::hudlab::hud_lab_scene_busy()) return false;   // the lab's "scene" frames show the game alone
+#endif
+            return true;
+        }, say);
         options.d3d9_overlay = [&touch_overlay](nue::d3d9::Device& device, uint32_t width, uint32_t height) { touch_overlay.draw(device, width, height); };
         say("touch HUD: images from " + touch_assets.string());
         const fs::path settings_dir = game / "UserFiles", registry_file = settings_dir / "registry64.txt";

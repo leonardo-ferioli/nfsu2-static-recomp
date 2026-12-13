@@ -26,8 +26,8 @@ int outline_groups(Frame& frame, const std::vector<GroupSeen>& groups, const std
 // The rectangle the interface (aspect virtual_width/virtual_height) takes in a frame when it is fitted, centred, keeping its aspect.
 PixelBox fit_area(float virtual_width, float virtual_height, int frame_w, int frame_h);
 
-// PNG (8-bit RGB) from a BGRA frame. False with `error` when the file cannot be written.
-bool write_png(const std::string& path, const Frame& frame, std::string& error);
+// PNG (8-bit RGB, or RGBA with `alpha`: the frame's fourth byte, straight alpha) from a BGRA frame. False with `error` when the file cannot be written.
+bool write_png(const std::string& path, const Frame& frame, std::string& error, bool alpha = false);
 
 // Pieces exposed for the tests.
 uint32_t crc32_ieee(const uint8_t* data, size_t size, uint32_t crc = 0);

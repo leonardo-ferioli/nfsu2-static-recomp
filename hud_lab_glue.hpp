@@ -5,7 +5,7 @@
 // The protocol is files in the lab directory (the user tells Claude, Claude runs tools/hudlab.py, which uses these):
 //   cmd.txt    written by the tool: an optional first line "#id <n>", then one command per line (hud_lab.hpp lists them). The game removes it when read.
 //   reply.txt  written by the game: "#id <n>" and one answer per command; a snapshot answers when the picture is written.
-//   <layout>.ini  the layouts; snap_<n>.png  the snapshots.
+//   <layout>.ini  the layouts; snap_<n>.png  the snapshots; scene/  the still for tools/touch_hud_editor.html (command "scene").
 #include <string>
 
 #include "nue/gfx.h"
@@ -15,5 +15,8 @@ namespace nfsu2::hudlab {
 // `directory` holds the layouts, the command file and the pictures; `layout` is loaded at once when not empty ("original" = the game as it is).
 // `gfx` must have been created with NUE_GFX_CAPTURE. Returns an error text, or "" when the lab is ready.
 std::string install_hud_lab(const std::string& directory, const std::string& layout, nue_gfx gfx);
+
+// True while the "scene" command is capturing (the touch controls must not be drawn into its frames).
+bool hud_lab_scene_busy();
 
 }  // namespace nfsu2::hudlab

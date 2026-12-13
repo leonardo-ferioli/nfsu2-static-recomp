@@ -131,14 +131,15 @@ void chunk(std::vector<uint8_t>& out, const char type[4], const std::vector<uint
 }
 }  // namespace
 
-bool write_png(const std::string& path, const Frame& frame, std::string& error) {
+bool write_png(const std::string& path, const Frame& frame, std::string& error, bool alpha) {
     if (frame.width <= 0 || frame.height <= 0 || frame.bgra.size() < size_t(frame.width) * size_t(frame.height) * 4) {
         error = "empty frame";
         return false;
     }
     // Raw image data: a filter byte (0) and RGB for every row.
     std::vector<uint8_t> raw;
-    raw.reserve(size_t(frame.height) * (1 + size_t(frame.width) * 3));
+    const size_t channels = alpha ? 4 : 3;
+    raw.reserve(size_t(frame.height) * (1 + size_t(frame.width) * channels));
     for (int y = 0; y < frame.height; ++y) {
         raw.push_back(0);
         const uint8_t* row = &frame.bgra[size_t(y) * size_t(frame.width) * 4];
@@ -146,6 +147,7 @@ bool write_png(const std::string& path, const Frame& frame, std::string& error) 
             raw.push_back(row[x * 4 + 2]);
             raw.push_back(row[x * 4 + 1]);
             raw.push_back(row[x * 4 + 0]);
+            if (alpha) raw.push_back(row[x * 4 + 3]);
         }
     }
     // zlib stream of stored (uncompressed) deflate blocks.
@@ -169,7 +171,7 @@ bool write_png(const std::string& path, const Frame& frame, std::string& error) 
     std::vector<uint8_t> ihdr;
     be32(ihdr, uint32_t(frame.width));
     be32(ihdr, uint32_t(frame.height));
-    ihdr.insert(ihdr.end(), {8, 2, 0, 0, 0});  // 8 bit, truecolour, deflate, no filter method, no interlace
+    ihdr.insert(ihdr.end(), {8, uint8_t(alpha ? 6 : 2), 0, 0, 0});  // 8 bit, truecolour (with alpha), deflate, no filter method, no interlace
     chunk(png, "IHDR", ihdr);
     chunk(png, "IDAT", z);
     chunk(png, "IEND", {});
