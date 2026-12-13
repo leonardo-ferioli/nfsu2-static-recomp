@@ -32,6 +32,9 @@ python tools/hudlab.py save touch_v1                # hud_lab/touch_v1.ini (also
 
 Groups only exist while they are on screen: start a race (or any screen that draws the HUD), then `list`.
 
+A group with no change of its own whose first object sits inside a changed group moves with that group (same move, scale and centre; the
+smallest such group wins). This keeps together the parts of an instrument whose key is not stable, such as the nitro arc around the speedometer.
+
 Units are the interface's virtual units. `dx`/`dy` add to wherever the widescreen layer puts the group (`FEScale`, corner anchoring); `scale` is about the
 group's centre; `hide=1` collapses it. Layout files are plain text and safe to edit by hand.
 

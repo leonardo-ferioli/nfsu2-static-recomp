@@ -167,20 +167,41 @@ void lookup(const HudLabBox& first, uint16_t& key, HudLabTransform& out) {
     Session& s = *g_session;
     key = group_key(to_box(first));
     // The lab edits the touch HUD only: while the HUD is classic (a keyboard or a gamepad connected, hud_mode.hpp) the game draws its own HUD unchanged.
-    const Override o = nfsu2::hud::current_hud_mode() == nfsu2::hud::HudMode::touch ? s.lab->override_for(key) : Override{};
-    out.dx = o.dx;
-    out.dy = o.dy;
-    out.scale = o.scale;
-    out.hidden = o.hidden;
+    const bool touch = nfsu2::hud::current_hud_mode() == nfsu2::hud::HudMode::touch;
+    Override o = touch ? s.lab->override_for(key) : Override{};
     // The pivot is the group's centre as seen last frame; the first time, the first object's centre.
     out.pivot_x = 0.5f * (first.min_x + first.max_x);
     out.pivot_y = 0.5f * (first.min_y + first.max_y);
-    for (const GroupSeen& g : s.lab->groups(3))
+    const std::vector<GroupSeen> seen = s.lab->groups(3);
+    for (const GroupSeen& g : seen)
         if (g.key == key) {
             out.pivot_x = g.original.center_x();
             out.pivot_y = g.original.center_y();
             break;
         }
+    // A piece with no change of its own that sits inside a changed piece moves with it (same move, scale and centre): the parts of an instrument
+    // whose key is not stable, such as the nitro arc around the speedometer, whose first object changes while it animates.
+    if (touch && o.is_default()) {
+        const float cx = 0.5f * (first.min_x + first.max_x), cy = 0.5f * (first.min_y + first.max_y);
+        float best_area = 0;
+        for (const GroupSeen& g : seen) {
+            if (g.key == key) continue;
+            const Override other = s.lab->override_for(g.key);
+            if (other.is_default()) continue;
+            const Box& b = g.original;
+            if (cx < b.min_x || cx > b.max_x || cy < b.min_y || cy > b.max_y) continue;
+            const float area = (b.max_x - b.min_x) * (b.max_y - b.min_y);
+            if (best_area != 0 && area >= best_area) continue;
+            best_area = area;
+            o = other;
+            out.pivot_x = b.center_x();
+            out.pivot_y = b.center_y();
+        }
+    }
+    out.dx = o.dx;
+    out.dy = o.dy;
+    out.scale = o.scale;
+    out.hidden = o.hidden;
 }
 
 void observe(uint16_t key, const HudLabBox& original, const HudLabBox& shown) { g_session->lab->observe(key, to_box(original), to_box(shown)); }
