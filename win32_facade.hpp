@@ -11,15 +11,19 @@
 #ifdef NFSU2_NATIVE32
 #include "native32.hpp"   // tests and tools that build the facade over the 32-bit platform
 #endif
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
 
 namespace nfsu2::platform { class Input; class Window; class Display; }
 namespace nue::gpu { class Gpu; }
-namespace nue::d3d9 { class GfxDevice; struct LayerOptions; }   // NUE's Direct3D 9 layer on a nue_gfx context (nue_legacy/d3d9_gfx.hpp)
+namespace nue::d3d9 { class GfxDevice; class Device; struct LayerOptions; }   // NUE's Direct3D 9 layer on a nue_gfx context (nue_legacy/d3d9_gfx.hpp)
 
 namespace nfsu2raw {
+
+// The render states a d3d9_overlay may change (z, blending, alpha test, fog, culling, stencil, lighting, colour write, scissor, sRGB write).
+inline constexpr uint32_t kOverlayRenderStates[] = {7, 14, 15, 19, 20, 22, 27, 28, 52, 137, 168, 171, 174, 194, 206};
 
 struct Win32LayerOptions {
     bool time = false, text = false, process = false, sync = false, memory = false, files = false, dinput = false;
@@ -51,6 +55,10 @@ struct Win32LayerOptions {
     // Present, Reset) and Present goes through nue_gfx_present. It is called on the thread that runs the guest's main thread, the one that created the nue_gfx context,
     // with the layer options the facade wants; it wins over d3d9_gpu. Empty: d3d9_gpu or the null GPU, as before.
     std::function<std::unique_ptr<nue::d3d9::GfxDevice>(uint32_t hwnd, uint32_t width, uint32_t height, const nue::d3d9::LayerOptions& options, std::string& error)> d3d9_device;
+    // Drawn over each finished frame, just before Present (the touch HUD): the layer device and the size of the game's back buffer. It may change only the
+    // render states listed in kOverlayRenderStates, sampler 0, texture stages 0 and 1, texture 0, the FVF / declaration, the shaders, stream 0 and the
+    // viewport; the facade puts all of them back to what the game set afterwards. Called on the game's render thread.
+    std::function<void(nue::d3d9::Device& device, uint32_t width, uint32_t height)> d3d9_overlay;
     bool any() const { return time || text || process || sync || memory || files || dinput || loader || registry || traps || resources || user32 || system || d3d9; }
 };
 

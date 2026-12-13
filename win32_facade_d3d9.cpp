@@ -124,6 +124,7 @@ struct Object {
     uint32_t priority = 0;
 };
 
+
 struct DeviceState {
     uint32_t address = 0, d3d = 0, window = 0;
     std::unique_ptr<nue::gpu::Gpu> gpu;                    // the GPU of a layer made here (d3d9_gpu's, or the null GPU); none with a host device
@@ -447,8 +448,34 @@ struct D3D9Group {
     uint32_t present() {
         d9::Device* L = layer();
         if (!L) return kDeviceLost;
+        draw_overlay(*L);
         if (dev->in_scene) { L->end_scene(); dev->in_scene = false; }
         return to_hresult(L->present());
+    }
+
+    // Win32LayerOptions::d3d9_overlay: the host draws over the finished frame (the touch HUD), then every state it may have changed goes back to what
+    // the game set (the Get* mirror of DeviceState), so the game's next frame starts from the device it left.
+    void draw_overlay(d9::Device& L) {
+        if (!impl.options.d3d9_overlay || dev->recording) return;
+        DeviceState& d = *dev;
+        const bool own_scene = !d.in_scene;
+        if (own_scene) L.begin_scene();
+        impl.options.d3d9_overlay(L, d.pp[0], d.pp[1]);
+        for (uint32_t state : kOverlayRenderStates) L.set_render_state(state, d.render_state[state]);
+        for (uint32_t t = 1; t < 14; ++t) L.set_sampler_state(0, t, d.sampler[0][t]);
+        for (uint32_t s = 0; s < 2; ++s) for (uint32_t t = 1; t < 33; ++t) L.set_texture_stage_state(s, t, d.stage[s][t]);
+        Object* texture = d.textures[0] ? texture_of(d.textures[0]) : nullptr;
+        L.set_texture(0, texture ? texture->texture : d9::TextureId{});
+        Object* vs = d.vertex_shader ? find(d.vertex_shader) : nullptr;
+        Object* ps = d.pixel_shader ? find(d.pixel_shader) : nullptr;
+        L.set_vertex_shader(vs ? vs->shader : d9::ShaderId{});
+        L.set_pixel_shader(ps ? ps->shader : d9::ShaderId{});
+        if (Object* decl = d.declaration ? find(d.declaration) : nullptr) L.set_vertex_declaration(decl->declaration);
+        else L.set_fvf(d.fvf);
+        Object* stream = d.streams[0] ? find(d.streams[0]) : nullptr;
+        L.set_stream_source(0, stream ? stream->buffer : d9::BufferId{}, d.stream_offset[0], d.stream_stride[0]);
+        L.set_viewport(d.viewport, std::bit_cast<float>(d.viewport[4]), std::bit_cast<float>(d.viewport[5]));
+        if (own_scene) L.end_scene();
     }
     uint32_t traced_present(Cpu& c) {   // NFSU2_FRAME_TRACE (frame_trace.hpp): Present marks the game's frames
         uint32_t result;
