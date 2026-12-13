@@ -1,0 +1,155 @@
+// The HUD lab without a window: group keys, overrides, layout files, the text commands, outlines and the PNG writer.
+#include "hud_lab.hpp"
+#include "hud_lab_image.hpp"
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+using namespace nfsu2::hudlab;
+namespace fs = std::filesystem;
+
+namespace {
+int failures = 0;
+bool verbose = false;
+void check(bool ok, const char* what) {
+    if (!ok) { std::fprintf(stderr, "FAIL %s\n", what); ++failures; }
+    else if (verbose) std::fprintf(stderr, "ok   %s\n", what);
+}
+bool has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+uint32_t be32(const std::vector<uint8_t>& v, size_t at) { return uint32_t(v[at]) << 24 | uint32_t(v[at + 1]) << 16 | uint32_t(v[at + 2]) << 8 | v[at + 3]; }
+}  // namespace
+
+int main(int argc, char** argv) {
+    verbose = argc > 1 && std::string(argv[1]) == "-v";
+    // ---- keys: stable, tolerant to float noise, text round trip
+    const Box speedo{520, 630, 380, 470};
+    const uint16_t k = group_key(speedo);
+    check(k != 0, "key is never 0");
+    check(group_key({520.4f, 629.7f, 380.3f, 470.2f}) == k, "float noise does not change the key");
+    check(group_key({10, 120, 380, 470}) != k, "another place, another key");
+    uint16_t back = 0;
+    check(parse_key(key_text(k), back) && back == k, "key text round trip");
+    check(!parse_key("zzzz", back) && !parse_key("123", back) && !parse_key("0000", back), "bad keys refused");
+
+    // ---- overrides + layout text
+    Layout layout;
+    layout.overrides[k] = {-120.0f, 40.0f, 0.8f, false};
+    layout.overrides[0x00ab] = {0, 0, 1, true};
+    layout.names[k] = "speedometer";
+    const std::string text = format_layout("touch", "original", layout);
+    Layout parsed;
+    std::string error;
+    check(parse_layout(text, parsed, error), "layout text parses");
+    check(parsed.overrides.size() == 2 && parsed.overrides.at(k).dx == -120.0f && parsed.overrides.at(k).scale == 0.8f, "override values survive");
+    check(parsed.overrides.at(0x00ab).hidden && parsed.names.at(k) == "speedometer", "hidden flag and name survive");
+    check(!parse_layout("[group 12]\ndx=1\n", parsed, error) && has(error, "line 1"), "bad group key refused with a line number");
+    check(!parse_layout("[group 00ab]\nscale=99\n", parsed, error), "scale out of range refused");
+    check(!parse_layout("[group 00ab]\nspeed=3\n", parsed, error) && has(error, "unknown key"), "unknown key refused");
+    check(!parse_layout("dx=1\n", parsed, error), "value outside a section refused");
+
+    // ---- commands
+    const fs::path dir = fs::temp_directory_path() / "nfsu2_hud_lab_test";
+    fs::remove_all(dir);
+    Lab lab(dir.string());
+    lab.begin_frame(10);
+    lab.observe(k, speedo, speedo);
+    lab.observe(k, {620, 640, 400, 410}, {620, 640, 400, 410});  // a second object of the same group in the same frame grows the box
+    lab.observe(0x00ab, {10, 60, 20, 40}, {10, 60, 20, 40});
+    auto groups = lab.groups();
+    check(groups.size() == 2 && groups[0].key == 0x00ab, "groups sorted top to bottom");
+    check(groups[1].original.max_x == 640.0f && groups[1].original.min_x == 520.0f, "objects of one group are united within a frame");
+    check(has(lab.execute("list"), key_text(k)), "list names the group");
+    check(has(lab.execute("name " + key_text(k) + " speedometer"), "speedometer"), "name");
+    check(has(lab.execute("set speedometer dx=-100 dy=20 scale=0.75"), "dx=-100"), "set by name");
+    Override o = lab.override_for(k);
+    check(o.dx == -100.0f && o.dy == 20.0f && o.scale == 0.75f && !o.hidden, "override stored");
+    check(has(lab.execute("set " + key_text(k) + " hide=1"), "hidden") && lab.override_for(k).hidden, "hide");
+    check(has(lab.execute("set " + key_text(k) + " scale=abc"), "error"), "bad number refused");
+    check(has(lab.execute("set " + key_text(k) + " scale=-1"), "error"), "negative scale refused");
+    check(has(lab.execute("set nobody dx=1"), "no group"), "unknown name refused");
+    lab.execute("reset " + key_text(k));
+    check(lab.override_for(k).is_default(), "reset");
+    lab.execute("to speedometer 100 50");  // the group's box is 520..640 x 380..470: its centre is (580, 425)
+    o = lab.override_for(k);
+    check(std::abs(o.dx - (100.0f - 580.0f)) < 0.01f && std::abs(o.dy - (50.0f - 425.0f)) < 0.01f, "to: centre moves to the target");
+    check(has(lab.execute("to 00ff 1 1"), "not been seen"), "to an unseen group is refused");
+
+    // ---- layout files
+    check(has(lab.execute("save touch"), "saved"), "save");
+    check(fs::exists(dir / "touch.ini"), "file written");
+    lab.execute("reset all");
+    check(lab.override_for(k).is_default(), "reset all");
+    check(has(lab.execute("load touch"), "loaded") && lab.override_for(k).dy == o.dy && lab.name_of(k) == "speedometer", "load restores overrides and names");
+    check(has(lab.execute("layouts"), "touch"), "layouts lists the file");
+    check(has(lab.execute("copy touch touch2"), "saved") && fs::exists(dir / "touch2.ini"), "copy");
+    check(has(lab.execute("save original"), "error") && has(lab.execute("save ../x"), "error"), "save names are restricted");
+    check(has(lab.execute("load missing"), "error"), "load missing file");
+    check(has(lab.execute("load original"), "loaded") && lab.override_for(k).is_default(), "original is the empty layout");
+
+    // ---- snap request
+    check(has(lab.execute("snap"), "queued"), "snap");
+    SnapRequest r = lab.take_snap_request();
+    check(r.pending && r.all && r.file.empty(), "snap request: all groups");
+    check(!lab.take_snap_request().pending, "request is taken once");
+    lab.execute("snap shot1.png 00ab");
+    r = lab.take_snap_request();
+    check(r.pending && !r.all && r.keys.size() == 1 && r.keys[0] == 0x00ab && r.file == "shot1.png", "snap with a file and a group");
+    check(has(lab.execute("frobnicate"), "unknown command") && lab.execute("   ").empty(), "unknown and empty commands");
+
+    // ---- image: outline + labels + PNG
+    Frame f;
+    f.width = 640;
+    f.height = 360;
+    f.bgra.assign(size_t(f.width) * size_t(f.height) * 4, 0x20);
+    const std::vector<GroupSeen> list = lab.groups();
+    check(outline_groups(f, list, {}, 640.0f * 16.0f / 12.0f * 0.75f, 480.0f) == 2, "two groups outlined");
+    check(outline_groups(f, list, {0x00ab}, 640.0f, 480.0f) == 1, "only the chosen group");
+    const PixelBox pb = to_pixels({0, 100, 0, 240}, 200.0f, 480.0f, 400, 480);
+    check(pb.x0 == 0 && pb.x1 == 200 && pb.y1 == 240, "pixel mapping");
+    const std::string png_path = (dir / "t.png").string();
+    check(write_png(png_path, f, error), "png written");
+    std::ifstream in(png_path, std::ios::binary);
+    std::vector<uint8_t> png((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();  // an open file would stop remove_all on Windows
+    check(png.size() > 100 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G', "png signature");
+    // Walk the chunks: every CRC must match, IHDR holds the size, the stored zlib blocks hold exactly the RGB rows.
+    size_t pos = 8;
+    bool crc_ok = true, saw_end = false;
+    std::vector<uint8_t> idat;
+    uint32_t w = 0, h = 0;
+    while (pos + 12 <= png.size()) {
+        const uint32_t len = be32(png, pos);
+        const std::string type(png.begin() + std::ptrdiff_t(pos + 4), png.begin() + std::ptrdiff_t(pos + 8));
+        if (pos + 12 + len > png.size()) { crc_ok = false; break; }
+        if (crc32_ieee(&png[pos + 4], len + 4) != be32(png, pos + 8 + len)) crc_ok = false;
+        if (type == "IHDR") { w = be32(png, pos + 8); h = be32(png, pos + 12); }
+        if (type == "IDAT") idat.insert(idat.end(), png.begin() + std::ptrdiff_t(pos + 8), png.begin() + std::ptrdiff_t(pos + 8 + len));
+        if (type == "IEND") saw_end = true;
+        pos += 12 + len;
+    }
+    check(crc_ok && saw_end && w == 640 && h == 360, "png chunks, CRCs and size");
+    std::vector<uint8_t> raw;
+    size_t zp = 2;
+    while (zp + 5 <= idat.size() - 4) {
+        const bool last = idat[zp] & 1;
+        const size_t n = size_t(idat[zp + 1]) | size_t(idat[zp + 2]) << 8;
+        raw.insert(raw.end(), idat.begin() + std::ptrdiff_t(zp + 5), idat.begin() + std::ptrdiff_t(zp + 5 + n));
+        zp += 5 + n;
+        if (last) break;
+    }
+    check(raw.size() == size_t(360) * (1 + 640 * 3), "decoded size");
+    check(be32(idat, idat.size() - 4) == adler32(raw.data(), raw.size()), "adler32 of the zlib stream");
+    // pixel (100,100) of the frame equals the decoded one (RGB order)
+    const uint8_t* px = &f.bgra[(size_t(100) * 640 + 100) * 4];
+    const uint8_t* rp = &raw[size_t(100) * (1 + 640 * 3) + 1 + 100 * 3];
+    check(rp[0] == px[2] && rp[1] == px[1] && rp[2] == px[0], "pixels survive");
+    check(!write_png((dir / "no_such_dir" / "x.png").string(), f, error), "unwritable path reported");
+
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
+    std::printf("PASS hud_lab\n");
+    return 0;
+}
