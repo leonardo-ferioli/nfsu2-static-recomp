@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "hud_lab.hpp"
+#include "hud_mode.hpp"
 #include "hud_lab_image.hpp"
 #include "mods_hud_lab_hook.hpp"
 #include "mods_internal.hpp"
@@ -165,7 +166,8 @@ void begin_frame(uint32_t frame, float vw, float vh) {
 void lookup(const HudLabBox& first, uint16_t& key, HudLabTransform& out) {
     Session& s = *g_session;
     key = group_key(to_box(first));
-    const Override o = s.lab->override_for(key);
+    // The lab edits the touch HUD only: while the HUD is classic (a keyboard or a gamepad connected, hud_mode.hpp) the game draws its own HUD unchanged.
+    const Override o = nfsu2::hud::current_hud_mode() == nfsu2::hud::HudMode::touch ? s.lab->override_for(key) : Override{};
     out.dx = o.dx;
     out.dy = o.dy;
     out.scale = o.scale;

@@ -6,6 +6,9 @@ The lab starts from **the game's own HUD** (layout `original`): every piece of t
 as an `.ini`. The idea is to build the touch HUD from a copy of the original: move the pieces where they belong on a touch screen, save, and hand the
 numbers to the touch HUD code (`touch_hud_layout.hpp`, owned by the touch-screen session).
 
+**The lab edits the touch HUD only.** Its changes are applied while the HUD is touch (`hud_mode.hpp`: no keyboard or gamepad connected, or
+`--hud touch`); while the HUD is classic the game draws its own HUD unchanged. On a PC start the game with `--hud-lab --hud touch` to see them.
+
 ## How it works
 
 * The game turns interface coordinates (480 tall, as wide as the aspect ratio says) into screen positions in two routines, both hooked by

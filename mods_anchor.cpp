@@ -76,8 +76,18 @@ float apply(const Decision& d, float value, bool y);
 void lab_observe(const Group& g, const Extent& box) {
     const HudLabHook& hook = hud_lab_hook();
     if (!hook.active || !hook.observe || !g.lab_key) return;
-    const float xs[2] = {apply(g.decision, box.min_x, false), apply(g.decision, box.max_x, false)};
-    const float ys[2] = {apply(g.decision, box.min_y, true), apply(g.decision, box.max_y, true)};
+    // Where it ends up on screen: apply() gives the coordinate the game is handed; the race projection then scales it by the HUD scale about the centre
+    // (see the comment at the top), so the outline does the same.
+    Screen screen;
+    const bool have_screen = screen_size(screen);
+    const auto on_screen = [&](float value, bool y) {
+        const float moved = apply(g.decision, value, y);
+        if (!have_screen || g.decision.scale == 1.0f) return moved;
+        const float center = (y ? screen.height : screen.width) * 0.5f;
+        return center + (moved - center) * g.decision.scale;
+    };
+    const float xs[2] = {on_screen(box.min_x, false), on_screen(box.max_x, false)};
+    const float ys[2] = {on_screen(box.min_y, true), on_screen(box.max_y, true)};
     hook.observe(g.lab_key, {box.min_x, box.max_x, box.min_y, box.max_y}, {std::min(xs[0], xs[1]), std::max(xs[0], xs[1]), std::min(ys[0], ys[1]), std::max(ys[0], ys[1])});
 }
 

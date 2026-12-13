@@ -435,7 +435,8 @@ int run(int argc, char** argv) {
         if (config.hud_lab) {
             // Before the widescreen layer: it installs the interface hooks the lab rides on. The game is not changed otherwise.
             const std::string lab_error = nfsu2::hudlab::install_hud_lab(config.hud_lab_dir, config.hud_lab_layout, gfx);
-            say(lab_error.empty() ? "HUD lab: on, folder " + fs::absolute(utf8_path(config.hud_lab_dir)).string() + ", layout " + (config.hud_lab_layout.empty() ? "original" : config.hud_lab_layout)
+            say(lab_error.empty() ? "HUD lab: on, folder " + fs::absolute(utf8_path(config.hud_lab_dir)).string() + ", layout " + (config.hud_lab_layout.empty() ? "original" : config.hud_lab_layout) +
+                                  " (it edits the touch HUD: its changes show only while the HUD is touch, --hud touch on a PC)"
                                   : "HUD lab: not started: " + lab_error);
         }
 #endif
