@@ -506,36 +506,47 @@ def rotated(fn, cx, cy, angle):
 
 
 def handbrake(path, pressed):
-    """A round glass button like the others with a line-art handbrake lever: a pivot at the lower left, the lever rising to the upper right
-    and ending in a rounded grip, and under the pivot the arc of the ratchet with small teeth. White icon with a gradient and a drop shadow."""
+    """A round glass button like the others with a line-art handbrake lever, kept fine (not cartoon-like): a small pivot (a thin ring with
+    a centre dot) at the lower left, a slim lever tapering towards the upper right into a long, narrow grip with a release button at its
+    tip, and under the pivot the thin arc of the ratchet with short, fine teeth. White icon with a gradient and a soft drop shadow."""
     s = 320
     cv = Canvas(s, s)
     cx = cy = s / 2
     r = s / 2 - s * 0.10
     glass_disc(cv, cx, cy, r, pressed)
-    t = s * 0.020                                         # line half-width
-    px, py = cx - r * 0.20, cy + r * 0.16                 # pivot
-    ang = math.radians(-48)                               # lever direction (up and to the right)
-    L = r * 0.78
-    ex, ey = px + math.cos(ang) * L, py + math.sin(ang) * L
-    lever = segment(px, py, ex, ey, t * 1.15)
-    # Grip: a short, thicker rounded bar at the end of the lever.
-    gx0, gy0 = px + math.cos(ang) * L * 0.70, py + math.sin(ang) * L * 0.70
-    grip = segment(gx0, gy0, ex, ey, t * 2.1)
-    pivot = ring(px, py, r * 0.10, t * 0.8)
-    # Ratchet: an arc below the pivot with small teeth.
-    rr = r * 0.46
+    t = s * 0.0125                                        # base line half-width (thin)
+    px, py = cx - r * 0.22, cy + r * 0.18                 # pivot
+    ang = math.radians(-47)                               # lever direction (up and to the right)
+    ca, sa = math.cos(ang), math.sin(ang)
+    L = r * 0.80
+    at = lambda f: (px + ca * L * f, py + sa * L * f)
+
+    def taper(x, y):
+        """The lever: a rod from the pivot to the grip, a little wider at the pivot."""
+        u = clamp(((x - px) * ca + (y - py) * sa) / (L * 0.60))
+        qx, qy = px + ca * L * 0.60 * u, py + sa * L * 0.60 * u
+        return math.hypot(x - qx, y - qy) - t * (1.25 - 0.30 * u)
+    g0, g1 = at(0.60), at(0.94)
+    grip = segment(g0[0], g0[1], g1[0], g1[1], t * 1.55)                    # long, narrow grip
+    b0, b1 = at(0.975), at(1.02)
+    button = segment(b0[0], b0[1], b1[0], b1[1], t * 0.95)                  # release button at the tip, a small gap before it
+    pivot = union(ring(px, py, r * 0.075, t * 0.55), circle(px, py, t * 0.75))
+    rr = r * 0.48
+    lo, hi = -12.0, 82.0
 
     def arc(x, y):
         a = math.degrees(math.atan2(y - py, x - px))
-        if not (-10.0 <= a <= 80.0):                      # the lower right quarter, under the lever
-            ends = [(px + rr * math.cos(math.radians(d)), py + rr * math.sin(math.radians(d))) for d in (-10.0, 80.0)]
-            return min(math.hypot(x - qx, y - qy) for qx, qy in ends) - t * 0.8
-        return abs(math.hypot(x - px, y - py) - rr) - t * 0.8
+        if not (lo <= a <= hi):
+            ends = [(px + rr * math.cos(math.radians(d)), py + rr * math.sin(math.radians(d))) for d in (lo, hi)]
+            return min(math.hypot(x - qx, y - qy) for qx, qy in ends) - t * 0.55
+        return abs(math.hypot(x - px, y - py) - rr) - t * 0.55
     teeth = union(*[segment(px + rr * math.cos(math.radians(d)), py + rr * math.sin(math.radians(d)),
-                            px + (rr - r * 0.09) * math.cos(math.radians(d)), py + (rr - r * 0.09) * math.sin(math.radians(d)), t * 0.7)
-                    for d in (2, 22, 42, 62)])                # teeth point inwards, towards the pivot
-    icon(cv, union(lever, grip, pivot, arc, teeth), y0=cy - r * 0.55, y1=cy + r * 0.55, shadow=3)
+                            px + (rr - r * 0.055) * math.cos(math.radians(d)), py + (rr - r * 0.055) * math.sin(math.radians(d)), t * 0.45)
+                    for d in range(-4, 80, 12)])              # seven short teeth pointing to the pivot
+    icon(cv, union(taper, grip, button, pivot, arc, teeth), y0=cy - r * 0.55, y1=cy + r * 0.55, shadow=2)
+    # A thin darker line along the grip (its seam), for a little detail.
+    s0, s1 = at(0.64), at(0.90)
+    cv.paint(segment(s0[0], s0[1], s1[0], s1[1], 0.7), solid((0.35, 0.38, 0.43, 0.55)))
     cv.save(path)
 
 
