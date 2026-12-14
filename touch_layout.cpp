@@ -43,9 +43,9 @@ std::vector<TouchElement> movement_touch_elements() {
     return {
         // Steering: two wide ovals (200 x 150), each drawn towards its outer end, the chevron towards that end too.
         centred("steer_left_pad", "hud_aaa/steer_pad_left_rest.png", 112, 690, 200, 150, 0.88f),
-        centred("steer_right_pad", "hud_aaa/steer_pad_right_rest.png", 298, 690, 200, 150, 0.88f),
+        centred("steer_right_pad", "hud_aaa/steer_pad_right_rest.png", 262, 690, 200, 150, 0.88f),
         {"steer_left", "hud_aaa/steer_left_rest.png", 88 - 0.5f * chevron_w, 690 - 0.5f * chevron_h, chevron_w, chevron_h, 0, 1},
-        {"steer_right", "hud_aaa/steer_right_rest.png", 322 - 0.5f * chevron_w, 690 - 0.5f * chevron_h, chevron_w, chevron_h, 0, 1},
+        {"steer_right", "hud_aaa/steer_right_rest.png", 286 - 0.5f * chevron_w, 690 - 0.5f * chevron_h, chevron_w, chevron_h, 0, 1},
         centred("brake", "hud_aaa/brake_rest.png", 835, 800 - 135, brake_w, brake_h, 0.80f),
         centred("gas", "hud_aaa/gas_rest.png", 1200 - 306, 800 - 196, gas_w, gas_h, 0.88f),
         centred("handbrake", "hud_aaa/handbrake_rest.png", 1200 - 87, 800 - 119, 80, 80, 0.80f),

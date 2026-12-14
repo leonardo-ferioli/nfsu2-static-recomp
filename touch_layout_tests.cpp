@@ -57,9 +57,9 @@ int main() {
     check(near(r.x1 - r.x0, 200) && near(r.y1 - r.y0, 150) && near(0.5f * (r.x0 + r.x1), 112) && near(0.5f * (r.y0 + r.y1), 690) &&
               lpad->image == "hud_aaa/steer_pad_left_rest.png", "left pad: oval 200 x 150 at 112 / 690");
     r = place_touch_element(*rpad, 1200, 800);
-    check(near(r.x1 - r.x0, 200) && near(0.5f * (r.x0 + r.x1), 298) && rpad->image == "hud_aaa/steer_pad_right_rest.png", "right pad: oval at 298");
+    check(near(r.x1 - r.x0, 200) && near(0.5f * (r.x0 + r.x1), 262) && rpad->image == "hud_aaa/steer_pad_right_rest.png", "right pad: oval at 262, close to the left one");
     check(0.5f * (place_touch_element(*left, 1200, 800).x0 + place_touch_element(*left, 1200, 800).x1) < 112 &&
-              0.5f * (place_touch_element(*right, 1200, 800).x0 + place_touch_element(*right, 1200, 800).x1) > 298,
+              0.5f * (place_touch_element(*right, 1200, 800).x0 + place_touch_element(*right, 1200, 800).x1) > 262,
           "chevrons towards the outer ends");
     r = place_touch_element(*gas, 1200, 800);
     check(near(r.y1 - r.y0, 82) && near(1200 - 0.5f * (r.x0 + r.x1), 306) && near(800 - 0.5f * (r.y0 + r.y1), 196), "gas: 82 tall, centre 306 from the right, 196 from the bottom");
