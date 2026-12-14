@@ -63,7 +63,7 @@ int main() {
     r = place_touch_element(*brake, 1200, 800);
     check(near(r.y1 - r.y0, 53) && near(0.5f * (r.x0 + r.x1), 835) && near(800 - 0.5f * (r.y0 + r.y1), 135), "brake: 53 tall, left of the gas");
     const ScreenRect hb = place_touch_element(*handbrake, 1200, 800);
-    check(near(hb.x1 - hb.x0, 142) && near(1200 - 0.5f * (hb.x0 + hb.x1), 87) && near(800 - 0.5f * (hb.y0 + hb.y1), 119), "handbrake: large, at the far bottom right");
+    check(near(hb.x1 - hb.x0, 80) && near(hb.y1 - hb.y0, 80) && near(1200 - 0.5f * (hb.x0 + hb.x1), 87) && near(800 - 0.5f * (hb.y0 + hb.y1), 119), "handbrake: round, 80, at the far bottom right");
     check(r.x1 < gas_rect.x0, "the brake sits left of the gas");
     const ScreenRect nitro_rect = place_touch_element(*nitro, 1200, 800);
     check(near(1200 - 0.5f * (nitro_rect.x0 + nitro_rect.x1), 221) && near(800 - 0.5f * (nitro_rect.y0 + nitro_rect.y1), 135) && gas_rect.x1 < nitro_rect.x0,

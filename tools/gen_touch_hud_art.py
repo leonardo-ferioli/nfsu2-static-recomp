@@ -454,58 +454,36 @@ def rotated(fn, cx, cy, angle):
 
 
 def handbrake(path, pressed):
-    """A handbrake lever seen at an angle (built after the reference video's control, drawn from scratch): the handle as the upper arm with
-    an inset panel, a ratchet hook on the inner edge, a long wedge as the lower arm coming back to the left; flat light-silver faces with a
-    darker extruded edge under them (depth), a bright bevel on the upper edges and a hairline outline. Behind it a faint ring with a band of
-    small dots along its lower right. Rest is a little see-through; pressed turns white and glows."""
-    w, h = 400, 320
-    cv = Canvas(w, h)
-    P = lambda fx, fy: (w * fx, h * fy)
+    """A round glass button like the others with a line-art handbrake lever: a pivot at the lower left, the lever rising to the upper right
+    and ending in a rounded grip, and under the pivot the arc of the ratchet with small teeth. White icon with a gradient and a drop shadow."""
+    s = 320
+    cv = Canvas(s, s)
+    cx = cy = s / 2
+    r = s / 2 - s * 0.10
+    glass_disc(cv, cx, cy, r, pressed)
+    t = s * 0.020                                         # line half-width
+    px, py = cx - r * 0.20, cy + r * 0.16                 # pivot
+    ang = math.radians(-48)                               # lever direction (up and to the right)
+    L = r * 0.78
+    ex, ey = px + math.cos(ang) * L, py + math.sin(ang) * L
+    lever = segment(px, py, ex, ey, t * 1.15)
+    # Grip: a short, thicker rounded bar at the end of the lever.
+    gx0, gy0 = px + math.cos(ang) * L * 0.70, py + math.sin(ang) * L * 0.70
+    grip = segment(gx0, gy0, ex, ey, t * 2.1)
+    pivot = ring(px, py, r * 0.10, t * 0.8)
+    # Ratchet: an arc below the pivot with small teeth.
+    rr = r * 0.46
 
-    # Faint ring behind, with a halftone band on its lower right.
-    dcx, dcy, r = w * 0.58, h * 0.54, h * 0.43
-    disc = circle(dcx, dcy, r)
-    if pressed:
-        glow(cv, disc, r * 0.16, (1, 1, 1), 0.45)
-    cv.paint(disc, solid((0.02, 0.03, 0.05, 0.10 if pressed else 0.06)))
-    cv.paint(disc, lambda x, y: (1, 1, 1, (0.30 if pressed else 0.10) * clamp(math.hypot(x - dcx, y - dcy) / r) ** 5))
-
-    def dots(x, y):
-        rr = math.hypot(x - dcx, y - dcy)
-        ang = math.degrees(math.atan2(y - dcy, x - dcx))      # 0 = right, 90 = down
-        if rr < r * 0.78 or rr > r * 0.97 or not (5.0 < ang < 120.0):
-            return 1.0
-        pitch = r * 0.05
-        size = pitch * (0.10 + 0.18 * clamp(1.0 - abs(ang - 60.0) / 60.0))   # dots grow towards the middle of the band
-        gx, gy = (x / pitch) % 1.0 - 0.5, (y / pitch) % 1.0 - 0.5
-        return math.hypot(gx, gy) * pitch - size
-    cv.paint(dots, solid((1, 1, 1, 0.42 if pressed else 0.26)))
-    cv.paint(ring(dcx, dcy, r - 1.0, 1.0), lambda x, y: (1, 1, 1, (0.85 if pressed else 0.45) * (0.3 + 0.7 * clamp((dcy + r * 0.3 - y) / (1.3 * r)))))
-
-    # The lever outline (one concave polygon): handle at the upper left, apex at the right, wedge back to the lower left, ratchet hook inside.
-    outline_pts = [P(0.07, 0.22), P(0.19, 0.13), P(0.84, 0.47), P(0.88, 0.55), P(0.84, 0.62), P(0.13, 0.86), P(0.12, 0.80),
-                   P(0.50, 0.62), P(0.56, 0.55), P(0.47, 0.51), P(0.41, 0.53), P(0.37, 0.46), P(0.12, 0.34)]
-    base = polygon(outline_pts)
-    lever = lambda x, y: base(x, y) - 1.0
-    depth = shifted(lever, w * 0.010, h * 0.022)
-
-    face_top, face_bottom = ((1, 1, 1, 1.0), (0.93, 0.95, 0.97, 1.0)) if pressed else ((0.93, 0.95, 0.97, 0.88), (0.74, 0.78, 0.83, 0.84))
-    cv.paint(shifted(lever, 4, 8), solid((0, 0, 0, 0.28)), aa=10)                      # soft shadow on the road
-    if pressed:
-        glow(cv, lever, h * 0.10, (1, 1, 1), 0.80)
-    cv.paint(depth, solid((0.36, 0.39, 0.44, 0.90)))                                  # the extruded edge (depth)
-    cv.paint(lambda x, y: lever(x, y) - 1.2, solid((0.10, 0.12, 0.15, 0.55)))           # hairline outline
-    cv.paint(lever, vertical(face_top, face_bottom, h * 0.12, h * 0.88))
-    # Bevel: a bright line just inside the upper edges.
-    bevel = lambda x, y: max(abs(lever(x, y) + 2.2) - 1.1, y - h * 0.62)
-    cv.paint(bevel, solid((1, 1, 1, 0.95 if pressed else 0.75)))
-    # The handle's inset panel: a slimmer quad along the handle, outlined darker with a lighter inside.
-    panel = convex([P(0.15, 0.23), P(0.21, 0.19), P(0.40, 0.30), P(0.35, 0.36)])
-    cv.paint(lambda x, y: abs(panel(x, y)) - 1.1, solid((0.30, 0.33, 0.38, 0.75)))
-    cv.paint(lambda x, y: panel(x, y) + 1.5, vertical((1, 1, 1, 0.40 if pressed else 0.22), (1, 1, 1, 0.05), h * 0.19, h * 0.36))
-    # The handle's end cap: a small step across the arm.
-    cap = segment(P(0.105, 0.30)[0], P(0.105, 0.30)[1], P(0.165, 0.16)[0], P(0.165, 0.16)[1], 1.1)
-    cv.paint(cap, solid((0.30, 0.33, 0.38, 0.75)))
+    def arc(x, y):
+        a = math.degrees(math.atan2(y - py, x - px))
+        if not (-10.0 <= a <= 80.0):                      # the lower right quarter, under the lever
+            ends = [(px + rr * math.cos(math.radians(d)), py + rr * math.sin(math.radians(d))) for d in (-10.0, 80.0)]
+            return min(math.hypot(x - qx, y - qy) for qx, qy in ends) - t * 0.8
+        return abs(math.hypot(x - px, y - py) - rr) - t * 0.8
+    teeth = union(*[segment(px + rr * math.cos(math.radians(d)), py + rr * math.sin(math.radians(d)),
+                            px + (rr - r * 0.09) * math.cos(math.radians(d)), py + (rr - r * 0.09) * math.sin(math.radians(d)), t * 0.7)
+                    for d in (2, 22, 42, 62)])                # teeth point inwards, towards the pivot
+    icon(cv, union(lever, grip, pivot, arc, teeth), y0=cy - r * 0.55, y1=cy + r * 0.55, shadow=3)
     cv.save(path)
 
 

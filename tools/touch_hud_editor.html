@@ -130,7 +130,7 @@ textarea{width:100%;height:150px;font:12px/1.4 ui-monospace,Consolas,monospace;c
 const REF_W = 1200, REF_H = 800;
 // The touch controls as the game has them by default (touch_layout.cpp, movement_touch_elements): art from hud_aaa/ (tools/gen_touch_hud_art.py).
 const centred = (id, image, cx, cy, w, h, share) => ({id, image, x: cx - w / 2, y: cy - h / 2, w, h, pad: h / 2 * (1 / share - 1), opacity: 1});
-const chH = 71 / 0.70, chW = chH * 240 / 288, gasH = 82, gasW = gasH * (0.80 * 224) / (0.88 * 368), brakeH = 53, brakeW = brakeH * (0.84 * 272) / (0.80 * 256), hbW = 142, hbH = hbW * 320 / 400;
+const chH = 71 / 0.70, chW = chH * 240 / 288, gasH = 82, gasW = gasH * (0.80 * 224) / (0.88 * 368), brakeH = 53, brakeW = brakeH * (0.84 * 272) / (0.80 * 256);
 const defaults = () => [
   centred('steer_left_pad', 'hud_aaa/steer_pad_rest.png', 107, 672, 214, 214, 0.84),
   centred('steer_right_pad', 'hud_aaa/steer_pad_rest.png', 313, 672, 214, 214, 0.84),
@@ -138,7 +138,7 @@ const defaults = () => [
   {id: 'steer_right', image: 'hud_aaa/steer_right_rest.png', x: 334 - chW / 2, y: 665 - chH / 2, w: chW, h: chH, pad: 0, opacity: 1},
   centred('brake', 'hud_aaa/brake_rest.png', 835, 800 - 135, brakeW, brakeH, 0.80),
   centred('gas', 'hud_aaa/gas_rest.png', 1200 - 306, 800 - 196, gasW, gasH, 0.88),
-  {id: 'handbrake', image: 'hud_aaa/handbrake_rest.png', x: 1200 - 87 - hbW / 2, y: 800 - 119 - hbH / 2, w: hbW, h: hbH, pad: 0, opacity: 1},
+  centred('handbrake', 'hud_aaa/handbrake_rest.png', 1200 - 87, 800 - 119, 80, 80, 0.80),
   centred('nitro', 'hud_aaa/nitro_rest.png', 1200 - 221, 800 - 135, 85, 85, 0.80),
   centred('pause', 'hud_aaa/pause_rest.png', 1200 - 52, 146, 52, 52, 0.80),
 ];
