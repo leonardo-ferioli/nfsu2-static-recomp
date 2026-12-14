@@ -61,8 +61,11 @@ int main() {
     check(near(r.y1 - r.y0, 82) && near(1200 - 0.5f * (r.x0 + r.x1), 306) && near(800 - 0.5f * (r.y0 + r.y1), 196), "gas: 82 tall, centre 306 from the right, 196 from the bottom");
     const ScreenRect gas_rect = r;
     r = place_touch_element(*brake, 1200, 800);
-    check(near(r.y1 - r.y0, 53) && near(1200 - 0.5f * (r.x0 + r.x1), 221) && near(800 - 0.5f * (r.y0 + r.y1), 135), "brake: 53 tall, centre 221 from the right, 135 from the bottom");
-    check(gas_rect.x1 < r.x0 && gas_rect.y0 < r.y0, "the gas sits left of the brake and higher (where the user put them)");
+    check(near(r.y1 - r.y0, 53) && near(0.5f * (r.x0 + r.x1), 835) && near(800 - 0.5f * (r.y0 + r.y1), 135), "brake: 53 tall, left of the gas");
+    check(r.x1 < gas_rect.x0, "the brake sits left of the gas");
+    const ScreenRect nitro_rect = place_touch_element(*nitro, 1200, 800);
+    check(near(1200 - 0.5f * (nitro_rect.x0 + nitro_rect.x1), 221) && near(800 - 0.5f * (nitro_rect.y0 + nitro_rect.y1), 135) && gas_rect.x1 < nitro_rect.x0,
+          "nitro where the brake was (centre 221 / 135), right of the gas");
     // Nothing overlaps another control (the two steering discs touch by design, and each chevron sits in its disc).
     for (size_t i = 0; i < els.size(); ++i)
         for (size_t j = i + 1; j < els.size(); ++j) {
@@ -82,7 +85,7 @@ int main() {
         check(r.x0 >= -0.01f && r.y0 >= 0 && r.x1 <= 2400.01f && r.y1 <= 1080.01f, "20:9 phone: every control on screen");
     }
     const ScreenRect b = place_touch_element(*brake, 2400, 1080), g = place_touch_element(*gas, 2400, 1080);
-    check(g.x1 <= b.x0 || g.y1 <= b.y0, "20:9 phone: gas and brake apart");
+    check(g.x1 <= b.x0 || b.x1 <= g.x0 || g.y1 <= b.y0 || b.y1 <= g.y0, "20:9 phone: gas and brake apart");
 
     // ---- touch_layout.ini (the external editor's file)
     {

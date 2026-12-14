@@ -211,20 +211,108 @@ def chevron(cx, cy, w, h, t, left, doubled):
 
 
 # ----------------------------------------------------------------------------------------------------------------------- controls
+def convex(points):
+    """Signed distance to a convex polygon (negative inside); exact on the edges, approximate near the corners."""
+    cx = sum(p[0] for p in points) / len(points)
+    cy = sum(p[1] for p in points) / len(points)
+    edges = []
+    for i, (ax, ay) in enumerate(points):
+        bx, by = points[(i + 1) % len(points)]
+        nx, ny = by - ay, -(bx - ax)
+        ln = math.hypot(nx, ny)
+        nx, ny = nx / ln, ny / ln
+        if (cx - ax) * nx + (cy - ay) * ny > 0:      # make the normal point outwards
+            nx, ny = -nx, -ny
+        edges.append((ax, ay, nx, ny))
+    return lambda x, y: max((x - ax) * nx + (y - ay) * ny for ax, ay, nx, ny in edges)
+
+
+def polygon(points):
+    """Exact signed distance to any simple polygon (negative inside), concave ones included."""
+    n = len(points)
+
+    def d(x, y):
+        best = (x - points[0][0]) ** 2 + (y - points[0][1]) ** 2
+        sign = 1.0
+        j = n - 1
+        for i in range(n):
+            ax, ay = points[i]
+            bx, by = points[j]
+            ex, ey = bx - ax, by - ay
+            wx, wy = x - ax, y - ay
+            t = clamp((wx * ex + wy * ey) / (ex * ex + ey * ey))
+            qx, qy = wx - ex * t, wy - ey * t
+            best = min(best, qx * qx + qy * qy)
+            c1, c2, c3 = y >= ay, y < by, ex * wy > ey * wx
+            if (c1 and c2 and c3) or (not c1 and not c2 and not c3):
+                sign = -sign
+            j = i
+        return sign * math.sqrt(best)
+    return d
+
+
+def sharp_chevron(x0, y0, w, h, t, left):
+    """A filled chevron ">" (or "<") in the box (x0, y0, w, h), `t` thick across, as one polygon (so its inner bevel has no seam)."""
+    pts = [(x0, y0), (x0 + t, y0), (x0 + w, y0 + h / 2), (x0 + t, y0 + h), (x0, y0 + h), (x0 + w - t, y0 + h / 2)]
+    if left:
+        pts = [(2 * x0 + w - px, py) for px, py in reversed(pts)]
+    shape = polygon(pts)
+    return lambda x, y: shape(x, y) - t * 0.03
+
+
 def steer_pad(path, pressed):
+    """Frosted glass: almost clear in the middle, lighter towards the rim, a thin inner ring, a rim that shines most at the top, a soft
+    crescent of light just inside the top of the rim. Pressed: brighter all over with a white halo."""
     s = 512
     cv = Canvas(s, s)
-    glass_disc(cv, s / 2, s / 2, s / 2 - s * 0.08, pressed, dark=0.10, veil=0.55)
+    cx = cy = s / 2
+    r = s / 2 - s * 0.07
+    body = circle(cx, cy, r)
+    soft_shadow(cv, body, r * 0.06, 0.22, dy=r * 0.02)
+    if pressed:
+        glow(cv, body, r * 0.12, (1, 1, 1), 0.30)
+    cv.paint(body, solid((0.02, 0.03, 0.05, 0.14 if pressed else 0.10)))
+    k = 1.7 if pressed else 1.0
+
+    def frost(x, y):
+        t = clamp(math.hypot(x - cx, y - cy) / r)
+        a = 0.035 + 0.05 * t + 0.14 * t ** 6
+        return (1, 1, 1, min(1.0, a * k))
+    cv.paint(body, frost)
+    cv.paint(ring(cx, cy, r * 0.80, s * 0.0035), solid((1, 1, 1, 0.16 if pressed else 0.10)))
+    # Crescent of light under the top of the rim.
+    crescent = lambda x, y: max(abs(math.hypot(x - cx, y - cy) - r * 0.92) - r * 0.05, (y - cy) / 1.0 + r * 0.15)
+    cv.paint(crescent, vertical((1, 1, 1, 0.22 * k), (1, 1, 1, 0.0), cy - r, cy - r * 0.15))
+    rim = ring(cx, cy, r - s * 0.006, s * 0.006)
+    cv.paint(rim, lambda x, y: (1, 1, 1, (0.95 if pressed else 0.72) * (0.25 + 0.75 * clamp((cy + r * 0.2 - y) / (1.2 * r)))))
     cv.save(path)
 
 
 def steer_chevron(path, left, pressed):
+    """Sharp, bold chevrons: a light gradient body, a brighter inner face (a bevel), a drop shadow. Pressed: two chevrons, the leading one
+    bright with a halo and the trailing one fainter (motion)."""
     w, h = 240, 288
     cv = Canvas(w, h)
-    shape = chevron(w / 2, h / 2, w * 0.78 if pressed else w * 0.56, h * 0.70, h * 0.085, left, pressed)
+    t = w * 0.20
+    ch_h, ch_w = h * 0.66, w * 0.46
+    y0 = (h - ch_h) / 2
+    shapes = []
     if pressed:
-        glow(cv, shape, h * 0.10, (1, 1, 1), 0.55)
-    icon(cv, shape, y0=h * 0.15, y1=h * 0.85, shadow=5)
+        gap = w * 0.24
+        lead_x = (w - ch_w - gap) / 2 + gap
+        trail_x = (w - ch_w - gap) / 2
+        if left:
+            lead_x, trail_x = trail_x, lead_x
+        shapes = [(sharp_chevron(trail_x, y0, ch_w, ch_h, t, left), 0.55), (sharp_chevron(lead_x, y0, ch_w, ch_h, t, left), 1.0)]
+    else:
+        shapes = [(sharp_chevron((w - ch_w) / 2, y0, ch_w, ch_h, t, left), 1.0)]
+    for shape, alpha in shapes:
+        cv.paint(shifted(shape, 3, 5), solid((0, 0, 0, 0.42 * alpha)), aa=6)
+        if pressed and alpha == 1.0:
+            glow(cv, shape, h * 0.09, (1, 1, 1), 0.50)
+        cv.paint(shape, vertical((0.86, 0.89, 0.93, alpha), (0.62, 0.67, 0.74, alpha), y0, y0 + ch_h))
+        inner = lambda x, y, sh=shape: sh(x, y) + t * 0.14
+        cv.paint(inner, vertical((1, 1, 1, alpha), (0.84, 0.88, 0.93, alpha), y0, y0 + ch_h))
     cv.save(path)
 
 
@@ -276,33 +364,66 @@ def brake(path, pressed):
     cv.save(path)
 
 
-def bottle(cx, cy, s):
-    """A nitro bottle outline: body, shoulder, neck and valve, as a stroke."""
-    t = s * 0.045
-    body = outline(round_rect(cx, cy + s * 0.12, s * 0.20, s * 0.30, s * 0.10), t)
-    neck = outline(round_rect(cx, cy - s * 0.25, s * 0.075, s * 0.09, s * 0.03), t)
-    valve = segment(cx - s * 0.13, cy - s * 0.37, cx + s * 0.13, cy - s * 0.37, t)
-    bolt = union(segment(cx + s * 0.05, cy - s * 0.02, cx - s * 0.06, cy + s * 0.15, t * 0.9),
-                 segment(cx - s * 0.06, cy + s * 0.15, cx + s * 0.06, cy + s * 0.15, t * 0.9),
-                 segment(cx + s * 0.06, cy + s * 0.15, cx - s * 0.05, cy + s * 0.32, t * 0.9))
-    return union(body, neck, valve, bolt)
+def bottle_solid(cx, cy, s):
+    """A nitro bottle silhouette (body, shoulder, neck, valve bar) with a lightning bolt cut out of the body."""
+    body = round_rect(cx, cy + s * 0.10, s * 0.21, s * 0.30, s * 0.11)
+    shoulder = round_rect(cx, cy - s * 0.17, s * 0.13, s * 0.06, s * 0.05)
+    neck = round_rect(cx, cy - s * 0.26, s * 0.065, s * 0.07, s * 0.02)
+    valve = round_rect(cx, cy - s * 0.34, s * 0.15, s * 0.028, s * 0.02)
+    shape = union(body, shoulder, neck, valve)
+    bolt = union(convex([(cx + s * 0.06, cy - s * 0.10), (cx - s * 0.10, cy + s * 0.14), (cx - s * 0.005, cy + s * 0.14), (cx + s * 0.035, cy - s * 0.10)]),
+                 convex([(cx + s * 0.005, cy + s * 0.08), (cx + s * 0.10, cy + s * 0.08), (cx - s * 0.06, cy + s * 0.33), (cx - s * 0.03, cy + s * 0.08)]))
+    return subtract(shape, bolt)
+
+
+def charge_ring(cx, cy, radius, half_width, segments, fill=0.78):
+    """A ring cut into `segments` arcs (the nitro charge)."""
+    step = 2 * math.pi / segments
+
+    def d(x, y):
+        dist_ring = abs(math.hypot(x - cx, y - cy) - radius) - half_width
+        a = math.atan2(y - cy, x - cx) + math.pi / 2
+        local = (a / step) % 1.0 - 0.5
+        along = abs(local) * step * radius - 0.5 * fill * step * radius
+        return max(dist_ring, along)
+    return d
 
 
 def nitro(path, state):
+    """Dark glass with a cyan glow inside, a segmented cyan charge ring (light at the top, deeper below), a thin rim, a solid bottle with a
+    white-to-ice gradient and a lightning bolt cut out. Pressed: stronger glow. Empty: grey, dim, no glow."""
     s = 360
     cv = Canvas(s, s)
-    cyan = hexc("#4FC3F7")
+    cx = cy = s / 2
     r = s / 2 - s * 0.10
-    if state == "empty":
-        glass_disc(cv, s / 2, s / 2, r, False, accent=(0.55, 0.60, 0.65, 1), dark=0.30)
-        icon(cv, bottle(s / 2, s / 2, r * 1.15), top=(0.75, 0.78, 0.82, 0.55), bottom=(0.55, 0.58, 0.62, 0.55), y0=s * 0.2, y1=s * 0.8, shadow=2)
+    empty, pressed = state == "empty", state == "pressed"
+    cyan, deep, ice = hexc("#4FC3F7"), hexc("#1565C0"), hexc("#B9F2FF")
+    body = circle(cx, cy, r)
+    soft_shadow(cv, body, r * 0.10, 0.35, dy=r * 0.03)
+    if not empty:
+        glow(cv, body, r * (0.22 if pressed else 0.14), cyan, 0.60 if pressed else 0.32)
+    cv.paint(body, radial((0.05, 0.08, 0.12, 0.62), (0.02, 0.03, 0.05, 0.80), cx, cy, r))
+    if not empty:
+        cv.paint(circle(cx, cy, r * 0.80), radial(cyan[:3] + (0.42 if pressed else 0.24,), cyan[:3] + (0.0,), cx, cy, r * 0.80))
+    # Charge ring: a dark track, then the segments.
+    cv.paint(ring(cx, cy, r * 0.88, r * 0.055), solid((0, 0, 0, 0.40)))
+    seg = charge_ring(cx, cy, r * 0.88, r * 0.045, 20)
+    if empty:
+        cv.paint(seg, solid((0.55, 0.58, 0.62, 0.35)))
     else:
-        pressed = state == "pressed"
-        if not pressed:
-            glow(cv, circle(s / 2, s / 2, r), s * 0.06, cyan, 0.35)
-        glass_disc(cv, s / 2, s / 2, r, pressed, accent=cyan, dark=0.36)
-        cv.paint(circle(s / 2, s / 2, r * 0.92), radial(cyan[:3] + (0.30 if pressed else 0.16,), cyan[:3] + (0.0,), s / 2, s / 2, r * 0.92))
-        icon(cv, bottle(s / 2, s / 2, r * 1.15), y0=s * 0.2, y1=s * 0.8, shadow=4)
+        cv.paint(seg, vertical(ice[:3] + (1.0,), deep[:3] + (0.95,), cy - r, cy + r))
+    sheen = lambda x, y: max(math.hypot((x - cx) / (r * 0.70), (y - (cy - r * 0.42)) / (r * 0.38)) * r * 0.5 - r * 0.5, body(x, y) + r * 0.2)
+    cv.paint(sheen, vertical((1, 1, 1, 0.14), (1, 1, 1, 0.0), cy - r, cy - r * 0.1))
+    rim = ring(cx, cy, r - s * 0.006, s * 0.006)
+    if empty:
+        cv.paint(rim, solid((0.7, 0.72, 0.76, 0.35)))
+    else:
+        cv.paint(rim, diagonal(ice[:3] + (1.0,), cyan[:3] + (0.45,), cx - r * 0.7, cy - r * 0.7, cx + r * 0.7, cy + r * 0.7))
+    icon_shape = bottle_solid(cx, cy + r * 0.02, r * 1.05)
+    if empty:
+        icon(cv, icon_shape, top=(0.70, 0.73, 0.77, 0.55), bottom=(0.50, 0.53, 0.57, 0.55), y0=cy - r * 0.4, y1=cy + r * 0.4, shadow=2)
+    else:
+        icon(cv, icon_shape, top=(1, 1, 1, 1), bottom=ice[:3] + (1.0,), y0=cy - r * 0.4, y1=cy + r * 0.45, shadow=4)
     cv.save(path)
 
 

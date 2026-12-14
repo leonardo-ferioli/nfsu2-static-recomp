@@ -34,8 +34,8 @@ std::vector<TouchElement> movement_touch_elements() {
     // The art: hud_aaa/*.png in the touch assets folder (tools/gen_touch_hud_art.py), rest pictures; the pressed ones are for the touch step.
     // Steering, measured on the user's reference capture (fractions of its height, brought to the 1200 x 800 reference): two glass discs of
     // radius 107 at the bottom left (centres 107,672 and 313,672), each with a chevron 71 tall centred at 100,665 / 334,665.
-    // Pedals where the user put them in the editor: brake 53 tall, centre 221 from the right edge and 135 from the bottom; gas 82 tall, centre
-    // 306 / 196. Nitro above the game's speedometer (the touch layout moves it up), handbrake left of the pedals, pause under the bank.
+    // Gas where the user put it in the editor: 82 tall, centre 306 from the right edge and 196 from the bottom. Nitro where the user had the
+    // brake (centre 221 / 135, the user's choice), the brake left of the gas at that height, the handbrake left of it, pause under the bank.
     // Shares of each picture its shape fills: pads 0.84, chevrons 0.70 (height), gas 0.88 (height), brake 0.80, round buttons 0.80.
     const float chevron_h = 71.0f / 0.70f, chevron_w = chevron_h * 240.0f / 288.0f;
     const float gas_h = 82, gas_w = gas_h * (0.80f * 224.0f) / (0.88f * 368.0f), brake_h = 53, brake_w = brake_h * (0.84f * 272.0f) / (0.80f * 256.0f);
@@ -44,10 +44,10 @@ std::vector<TouchElement> movement_touch_elements() {
         centred("steer_right_pad", "hud_aaa/steer_pad_rest.png", 313, 672, 214, 214, 0.84f),
         {"steer_left", "hud_aaa/steer_left_rest.png", 100 - 0.5f * chevron_w, 665 - 0.5f * chevron_h, chevron_w, chevron_h, 0, 1},
         {"steer_right", "hud_aaa/steer_right_rest.png", 334 - 0.5f * chevron_w, 665 - 0.5f * chevron_h, chevron_w, chevron_h, 0, 1},
-        centred("brake", "hud_aaa/brake_rest.png", 1200 - 221, 800 - 135, brake_w, brake_h, 0.80f),
+        centred("brake", "hud_aaa/brake_rest.png", 835, 800 - 135, brake_w, brake_h, 0.80f),
         centred("gas", "hud_aaa/gas_rest.png", 1200 - 306, 800 - 196, gas_w, gas_h, 0.88f),
-        centred("handbrake", "hud_aaa/handbrake_rest.png", 800, 800 - 130, 64, 64, 0.80f),
-        centred("nitro", "hud_aaa/nitro_rest.png", 1200 - 90, 330, 85, 85, 0.80f),
+        centred("handbrake", "hud_aaa/handbrake_rest.png", 750, 800 - 130, 64, 64, 0.80f),
+        centred("nitro", "hud_aaa/nitro_rest.png", 1200 - 221, 800 - 135, 85, 85, 0.80f),
         centred("pause", "hud_aaa/pause_rest.png", 1200 - 52, 146, 52, 52, 0.80f),
     };
 }
