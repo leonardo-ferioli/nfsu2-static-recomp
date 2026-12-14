@@ -38,6 +38,10 @@ std::string apply_game_settings(std::string registry_text, const DetailSettings&
 // full-screen run drew 1280x720 and the port stretched it over the whole screen. `after` is the registry text the run leaves, `before` the one it
 // started from: wherever `after` holds exactly the forced size, the line of `before` comes back (or the line goes, if `before` had none). A size the
 // player chose in the options menu during the run differs from the forced one and is kept.
+// The game's own vertical sync choice (its options menu, g_VSyncOn) in the registry text: the main key first, then the other key the game reads; false when
+// neither holds it. The 64-bit host turns NUE's vertical sync on with it (the Direct3D 9 layer on nue_gfx does not follow the game's present interval).
+bool game_vsync(const std::string& registry_text);
+
 std::string keep_saved_resolution(std::string after, const std::string& before, int forced_width, int forced_height);
 
 }  // namespace nfsu2raw::launcher_ini

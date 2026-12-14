@@ -223,6 +223,18 @@ std::pair<size_t, size_t> find_line(const std::string& text, const std::string& 
 }
 }  // namespace
 
+bool game_vsync(const std::string& registry_text) {
+    static const char* const keys[] = {"Software\\EA Games\\Need for Speed Underground 2", "Software\\Electronic Arts\\EA Games\\Need for Speed Underground 2"};
+    for (const char* key : keys) {
+        const std::string prefix = std::string("registry.v|HKLM|") + key + "|g_VSyncOn=4|";
+        const auto [at, end] = find_line(registry_text, prefix);
+        if (at == std::string::npos) continue;
+        const std::string hex = registry_text.substr(at + prefix.size(), end - at - prefix.size());
+        return hex.find_first_not_of('0') != std::string::npos;   // a little-endian DWORD in hex: any digit other than 0 is on
+    }
+    return false;
+}
+
 std::string keep_saved_resolution(std::string after, const std::string& before, int forced_width, int forced_height) {
     if (forced_width <= 0 || forced_height <= 0) return after;
     const uint32_t packed = 0x80000000u | (uint32_t(forced_width) & 0x7FFFu) << 16 | (uint32_t(forced_height) & 0xFFFFu);

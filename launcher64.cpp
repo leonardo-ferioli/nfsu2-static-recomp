@@ -76,6 +76,7 @@ const char* usage_text =
     "  --fog game|on|off                  niebla y niebla del horizonte del propio juego ([detail] fog)\n"
     "  --car-detail original|max          coches y ruedas siempre con su modelo detallado ([detail] car_detail)\n"
     "  --streamer-lookahead SEGUNDOS      el cargador de la pista carga tambien lo que hay SEGUNDOS por delante del coche (0 = no; experimental)\n"
+    "  --vsync              fuerza la sincronizacion vertical (sin desgarro de imagen); sin ella se sigue la opcion VSync del juego ([launcher] vsync)\n"
     "  --no-trace           no escribe native_trace.log\n"
     "  --max-instructions N detiene la ejecucion tras N instrucciones traducidas (diagnostico)\n"
     "  --version, --help\n"
@@ -86,6 +87,7 @@ struct Config {
     unsigned log_max_kb = 1024, log_keep = 3;
     uint64_t max_instructions = 0;   // 0: unlimited
     bool trace = true, verify_only = false, info = false, help = false, version = false;
+    bool vsync = false;               // vertical sync forced on; off: the game's own choice (its options menu, g_VSyncOn)
     WidescreenSettings widescreen;
     DetailSettings detail;
     std::vector<std::string> notes;   // [launcher] keys of the 32-bit launcher that this one does not use (written to the log)
@@ -112,13 +114,14 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
     else if (key == "log_keep") config.log_keep = unsigned(number(20));
     else if (key == "max_instructions") config.max_instructions = number(~0ull);
     else if (key == "trace") config.trace = parse_bool(value, true);
+    else if (key == "vsync") config.vsync = parse_bool(value, false);   // as the 32-bit launcher's: on forces it, off follows the game
     else if (key == "fps_limit") {
         try { config.widescreen.fps_limit = std::stoi(value); } catch (const std::exception&) { throw std::runtime_error(origin + ": invalid number for " + key); }
         if (config.widescreen.fps_limit < -2 || config.widescreen.fps_limit > 1000) throw std::runtime_error(origin + ": invalid number for " + key);
     }
     // The 32-bit launcher's own switches (its Direct3D bridge, recorder, profiler, watchdog, SLEIGH, Windows' DirectSound): one launcher.ini serves both.
     else if (key == "sleigh_spec" || key == "record_d3d9" || key == "win32_layer" || key == "record_frames" || key == "record_capture_every" ||
-             key == "record_start_frame" || key == "record_max_mb" || key == "watchdog_seconds" || key == "state_cache" || key == "vsync" || key == "profile" ||
+             key == "record_start_frame" || key == "record_max_mb" || key == "watchdog_seconds" || key == "state_cache" || key == "profile" ||
              key == "fps_log" || key == "audio" || key == "audio_latency_ms" || key == "audio_sample_rate" || key == "audio_spatial")
         config.notes.push_back(origin + ": " + key + " is a setting of the 32-bit launcher; not used here");
     else throw std::runtime_error(origin + ": unknown key " + key);
@@ -157,6 +160,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--verify-only") config.verify_only = true;
         else if (arg == "--info") config.info = true;
         else if (arg == "--no-trace") overrides["trace"] = "off";
+        else if (arg == "--vsync") overrides["vsync"] = "on";
         else if (arg == "--config") ini_override = utf8_path(value());
         else if (arg == "--game-dir") overrides["game_dir"] = value();
         else if (arg == "--log-dir") overrides["log_dir"] = value();
@@ -261,7 +265,8 @@ std::string describe(const Config& config) {
          << ", cars " << (config.detail.cars ? "max" : "original") << ", streamer look-ahead " << config.detail.streamer_lookahead << " s"
          << ", widescreen " << (w.enabled ? "on" : "off") << ", fps limit " << w.fps_limit << ", window mode " << w.windowed_mode
          << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off")
-         << ", motion blur " << treatment(config.detail.motion_blur) << ", depth of field " << treatment(config.detail.depth_of_field) << ", fog " << treatment(config.detail.fog);
+         << ", motion blur " << treatment(config.detail.motion_blur) << ", depth of field " << treatment(config.detail.depth_of_field) << ", fog " << treatment(config.detail.fog)
+         << ", vsync " << (config.vsync ? "on" : "game");
     return text.str();
 }
 
@@ -351,6 +356,14 @@ int run(int argc, char** argv) {
     // The game asks for 16x anisotropic filtering on most draws. Without this flag bgfx resets every anisotropic sampler to 1x (on Direct3D 11:
     // MaxAnisotropy 1): far and grazing surfaces (road, map, traffic) blur, and the sharp top mip level only shows close to the camera.
     gd.flags = NUE_GFX_MAXANISOTROPY;
+    // Vertical sync. The Direct3D 9 layer on nue_gfx does not follow the game's present interval, and without this flag nothing waits for the display:
+    // the picture tears (a horizontal line that moves with the camera). On when forced (--vsync, vsync=on) or when the game's options menu saved it on.
+    {
+        const fs::path registry_file = game / "UserFiles" / "registry64.txt";
+        const bool saved_on = fs::exists(registry_file) && game_vsync(read_file(registry_file));
+        if (config.vsync || saved_on) gd.flags |= NUE_GFX_VSYNC;
+        logger.info(std::string("vertical sync: ") + (config.vsync ? "forced on" : saved_on ? "on (the game's options)" : "off (the game's options; --vsync forces it)"));
+    }
     gd.max_texture_handles = 16384; gd.max_buffer_handles = 16384; gd.max_framebuffer_handles = 1024;
     gd.transient_vertex_mb = 64; gd.transient_index_mb = 16;
     gd.shader_cache_dir = "cache:shaders/d3d9";

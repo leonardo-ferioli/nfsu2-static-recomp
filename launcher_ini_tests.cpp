@@ -82,6 +82,13 @@ int main() {
           "a first run with nothing saved before: the forced line goes (the next run takes the desktop's size), CR LF kept");
     check(keep_saved_resolution(forced_line, "", 1280, 720).empty(), "the forced line alone, without a line end, goes too");
 
+    // ---- the game's vertical sync choice
+    check(!game_vsync(""), "nothing saved: off");
+    check(!game_vsync(std::string(kMain) + "g_VSyncOn=4|00000000\n" + kFallback + "g_VSyncOn=4|01000000\n"), "the main key wins: off");
+    check(game_vsync(std::string(kMain) + "g_VSyncOn=4|01000000\r\n"), "on (CR LF)");
+    check(game_vsync(std::string(kFallback) + "g_VSyncOn=4|01000000"), "only the other key: on");
+    check(!game_vsync(std::string(kMain) + "xg_VSyncOn=4|01000000\n"), "another name is not it");
+
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::puts("launcher_ini_tests: all passed");
     return 0;

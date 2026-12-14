@@ -108,6 +108,15 @@ class Launcher64(unittest.TestCase):
                       "--depth-of-field", "off", "--fog", "game"])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("motion blur off, depth of field off, fog game", self.log())   # the file's motion_blur, the command line's other two
+
+    def test_vertical_sync_follows_the_game_unless_forced(self):
+        result = run(["--verify-only", "--config", str(self.write_ini("[launcher]\nvsync=off\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", vsync game", self.log())
+        self.assertNotIn("vsync is a setting of the 32-bit launcher", self.log())
+        result = run(["--verify-only", "--config", str(self.write_ini("[launcher]\nvsync=off\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs), "--vsync"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", vsync on", self.log())   # the command line wins over the file
         run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
         self.assertIn("motion blur game, depth of field game, fog game", self.log())
 
