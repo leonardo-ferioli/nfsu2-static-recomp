@@ -89,7 +89,7 @@ class Launcher64(unittest.TestCase):
         self.assertFalse((self.tmp / "ignored_logs").exists(), "--log-dir wins over log_dir=")
 
     def test_invalid_configuration_is_a_usage_error(self):
-        for text in ("[launcher]\nno_such_key=1\n", "[detail]\nworld_detail=ultra\n", "[MAIN]\nFEScale=big\n", "not a key value line\n"):
+        for text in ("[launcher]\nno_such_key=1\n", "[detail]\nworld_detail=extreme\n", "[MAIN]\nFEScale=big\n", "not a key value line\n"):
             with self.subTest(text=text):
                 result = run(["--verify-only", "--config", str(self.write_ini(text)), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
@@ -99,7 +99,7 @@ class Launcher64(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
 
     def test_detail_options_are_checked(self):
-        self.assertEqual(run(["--world-detail", "ultra"]).returncode, 2)
+        self.assertEqual(run(["--world-detail", "extreme"]).returncode, 2)
         self.assertEqual(run(["--streamer-lookahead", "11"]).returncode, 2)
         self.assertEqual(run(["--fog", "maybe"]).returncode, 2)
 
@@ -108,6 +108,11 @@ class Launcher64(unittest.TestCase):
                       "--depth-of-field", "off", "--fog", "game"])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("motion blur off, depth of field off, fog game", self.log())   # the file's motion_blur, the command line's other two
+
+    def test_ultra_scenery_detail(self):
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs), "--world-detail", "ultra"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("settings: scenery ultra,", self.log())
 
     def test_vertical_sync_follows_the_game_unless_forced(self):
         result = run(["--verify-only", "--config", str(self.write_ini("[launcher]\nvsync=off\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])

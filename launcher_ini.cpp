@@ -155,7 +155,8 @@ void apply_detail_setting(DetailSettings& detail, const std::string& key, const 
         if (value == "original") detail.world = 0;
         else if (value == "high") detail.world = 1;
         else if (value == "max") detail.world = 2;
-        else throw std::runtime_error(origin + ": world_detail is original, high or max");
+        else if (value == "ultra") detail.world = 3;
+        else throw std::runtime_error(origin + ": world_detail is original, high, max or ultra");
     } else if (key == "car_detail") {
         if (value == "original") detail.cars = false;
         else if (value == "max") detail.cars = true;

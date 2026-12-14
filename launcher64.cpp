@@ -70,7 +70,7 @@ const char* usage_text =
     "  --no-widescreen      desactiva el parche de pantalla ancha (resolucion original 640x480)\n"
     "  --width N --height N resolucion de pantalla ancha; con estas opciones se usa siempre, aunque haya otra guardada\n"
     "  --windowed           abre el juego en una ventana con borde (1280x720 salvo que se indique otra con --width/--height)\n"
-    "  --world-detail original|high|max   distancia de dibujo del escenario: high ve los modelos detallados al doble de distancia y objetos desde 8 px, max siempre que esten cargados y desde 4 px ([detail] world_detail)\n"
+    "  --world-detail original|high|max|ultra   distancia de dibujo del escenario: high ve los modelos detallados al doble de distancia y objetos desde 8 px, max siempre que esten cargados y desde 4 px, ultra desde 2 px (el doble de lejos que max); px de una pantalla virtual de 512 de ancho ([detail] world_detail)\n"
     "  --motion-blur game|on|off          desenfoque de movimiento del propio juego (game = lo que tenga guardado; [detail] motion_blur)\n"
     "  --depth-of-field game|on|off       profundidad de campo del propio juego, que desenfoca la distancia ([detail] depth_of_field)\n"
     "  --fog game|on|off                  niebla y niebla del horizonte del propio juego ([detail] fog)\n"
@@ -257,11 +257,11 @@ void report_failure(const std::string& text) { logger.error(text); }
 
 // What the settings come to, for the log (and the tests, which read it without opening the window).
 std::string describe(const Config& config) {
-    static const char* const world[] = {"original", "high", "max"};
+    static const char* const world[] = {"original", "high", "max", "ultra"};
     const WidescreenSettings& w = config.widescreen;
     const auto treatment = [](int choice) { return choice < 0 ? "game" : choice ? "on" : "off"; };
     std::ostringstream text;
-    text << "settings: scenery " << world[config.detail.world < 0 || config.detail.world > 2 ? 0 : config.detail.world]
+    text << "settings: scenery " << world[config.detail.world < 0 || config.detail.world > 3 ? 0 : config.detail.world]
          << ", cars " << (config.detail.cars ? "max" : "original") << ", streamer look-ahead " << config.detail.streamer_lookahead << " s"
          << ", widescreen " << (w.enabled ? "on" : "off") << ", fps limit " << w.fps_limit << ", window mode " << w.windowed_mode
          << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off")

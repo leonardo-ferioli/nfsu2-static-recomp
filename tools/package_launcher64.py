@@ -41,8 +41,9 @@ LAUNCHER_SECTION = """; NFS Underground 2 - NUE (64-bit) - launcher configuratio
 
 [detail]
 ; How far away the game keeps its detailed models. original = the game as it is; high = detailed models twice as far and smaller objects
-; drawn; max = the detailed model whenever it is loaded. high cost about 10 fps in a race and did not change when the map loads (that is the
-; game's own streamer), so this file keeps original.
+; drawn; max = the detailed model whenever it is loaded, objects down to 4 px; ultra = as max, objects down to 2 px (twice as far). The game
+; counts pixels on a 512-wide virtual screen at any resolution: at 2496 wide its own 17 px limit is about 83 real pixels. high cost about
+; 10 fps in a race and did not change when the map loads (that is the game's own streamer), so this file keeps original.
 world_detail=original
 ; Cars and tyres (traffic included): original = the game's own choice, max = always the detailed model.
 car_detail=max
