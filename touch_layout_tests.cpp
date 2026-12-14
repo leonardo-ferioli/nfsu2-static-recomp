@@ -62,16 +62,20 @@ int main() {
               0.5f * (place_touch_element(*right, 1200, 800).x0 + place_touch_element(*right, 1200, 800).x1) > 262,
           "chevrons towards the outer ends");
     r = place_touch_element(*gas, 1200, 800);
-    check(near(r.y1 - r.y0, 82) && near(1200 - 0.5f * (r.x0 + r.x1), 306) && near(800 - 0.5f * (r.y0 + r.y1), 196), "gas: 82 tall, centre 306 from the right, 196 from the bottom");
+    // The right-hand controls follow the reference video (see touch_layout.cpp).
+    check(near(r.y1 - r.y0, 82) && near(1200 - 0.5f * (r.x0 + r.x1), 296) && near(800 - 0.5f * (r.y0 + r.y1), 102), "gas: 82 tall, on the bottom row, centre 296 / 102");
     const ScreenRect gas_rect = r;
     r = place_touch_element(*brake, 1200, 800);
-    check(near(r.y1 - r.y0, 53) && near(0.5f * (r.x0 + r.x1), 835) && near(800 - 0.5f * (r.y0 + r.y1), 135), "brake: 53 tall, left of the gas");
+    check(near(r.y1 - r.y0, 60) && near(1200 - 0.5f * (r.x0 + r.x1), 397) && near(800 - 0.5f * (r.y0 + r.y1), 91), "brake: 60 tall, centre 397 / 91");
     const ScreenRect hb = place_touch_element(*handbrake, 1200, 800);
-    check(near(hb.x1 - hb.x0, 80) && near(hb.y1 - hb.y0, 80) && near(1200 - 0.5f * (hb.x0 + hb.x1), 87) && near(800 - 0.5f * (hb.y0 + hb.y1), 119), "handbrake: round, 80, at the far bottom right");
+    check(near(hb.x1 - hb.x0, 100) && near(hb.y1 - hb.y0, 100) && near(1200 - 0.5f * (hb.x0 + hb.x1), 178) && near(800 - 0.5f * (hb.y0 + hb.y1), 149),
+          "handbrake: round, 100 (the largest), centre 178 / 149");
+    check(gas_rect.x1 < hb.x0, "the gas sits left of the handbrake");
     check(r.x1 < gas_rect.x0, "the brake sits left of the gas");
     const ScreenRect nitro_rect = place_touch_element(*nitro, 1200, 800);
-    check(near(1200 - 0.5f * (nitro_rect.x0 + nitro_rect.x1), 221) && near(800 - 0.5f * (nitro_rect.y0 + nitro_rect.y1), 135) && gas_rect.x1 < nitro_rect.x0,
-          "nitro where the brake was (centre 221 / 135), right of the gas");
+    check(near(nitro_rect.x1 - nitro_rect.x0, 66) && near(1200 - 0.5f * (nitro_rect.x0 + nitro_rect.x1), 330) && near(800 - 0.5f * (nitro_rect.y0 + nitro_rect.y1), 334) &&
+              nitro_rect.y1 < hb.y0,
+          "nitro: small (66), above and left of the handbrake (centre 330 / 334)");
     // Nothing overlaps another control (the two steering discs touch by design, and each chevron sits in its disc).
     for (size_t i = 0; i < els.size(); ++i)
         for (size_t j = i + 1; j < els.size(); ++j) {
