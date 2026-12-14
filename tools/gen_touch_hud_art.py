@@ -4,8 +4,7 @@
     python tools/gen_touch_hud_art.py <output folder>
 
 Style: dark translucent glass with a light rim that fades from the upper left, a soft sheen at the top, a soft shadow under the
-shape; white icons with a top-to-bottom gradient and a drop shadow; one accent per function (gas amber, nitro cyan, brake red when
-pressed). Every control has a rest and a pressed picture (nitro also an empty one), named <control>_<state>.png.
+shape; white icons with a top-to-bottom gradient and a drop shadow. Monochrome: white, black and greys only (the user's choice). Every control has a rest and a pressed picture (nitro also an empty one), named <control>_<state>.png.
 """
 import math
 import struct
@@ -378,8 +377,8 @@ def gas(path, pressed):
     w, h = 224, 368                                       # 4x of about 50 x 82 plus the shadow margin
     cv = Canvas(w, h)
     cx, cy, hw, hh = w / 2, h / 2, w * 0.40, h * 0.44
-    amber = hexc("#F2B33D")
-    plate(cv, cx, cy, hw, hh, hw * 0.42, pressed, hexc("#FFE1A0", 1.0), hexc("#D9821A", 0.95 if pressed else 0.75), amber)
+    amber = WHITE + (1.0,)          # monochrome (the user's choice): white accents only
+    plate(cv, cx, cy, hw, hh, hw * 0.42, pressed, (1, 1, 1, 1.0), (0.55, 0.58, 0.62, 0.95 if pressed else 0.75), amber)
     # Grip: six slots, white fading to grey, the lowest shorter.
     bars = []
     for i in range(6):
@@ -397,7 +396,7 @@ def brake(path, pressed):
     w, h = 272, 256                                       # 4x of about 57 x 53 plus the shadow margin
     cv = Canvas(w, h)
     cx, cy, hw, hh = w / 2, h / 2, w * 0.42, h * 0.40
-    red = hexc("#FF4D42")
+    red = WHITE + (1.0,)            # monochrome
     rim_top = (red[:3] + (1.0,)) if pressed else (1, 1, 1, 0.85)
     rim_bottom = (red[:3] + (0.70,)) if pressed else (1, 1, 1, 0.25)
     plate(cv, cx, cy, hw, hh, hw * 0.28, pressed, rim_top, rim_bottom, red)
@@ -439,7 +438,7 @@ def nitro(path, state):
     cx = cy = s / 2
     r = s / 2 - s * 0.10
     empty, pressed = state == "empty", state == "pressed"
-    cyan, deep, ice = hexc("#4FC3F7"), hexc("#1565C0"), hexc("#B9F2FF")
+    cyan, deep, ice = (1.0, 1.0, 1.0, 1.0), (0.42, 0.45, 0.50, 1.0), (1.0, 1.0, 1.0, 1.0)   # monochrome: white to grey
     body = circle(cx, cy, r)
     soft_shadow(cv, body, r * 0.10, 0.35, dy=r * 0.03)
     if not empty:
@@ -475,8 +474,7 @@ def handbrake(path, pressed):
     s = 320
     cv = Canvas(s, s)
     r = s / 2 - s * 0.10
-    red = hexc("#FF4D42")
-    glass_disc(cv, s / 2, s / 2, r, pressed, accent=red if pressed else None)
+    glass_disc(cv, s / 2, s / 2, r, pressed)
     cx, cy = s / 2, s / 2
     t = s * 0.022
     # The brake warning symbol: a circle with an exclamation mark, and two arcs either side.
