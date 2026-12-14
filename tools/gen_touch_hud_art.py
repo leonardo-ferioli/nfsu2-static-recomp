@@ -393,16 +393,8 @@ def gas(path, pressed):
 
 
 def brake(path, pressed):
-    w, h = 272, 256                                       # 4x of about 57 x 53 plus the shadow margin
-    cv = Canvas(w, h)
-    cx, cy, hw, hh = w / 2, h / 2, w * 0.42, h * 0.40
-    red = WHITE + (1.0,)            # monochrome
-    rim_top = (red[:3] + (1.0,)) if pressed else (1, 1, 1, 0.85)
-    rim_bottom = (red[:3] + (0.70,)) if pressed else (1, 1, 1, 0.25)
-    plate(cv, cx, cy, hw, hh, hw * 0.28, pressed, rim_top, rim_bottom, red)
-    bars = [segment(cx - hw * 0.55, cy + (i - 1) * hh * 0.42, cx + hw * 0.55, cy + (i - 1) * hh * 0.42, h * 0.024) for i in range(3)]
-    icon(cv, union(*bars), top=(1, 1, 1, 0.92), bottom=(0.78, 0.80, 0.84, 0.85), y0=cy - hh, y1=cy + hh, shadow=3)
-    cv.save(path)
+    """The brake looks exactly like the handbrake (the user's choice): a round glass button with the brake symbol."""
+    handbrake(path, pressed)
 
 
 def bottle_solid(cx, cy, s):
@@ -431,42 +423,19 @@ def charge_ring(cx, cy, radius, half_width, segments, fill=0.78):
 
 
 def nitro(path, state):
-    """Dark glass with a cyan glow inside, a segmented cyan charge ring (light at the top, deeper below), a thin rim, a solid bottle with a
-    white-to-ice gradient and a lightning bolt cut out. Pressed: stronger glow. Empty: grey, dim, no glow."""
+    """A round glass button with a solid nitro bottle (white gradient, lightning bolt cut out). No charge ring: the game already shows
+    the nitro gauge. Pressed: the glass lights up with a white halo. Empty: dimmed and grey."""
     s = 360
     cv = Canvas(s, s)
     cx = cy = s / 2
     r = s / 2 - s * 0.10
     empty, pressed = state == "empty", state == "pressed"
-    cyan, deep, ice = (1.0, 1.0, 1.0, 1.0), (0.42, 0.45, 0.50, 1.0), (1.0, 1.0, 1.0, 1.0)   # monochrome: white to grey
-    body = circle(cx, cy, r)
-    soft_shadow(cv, body, r * 0.10, 0.35, dy=r * 0.03)
-    if not empty:
-        glow(cv, body, r * (0.36 if pressed else 0.14), cyan, 0.90 if pressed else 0.32)
-    cv.paint(body, radial((0.05, 0.08, 0.12, 0.62), (0.02, 0.03, 0.05, 0.80), cx, cy, r))
-    if not empty:
-        cv.paint(circle(cx, cy, r * 0.80), radial(cyan[:3] + (0.70 if pressed else 0.24,), cyan[:3] + (0.05 if pressed else 0.0,), cx, cy, r * 0.80))
-    mesh(cv, circle(cx, cy, r * 0.80), r * 0.08, 0.06)
-    cv.paint(ring(cx, cy, r * 0.74, max(0.8, r * 0.006)), solid((ice if not empty else (0.7, 0.7, 0.7, 1))[:3] + (0.45 if pressed else 0.20,)))
-    # Charge ring: a dark track, then the segments.
-    cv.paint(ring(cx, cy, r * 0.88, r * 0.055), solid((0, 0, 0, 0.40)))
-    seg = charge_ring(cx, cy, r * 0.88, r * 0.045, 20)
-    if empty:
-        cv.paint(seg, solid((0.55, 0.58, 0.62, 0.35)))
-    else:
-        cv.paint(seg, vertical(ice[:3] + (1.0,), deep[:3] + (0.95,), cy - r, cy + r))
-    sheen = lambda x, y: max(math.hypot((x - cx) / (r * 0.70), (y - (cy - r * 0.42)) / (r * 0.38)) * r * 0.5 - r * 0.5, body(x, y) + r * 0.2)
-    cv.paint(sheen, vertical((1, 1, 1, 0.14), (1, 1, 1, 0.0), cy - r, cy - r * 0.1))
-    rim = ring(cx, cy, r - s * 0.006, s * 0.006)
-    if empty:
-        cv.paint(rim, solid((0.7, 0.72, 0.76, 0.35)))
-    else:
-        cv.paint(rim, diagonal(ice[:3] + (1.0,), cyan[:3] + (0.45,), cx - r * 0.7, cy - r * 0.7, cx + r * 0.7, cy + r * 0.7))
+    glass_disc(cv, cx, cy, r, pressed, dark=0.40 if empty else 0.34)
     icon_shape = bottle_solid(cx, cy + r * 0.02, r * 1.05)
     if empty:
-        icon(cv, icon_shape, top=(0.70, 0.73, 0.77, 0.55), bottom=(0.50, 0.53, 0.57, 0.55), y0=cy - r * 0.4, y1=cy + r * 0.4, shadow=2)
+        icon(cv, icon_shape, top=(0.70, 0.73, 0.77, 0.50), bottom=(0.50, 0.53, 0.57, 0.50), y0=cy - r * 0.4, y1=cy + r * 0.4, shadow=2)
     else:
-        icon(cv, icon_shape, top=(1, 1, 1, 1), bottom=ice[:3] + (1.0,), y0=cy - r * 0.4, y1=cy + r * 0.45, shadow=4)
+        icon(cv, icon_shape, top=(1, 1, 1, 1), bottom=(0.80, 0.84, 0.89, 1), y0=cy - r * 0.4, y1=cy + r * 0.45, shadow=4)
     cv.save(path)
 
 
