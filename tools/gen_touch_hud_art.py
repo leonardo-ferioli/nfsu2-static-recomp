@@ -393,8 +393,16 @@ def gas(path, pressed):
 
 
 def brake(path, pressed):
-    """The brake looks exactly like the handbrake (the user's choice): a round glass button with the brake symbol."""
-    handbrake(path, pressed)
+    w, h = 272, 256                                       # 4x of about 57 x 53 plus the shadow margin
+    cv = Canvas(w, h)
+    cx, cy, hw, hh = w / 2, h / 2, w * 0.42, h * 0.40
+    red = WHITE + (1.0,)            # monochrome
+    rim_top = (red[:3] + (1.0,)) if pressed else (1, 1, 1, 0.85)
+    rim_bottom = (red[:3] + (0.70,)) if pressed else (1, 1, 1, 0.25)
+    plate(cv, cx, cy, hw, hh, hw * 0.28, pressed, rim_top, rim_bottom, red)
+    bars = [segment(cx - hw * 0.55, cy + (i - 1) * hh * 0.42, cx + hw * 0.55, cy + (i - 1) * hh * 0.42, h * 0.024) for i in range(3)]
+    icon(cv, union(*bars), top=(1, 1, 1, 0.92), bottom=(0.78, 0.80, 0.84, 0.85), y0=cy - hh, y1=cy + hh, shadow=3)
+    cv.save(path)
 
 
 def bottle_solid(cx, cy, s):
@@ -439,19 +447,52 @@ def nitro(path, state):
     cv.save(path)
 
 
+def rotated(fn, cx, cy, angle):
+    """The shape `fn` turned by `angle` radians about (cx, cy)."""
+    c, sn = math.cos(-angle), math.sin(-angle)
+    return lambda x, y: fn(cx + (x - cx) * c - (y - cy) * sn, cy + (x - cx) * sn + (y - cy) * c)
+
+
 def handbrake(path, pressed):
-    s = 320
-    cv = Canvas(s, s)
-    r = s / 2 - s * 0.10
-    glass_disc(cv, s / 2, s / 2, r, pressed)
-    cx, cy = s / 2, s / 2
-    t = s * 0.022
-    # The brake warning symbol: a circle with an exclamation mark, and two arcs either side.
-    sym = union(ring(cx, cy, r * 0.36, t),
-                segment(cx, cy - r * 0.20, cx, cy + r * 0.06, t),
-                circle(cx, cy + r * 0.19, t * 1.15),
-                lambda x, y: max(ring(cx, cy, r * 0.54, t)(x, y), -(abs(x - cx) - r * 0.36)))
-    icon(cv, sym, y0=cy - r * 0.6, y1=cy + r * 0.6, shadow=3)
+    """A handbrake lever on frosted glass (after the layout of the user's reference video, drawn from scratch): a bold angled lever like
+    a ">" lying down, the upper arm thinner and ending in a grip with ridges, the lower arm wider; brushed-silver gradient, a lighter
+    inner face, a dark outline and a drop shadow. Behind it a faint frosted disc with a band of small dots along its lower rim.
+    Pressed: the disc lights up and the lever gets a white halo."""
+    w, h = 400, 320
+    cv = Canvas(w, h)
+    dcx, dcy, r = w * 0.56, h * 0.52, h * 0.42
+    disc = circle(dcx, dcy, r)
+    if pressed:
+        glow(cv, disc, r * 0.18, (1, 1, 1), 0.55)
+    k = 2.4 if pressed else 1.0
+    cv.paint(disc, solid((0.02, 0.03, 0.05, 0.14 if pressed else 0.10)))
+    cv.paint(disc, lambda x, y: (1, 1, 1, min(1.0, k * (0.03 + 0.13 * clamp(math.hypot(x - dcx, y - dcy) / r) ** 6))))
+
+    def dots(x, y):   # halftone band: small dots between 0.80 r and 0.97 r on the lower half of the disc
+        rr = math.hypot(x - dcx, y - dcy)
+        if rr < r * 0.80 or rr > r * 0.97 or y < dcy + r * 0.05:
+            return 1.0
+        pitch = r * 0.045
+        gx, gy = (x / pitch) % 1.0 - 0.5, (y / pitch) % 1.0 - 0.5
+        return math.hypot(gx, gy) * pitch - pitch * 0.22
+    cv.paint(dots, solid((1, 1, 1, 0.30 if pressed else 0.18)))
+    cv.paint(ring(dcx, dcy, r - 1.2, 1.2), lambda x, y: (1, 1, 1, (0.9 if pressed else 0.55) * (0.25 + 0.75 * clamp((dcy + r * 0.2 - y) / (1.2 * r)))))
+
+    # The lever: an angled ">" shape, apex to the right, the lower arm wider than the upper one; a grip at the upper end.
+    ax, ay = w * 0.86, h * 0.60
+    lever = polygon([(w * 0.24, h * 0.22), (w * 0.33, h * 0.20), (ax, ay - h * 0.06), (ax + w * 0.01, ay + h * 0.04),
+                     (w * 0.30, h * 0.90), (w * 0.20, h * 0.72), (ax - w * 0.27, ay - h * 0.02)])
+    grip = rotated(round_rect(w * 0.22, h * 0.19, w * 0.085, h * 0.045, h * 0.02), w * 0.22, h * 0.19, math.radians(24))
+    shape = union(lever, grip)
+    cv.paint(shifted(shape, 4, 6), solid((0, 0, 0, 0.45)), aa=7)
+    if pressed:
+        glow(cv, shape, h * 0.10, (1, 1, 1), 0.85)
+    cv.paint(lambda x, y: shape(x, y) - 2.0, solid((0.05, 0.07, 0.10, 0.60)))
+    cv.paint(shape, vertical((0.93, 0.95, 0.97, 1), (0.58, 0.62, 0.68, 1), h * 0.15, h * 0.85))
+    cv.paint(lambda x, y: shape(x, y) + h * 0.022, vertical((1, 1, 1, 1), (0.80, 0.84, 0.89, 1), h * 0.15, h * 0.85))
+    ridges = union(*[rotated(segment(w * 0.17 + i * w * 0.035, h * 0.16, w * 0.17 + i * w * 0.035, h * 0.22, 1.6), w * 0.22, h * 0.19, math.radians(24))
+                     for i in range(4)])
+    cv.paint(ridges, solid((0.35, 0.38, 0.43, 0.85)))
     cv.save(path)
 
 
