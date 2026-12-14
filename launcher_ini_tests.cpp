@@ -67,6 +67,21 @@ int main() {
     check(has(fixed, std::string(kMain) + "xg_FogEnable=4|01000000\r\n"), "another name is left alone");
     check(has(fixed, std::string(kMain) + "g_FogEnable=4|00000000\r\n"), "the real one is replaced and keeps its CR LF");
 
+    // ---- a forced resolution (--windowed: 1280x720) is not kept as the saved one. The user's settings after a --windowed run held
+    //      d0020085 = 0x850002d0 = 1280x720 under the main key, and the next full-screen run drew 1280x720 stretched over 2496x1404.
+    const std::string forced_line = std::string(kMain) + "g_RacingResolution=4|d0020085";
+    const std::string before = std::string(kMain) + "g_FSAALevel=4|00000000\n" + kMain + "g_RacingResolution=4|40069c89\n" + kFallback + "g_RacingResolution=4|04000000\n";   // 0x899c0640 = 2496x1664
+    const std::string after = std::string(kMain) + "g_FSAALevel=4|00000000\n" + forced_line + "\n" + kFallback + "g_RacingResolution=4|04000000\n";
+    check(keep_saved_resolution(after, before, 1280, 720) == before, "the forced 1280x720 gives way to the 2496x1664 saved before the run");
+    check(keep_saved_resolution(after, before, 0, 0) == after, "nothing forced: the text stays");
+    check(keep_saved_resolution(after, before, 1920, 1080) == after, "another forced size: the saved 1280x720 was the player's choice and stays");
+    const std::string chosen = std::string(kMain) + "g_RacingResolution=4|38048087\n";   // 0x87800438 = 1920x1080
+    check(keep_saved_resolution(chosen, before, 1280, 720) == chosen, "a size chosen in the menu during the run is kept");
+    const std::string first_run = std::string(kMain) + "g_FSAALevel=4|00000000\r\n" + forced_line + "\r\n" + kMain + "g_VSyncOn=4|00000000\r\n";
+    check(keep_saved_resolution(first_run, "", 1280, 720) == std::string(kMain) + "g_FSAALevel=4|00000000\r\n" + kMain + "g_VSyncOn=4|00000000\r\n",
+          "a first run with nothing saved before: the forced line goes (the next run takes the desktop's size), CR LF kept");
+    check(keep_saved_resolution(forced_line, "", 1280, 720).empty(), "the forced line alone, without a line end, goes too");
+
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::puts("launcher_ini_tests: all passed");
     return 0;

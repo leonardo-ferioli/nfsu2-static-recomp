@@ -380,6 +380,7 @@ int run(int argc, char** argv) {
         options.d3d9_device = d3d9_device_on_nue_gfx(gfx);
         const fs::path settings_dir = game / "UserFiles", registry_file = settings_dir / "registry64.txt";
         if (fs::exists(registry_file)) options.registry_text = read_file(registry_file);
+        const std::string registry_before = options.registry_text;   // the saved resolution, if this run forces another (keep_saved_resolution)
         options.registry_text = apply_game_settings(std::move(options.registry_text), config.detail);   // motion blur, depth of field, fog: what the command line / launcher.ini ask
         Win32Facade facade(p, options, services.input.get());
 
@@ -413,7 +414,10 @@ int run(int argc, char** argv) {
         }
         std::error_code ec;
         fs::create_directories(settings_dir, ec);
-        std::ofstream(registry_file, std::ios::binary) << facade.registry_text();
+        // A size forced for this run (--windowed, --width/--height) is not saved: the next run starts from the player's own choice again.
+        const bool forced = config.widescreen.enabled && config.widescreen.force_resolution;
+        std::ofstream(registry_file, std::ios::binary)
+            << (forced ? keep_saved_resolution(facade.registry_text(), registry_before, config.widescreen.width, config.widescreen.height) : facade.registry_text());
         pa::shutdown_dsound(say);
     } catch (const std::exception& e) {
         report_failure(std::string("the 64-bit host stopped: ") + e.what());

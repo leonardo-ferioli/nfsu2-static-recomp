@@ -6,6 +6,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <stdexcept>
+#include <utility>
 
 namespace nfsu2raw::launcher_ini {
 
@@ -207,6 +208,45 @@ std::string apply_game_settings(std::string text, const DetailSettings& settings
     set(settings.depth_of_field, {"g_DepthOfFieldEnable"});
     set(settings.fog, {"g_FogEnable", "g_HorizonFogEnable"});
     return text;
+}
+
+namespace {
+// The line `prefix...` that starts a line of `text`: its start and end (without the line end), or npos.
+std::pair<size_t, size_t> find_line(const std::string& text, const std::string& prefix) {
+    for (size_t at = text.find(prefix); at != std::string::npos; at = text.find(prefix, at + 1)) {
+        if (at != 0 && text[at - 1] != '\n') continue;
+        size_t end = text.find_first_of("\r\n", at);
+        if (end == std::string::npos) end = text.size();
+        return {at, end};
+    }
+    return {std::string::npos, std::string::npos};
+}
+}  // namespace
+
+std::string keep_saved_resolution(std::string after, const std::string& before, int forced_width, int forced_height) {
+    if (forced_width <= 0 || forced_height <= 0) return after;
+    const uint32_t packed = 0x80000000u | (uint32_t(forced_width) & 0x7FFFu) << 16 | (uint32_t(forced_height) & 0xFFFFu);
+    char hex[9];
+    std::snprintf(hex, sizeof hex, "%02x%02x%02x%02x", unsigned(packed & 0xFF), unsigned((packed >> 8) & 0xFF), unsigned((packed >> 16) & 0xFF), unsigned((packed >> 24) & 0xFF));
+    static const char* const keys[] = {"Software\\EA Games\\Need for Speed Underground 2", "Software\\Electronic Arts\\EA Games\\Need for Speed Underground 2"};
+    for (const char* key : keys) {
+        const std::string prefix = std::string("registry.v|HKLM|") + key + "|g_RacingResolution=";
+        const auto [at, end] = find_line(after, prefix);
+        if (at == std::string::npos || after.compare(at, end - at, prefix + "4|" + hex) != 0) continue;   // not there, or a size of the player's choice
+        const auto [old_at, old_end] = find_line(before, prefix);
+        if (old_at != std::string::npos) {
+            after.replace(at, end - at, before, old_at, old_end - old_at);
+        } else {
+            size_t line_end = end;
+            while (line_end < after.size() && (after[line_end] == '\r' || after[line_end] == '\n')) {
+                const bool lf = after[line_end] == '\n';
+                ++line_end;
+                if (lf) break;
+            }
+            after.erase(at, line_end - at);
+        }
+    }
+    return after;
 }
 
 }  // namespace nfsu2raw::launcher_ini

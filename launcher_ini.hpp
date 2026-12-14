@@ -33,4 +33,11 @@ void apply_detail_setting(DetailSettings& settings, const std::string& key, cons
 // a missing value is added. The result is what the host gives the facade, so the game finds them as if its options menu had saved them.
 std::string apply_game_settings(std::string registry_text, const DetailSettings& settings);
 
+// A resolution forced for one run (--windowed, --width/--height: WidescreenSettings::force_resolution) must not become the saved one. The game saves
+// the size it ran at (g_RacingResolution, packed by mods_resolution.cpp as 0x80000000 | width << 16 | height), so after a --windowed run the next
+// full-screen run drew 1280x720 and the port stretched it over the whole screen. `after` is the registry text the run leaves, `before` the one it
+// started from: wherever `after` holds exactly the forced size, the line of `before` comes back (or the line goes, if `before` had none). A size the
+// player chose in the options menu during the run differs from the forced one and is kept.
+std::string keep_saved_resolution(std::string after, const std::string& before, int forced_width, int forced_height);
+
 }  // namespace nfsu2raw::launcher_ini
