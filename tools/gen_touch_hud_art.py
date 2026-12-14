@@ -188,7 +188,7 @@ def ticks(cv, cx, cy, r0, r1, count, half_width, color, start=0.0):
 
 
 # ----------------------------------------------------------------------------------------------------------------------- pieces
-def glass_disc(cv, cx, cy, r, pressed, accent=None, dark=0.34, veil=1.0):
+def glass_disc(cv, cx, cy, r, pressed, accent=None, dark=0.26, veil=1.0):
     """The base of every round control: soft shadow, dark tinted glass lighter towards the rim, a sheen on top, a light rim that fades
     from the upper left, a thin dark line inside the rim. `accent` tints the rim (and the glow when pressed); `veil` scales the white fill
     (the large steering pads keep the road visible through them)."""
@@ -198,7 +198,7 @@ def glass_disc(cv, cx, cy, r, pressed, accent=None, dark=0.34, veil=1.0):
     if pressed:
         glow(cv, body, r * 0.30, hue, 0.80)
     cv.paint(body, solid((0.04, 0.05, 0.07, dark + (0.10 if pressed else 0.0))))
-    lo, hi = (0.26 * veil, 0.46 * veil) if pressed else (0.05 * veil, 0.15 * veil)
+    lo, hi = (0.26 * veil, 0.46 * veil) if pressed else (0.11 * veil, 0.22 * veil)     # frosted (a middle ground with the video)
     cv.paint(body, radial(WHITE + (lo,), WHITE + (hi,), cx, cy, r))
     if pressed:
         cv.paint(body, radial(hue + (0.42,), hue + (0.10,), cx, cy, r))
@@ -219,12 +219,12 @@ def glass_disc(cv, cx, cy, r, pressed, accent=None, dark=0.34, veil=1.0):
         pitch = r * 0.075
         gx, gy = (x / pitch) % 1.0 - 0.5, ((y / pitch) + 0.5 * (math.floor(x / pitch) % 2)) % 1.0 - 0.5     # staggered grid
         return math.hypot(gx, gy) * pitch - pitch * 0.24
-    cv.paint(dots, lambda x, y: hue + ((0.55 if pressed else 0.30) * bottom_w(y),))
+    cv.paint(dots, lambda x, y: hue + ((0.50 if pressed else 0.22) * bottom_w(y),))
     cv.paint(ring(cx, cy, r - rim_w * 2.6, max(0.7, r * 0.006)), solid((0, 0, 0, 0.30)))           # dark hairline inside the rim
     top = hue + (1.0 if pressed else 0.88,)
     bottom = hue + (0.80 if pressed else 0.40,)
     cv.paint(ring(cx, cy, r - rim_w, rim_w * (1.4 if pressed else 1.0)), vertical(top, bottom, cy - r, cy + r))
-    cv.paint(ring(cx, cy, r - band_in, max(0.8, r * 0.009)), solid(hue + (0.60 if pressed else 0.34,)))   # the inner line
+    cv.paint(ring(cx, cy, r - band_in, max(0.8, r * 0.009)), solid(hue + (0.55 if pressed else 0.26,)))   # the inner line
 
 def icon(cv, shape, top=(1, 1, 1, 0.96), bottom=(0.80, 0.84, 0.89, 0.96), y0=0.0, y1=1.0, shadow=3.0):
     """A white icon with a gradient and a drop shadow."""
@@ -388,24 +388,37 @@ def steer_chevron(path, left, pressed):
     cv.save(path)
 
 
-def plate(cv, cx, cy, hw, hh, rad, pressed, rim_top, rim_bottom, accent):
-    body = round_rect(cx, cy, hw, hh, rad)
+def plate(cv, cx, cy, hw, hh, rad, pressed, rim_top, rim_bottom, accent, shape=None):
+    body = shape or round_rect(cx, cy, hw, hh, rad)
     soft_shadow(cv, body, hw * 0.16, 0.40, dy=hh * 0.03)
     if pressed:
         glow(cv, body, hw * 0.38, accent, 0.85)
-    cv.paint(body, vertical((0.16, 0.18, 0.22, 0.72), (0.05, 0.06, 0.08, 0.82), cy - hh, cy + hh))
+    # Frosted glass (a middle ground between the dark glass and the reference video's light frosted plates): a light tint over the
+    # road, lighter at the top.
+    cv.paint(body, vertical((0.10, 0.11, 0.13, 0.42), (0.04, 0.05, 0.06, 0.55), cy - hh, cy + hh))
+    cv.paint(body, vertical(WHITE + (0.24,), WHITE + (0.10,), cy - hh, cy + hh))
     if pressed:
         cv.paint(body, vertical(accent[:3] + (0.28,), accent[:3] + (0.55,), cy - hh, cy + hh))
-    mesh(cv, round_rect(cx, cy, hw * 0.94, hh * 0.96, rad * 0.9), hw * 0.16, 0.06 if pressed else 0.045)
-    # An inner hairline frame, like a machined edge.
-    cv.paint(outline(round_rect(cx, cy, hw * 0.80, hh * 0.88, rad * 0.7), max(0.7, hw * 0.008)), solid((1, 1, 1, 0.22 if pressed else 0.10)))
+    mesh(cv, lambda x, y: body(x, y) + hw * 0.05, hw * 0.16, 0.06 if pressed else 0.045)
     sheen = round_rect(cx, cy - hh * 0.55, hw * 0.86, hh * 0.40, rad * 0.8)
     cv.paint(lambda x, y: max(sheen(x, y), body(x, y) + 3), vertical(WHITE + (0.14,), WHITE + (0.0,), cy - hh, cy - hh * 0.1))
-    rim_w = max(2.0, hw * 0.045)
-    cv.paint(outline(round_rect(cx, cy, hw - rim_w * 1.6, hh - rim_w * 1.6, rad * 0.85), rim_w * 0.5), solid((0, 0, 0, 0.30)))
-    cv.paint(outline(round_rect(cx, cy, hw - rim_w, hh - rim_w, rad), rim_w * (1.5 if pressed else 1.0)), vertical(rim_top, rim_bottom, cy - hh, cy + hh))
-    cv.paint(lambda x, y: max(outline(round_rect(cx, cy, hw - rim_w * 2.6, hh - rim_w * 2.6, rad * 0.8), max(0.6, hw * 0.006))(x, y), y - cy + hh * 0.55),
-             solid((1, 1, 1, 0.55 if pressed else 0.28)))
+    # The outline, as on the steering pads and the round buttons: an outer rim of light (the plate's gradient) with a dark hairline
+    # inside it, a second thin line close inside, and between the two a band of small dots, strongest along the bottom.
+    rim_w = max(2.0, hw * 0.040)
+    band_out, band_in = hw * 0.07, hw * 0.17
+    bottom_w = lambda y: 0.30 + 0.70 * clamp((y - cy + hh * 0.2) / (hh * 1.2))
+
+    def dots(x, y):
+        d = -body(x, y)
+        if d < band_out or d > band_in:
+            return 1.0
+        pitch = hw * 0.075
+        gx, gy = (x / pitch) % 1.0 - 0.5, ((y / pitch) + 0.5 * (math.floor(x / pitch) % 2)) % 1.0 - 0.5     # staggered grid
+        return math.hypot(gx, gy) * pitch - pitch * 0.24
+    cv.paint(dots, lambda x, y: (1, 1, 1, (0.50 if pressed else 0.20) * bottom_w(y)))
+    cv.paint(lambda x, y: abs(body(x, y) + rim_w * 2.6) - max(0.6, hw * 0.006), solid((0, 0, 0, 0.30)))     # dark hairline inside the rim
+    cv.paint(lambda x, y: abs(body(x, y) + rim_w) - rim_w * (1.5 if pressed else 1.0), vertical(rim_top, rim_bottom, cy - hh, cy + hh))
+    cv.paint(lambda x, y: abs(body(x, y) + band_in) - max(0.8, hw * 0.009), solid((1, 1, 1, 0.55 if pressed else 0.24)))   # the inner line
     return body
 
 
@@ -435,7 +448,10 @@ def brake(path, pressed):
     red = WHITE + (1.0,)            # monochrome
     rim_top = (red[:3] + (1.0,)) if pressed else (1, 1, 1, 0.85)
     rim_bottom = (red[:3] + (0.70,)) if pressed else (1, 1, 1, 0.25)
-    plate(cv, cx, cy, hw, hh, hw * 0.28, pressed, rim_top, rim_bottom, red)
+    rr = hw * 0.20                                    # corner rounding
+    shield = convex([(cx - hw + rr, cy - hh + rr), (cx + hw - rr, cy - hh + rr), (cx + hw - rr, cy + hh * 0.30),
+                     (cx + hw * 0.62, cy + hh - rr), (cx - hw * 0.62, cy + hh - rr), (cx - hw + rr, cy + hh * 0.30)])
+    plate(cv, cx, cy, hw, hh, hw * 0.28, pressed, rim_top, rim_bottom, red, shape=lambda x, y: shield(x, y) - rr)
     bars = [segment(cx - hw * 0.55, cy + (i - 1) * hh * 0.42, cx + hw * 0.55, cy + (i - 1) * hh * 0.42, h * 0.024) for i in range(3)]
     icon(cv, union(*bars), top=(1, 1, 1, 0.92), bottom=(0.78, 0.80, 0.84, 0.85), y0=cy - hh, y1=cy + hh, shadow=3)
     cv.save(path)
@@ -474,7 +490,7 @@ def nitro(path, state):
     cx = cy = s / 2
     r = s / 2 - s * 0.10
     empty, pressed = state == "empty", state == "pressed"
-    glass_disc(cv, cx, cy, r, pressed, dark=0.40 if empty else 0.34)
+    glass_disc(cv, cx, cy, r, pressed, dark=0.34 if empty else 0.26)
     icon_shape = bottle_solid(cx, cy + r * 0.02, r * 1.05)
     if empty:
         icon(cv, icon_shape, top=(0.70, 0.73, 0.77, 0.50), bottom=(0.50, 0.53, 0.57, 0.50), y0=cy - r * 0.4, y1=cy + r * 0.4, shadow=2)
