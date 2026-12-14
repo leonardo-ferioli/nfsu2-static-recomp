@@ -386,6 +386,11 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
     endif()
 endif()
 
+# launcher.ini's [detail] keys and what the 64-bit launcher writes into the game's saved settings (no game, no window).
+add_executable(launcher_ini_tests launcher_ini_tests.cpp launcher_ini.cpp)
+target_include_directories(launcher_ini_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME launcher_ini COMMAND launcher_ini_tests)
+
 # The guest memory model: identity on the 32-bit host, the arena on a 64-bit host (docs/MEMORY_MODEL_64.md).
 add_executable(guest_arena_tests guest_arena.cpp guest_arena_tests.cpp)
 add_test(NAME guest_arena COMMAND guest_arena_tests)

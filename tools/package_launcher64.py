@@ -48,6 +48,12 @@ world_detail=original
 car_detail=max
 ; Experimental: the track streamer also loads the map sections that many seconds ahead of the car (0 = off, at most 10).
 ;streamer_lookahead=0
+; The game's own picture treatments, which soften the image on purpose (they are also in the game's options menu). game = what the game has
+; saved; on / off = forced at every start. motion_blur: the blur of speed. depth_of_field: the blurred distance of the races. fog: the fog and
+; the horizon fog (off shows everything the streamer has loaded, pop-in included).
+;motion_blur=game
+;depth_of_field=game
+;fog=game
 
 """
 # The widescreen fix's sections ([widescreen], [MAIN], [MISC], ...) are the 32-bit template's, unchanged.
@@ -126,7 +132,8 @@ Tu configuracion
 Opciones utiles
   --windowed                 ventana con borde de 1280x720 (o --width/--height)
   --fps-limit N              limite de fotogramas (0 = sin limite; por defecto 60)
-  --world-detail original|high|max, --car-detail original|max
+  --world-detail original|high|max, --car-detail original|max   (high/max = mayor distancia de dibujo del escenario)
+  --motion-blur game|on|off, --depth-of-field game|on|off, --fog game|on|off   los efectos del propio juego que suavizan la imagen
   --streamer-lookahead S     experimental: el cargador de la pista carga lo que hay S segundos por delante del coche
   --help                     todas las opciones
 

@@ -1,7 +1,10 @@
 // launcher.ini, the parts both launchers read (launcher_ini.hpp). Moved from launcher.cpp unchanged.
 #include "launcher_ini.hpp"
 #include <cctype>
+#include <cstdint>
+#include <cstdio>
 #include <fstream>
+#include <initializer_list>
 #include <stdexcept>
 
 namespace nfsu2raw::launcher_ini {
@@ -165,7 +168,45 @@ void apply_detail_setting(DetailSettings& detail, const std::string& key, const 
         } catch (const std::exception&) {
             throw std::runtime_error(origin + ": streamer_lookahead is a number of seconds from 0 to 10");
         }
+    } else if (key == "motion_blur" || key == "depth_of_field" || key == "fog") {   // the game's own treatments (mods_detail.hpp): game, on or off
+        int choice;
+        if (value == "game") choice = -1;
+        else if (value == "on") choice = 1;
+        else if (value == "off") choice = 0;
+        else throw std::runtime_error(origin + ": " + key + " is game, on or off");
+        (key == "motion_blur" ? detail.motion_blur : key == "depth_of_field" ? detail.depth_of_field : detail.fog) = choice;
     } else throw std::runtime_error(origin + ": unknown key " + key);
+}
+
+namespace {
+// Writes `name` = a DWORD under one key of the registry text; the line is replaced where it is, or added at the end.
+void force_dword(std::string& text, const std::string& key_path, const std::string& name, uint32_t value) {
+    const std::string prefix = "registry.v|HKLM|" + key_path + "|" + name + "=";
+    char hex[9];
+    std::snprintf(hex, sizeof hex, "%02x%02x%02x%02x", unsigned(value & 0xFF), unsigned((value >> 8) & 0xFF), unsigned((value >> 16) & 0xFF), unsigned((value >> 24) & 0xFF));
+    const std::string line = prefix + "4|" + hex;
+    for (size_t at = text.find(prefix); at != std::string::npos; at = text.find(prefix, at + 1)) {
+        if (at != 0 && text[at - 1] != '\n') continue;   // the name inside another line
+        size_t end = text.find_first_of("\r\n", at);
+        if (end == std::string::npos) end = text.size();
+        text.replace(at, end - at, line);
+        return;
+    }
+    if (!text.empty() && text.back() != '\n') text += '\n';
+    text += line + "\n";
+}
+}  // namespace
+
+std::string apply_game_settings(std::string text, const DetailSettings& settings) {
+    static const char* const keys[] = {"Software\\EA Games\\Need for Speed Underground 2", "Software\\Electronic Arts\\EA Games\\Need for Speed Underground 2"};
+    const auto set = [&](int choice, std::initializer_list<const char*> names) {
+        if (choice < 0) return;
+        for (const char* key : keys) for (const char* name : names) force_dword(text, key, name, choice ? 1u : 0u);
+    };
+    set(settings.motion_blur, {"g_MotionBlurEnable"});
+    set(settings.depth_of_field, {"g_DepthOfFieldEnable"});
+    set(settings.fog, {"g_FogEnable", "g_HorizonFogEnable"});
+    return text;
 }
 
 }  // namespace nfsu2raw::launcher_ini

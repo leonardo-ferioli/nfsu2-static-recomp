@@ -28,4 +28,9 @@ bool is_widescreen_section(const std::string& section);
 void apply_widescreen_setting(WidescreenSettings& settings, const std::string& section, const std::string& key, const std::string& value, const std::string& origin);
 void apply_detail_setting(DetailSettings& settings, const std::string& key, const std::string& value, const std::string& origin);   // [detail]
 
+// The text the 64-bit host keeps of the game's saved settings (Win32Facade registry text: "registry.v|HKLM|<key>|<name>=<type>|<hex>" lines) with the
+// motion blur, depth of field and fog the settings ask for written into it, under both keys the game reads. Values that are -1 leave the text alone;
+// a missing value is added. The result is what the host gives the facade, so the game finds them as if its options menu had saved them.
+std::string apply_game_settings(std::string registry_text, const DetailSettings& settings);
+
 }  // namespace nfsu2raw::launcher_ini

@@ -15,6 +15,11 @@ struct DetailSettings {
     // the streamer's second position (the one a second player would use), so the map ahead is loading before the car gets there.
     // Needs the main-loop hook of the widescreen fix (install_widescreen with the fix on).
     float streamer_lookahead = 0.0f;
+    // The game's own visual treatments, which soften the picture on purpose: the motion blur of speed, the depth of field (the blurred distance of the
+    // races) and the fog (and the horizon fog behind it, which hides what the streamer has not loaded). -1 leaves what the game has saved (its options
+    // menu), 0 turns it off, 1 on. The 64-bit launcher writes the choice into the game's saved settings before the game reads them
+    // (launcher_ini::apply_game_settings); the 32-bit launcher does not use these.
+    int motion_blur = -1, depth_of_field = -1, fog = -1;
 };
 // Applies the settings (before the translated entry point runs); returns a description for the log.
 std::string install_detail(const DetailSettings& settings);

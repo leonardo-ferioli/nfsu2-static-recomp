@@ -70,7 +70,10 @@ const char* usage_text =
     "  --no-widescreen      desactiva el parche de pantalla ancha (resolucion original 640x480)\n"
     "  --width N --height N resolucion de pantalla ancha; con estas opciones se usa siempre, aunque haya otra guardada\n"
     "  --windowed           abre el juego en una ventana con borde (1280x720 salvo que se indique otra con --width/--height)\n"
-    "  --world-detail original|high|max   distancia de los modelos detallados del escenario ([detail] world_detail)\n"
+    "  --world-detail original|high|max   distancia de dibujo del escenario: high ve los modelos detallados al doble de distancia y objetos desde 8 px, max siempre que esten cargados y desde 4 px ([detail] world_detail)\n"
+    "  --motion-blur game|on|off          desenfoque de movimiento del propio juego (game = lo que tenga guardado; [detail] motion_blur)\n"
+    "  --depth-of-field game|on|off       profundidad de campo del propio juego, que desenfoca la distancia ([detail] depth_of_field)\n"
+    "  --fog game|on|off                  niebla y niebla del horizonte del propio juego ([detail] fog)\n"
     "  --car-detail original|max          coches y ruedas siempre con su modelo detallado ([detail] car_detail)\n"
     "  --streamer-lookahead SEGUNDOS      el cargador de la pista carga tambien lo que hay SEGUNDOS por delante del coche (0 = no; experimental)\n"
     "  --no-trace           no escribe native_trace.log\n"
@@ -162,6 +165,9 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--world-detail") detail_overrides.emplace_back("world_detail", value());
         else if (arg == "--car-detail") detail_overrides.emplace_back("car_detail", value());
         else if (arg == "--streamer-lookahead") detail_overrides.emplace_back("streamer_lookahead", value());
+        else if (arg == "--motion-blur") detail_overrides.emplace_back("motion_blur", value());
+        else if (arg == "--depth-of-field") detail_overrides.emplace_back("depth_of_field", value());
+        else if (arg == "--fog") detail_overrides.emplace_back("fog", value());
         else if (arg == "--no-widescreen") widescreen_overrides.emplace_back("enabled", "off");
         else if (arg == "--width") { widescreen_overrides.emplace_back("width", value()); widescreen_overrides.emplace_back("force_resolution", "on"); given_size = true; }
         else if (arg == "--height") { widescreen_overrides.emplace_back("height", value()); widescreen_overrides.emplace_back("force_resolution", "on"); given_size = true; }
@@ -249,11 +255,13 @@ void report_failure(const std::string& text) { logger.error(text); }
 std::string describe(const Config& config) {
     static const char* const world[] = {"original", "high", "max"};
     const WidescreenSettings& w = config.widescreen;
+    const auto treatment = [](int choice) { return choice < 0 ? "game" : choice ? "on" : "off"; };
     std::ostringstream text;
     text << "settings: scenery " << world[config.detail.world < 0 || config.detail.world > 2 ? 0 : config.detail.world]
          << ", cars " << (config.detail.cars ? "max" : "original") << ", streamer look-ahead " << config.detail.streamer_lookahead << " s"
          << ", widescreen " << (w.enabled ? "on" : "off") << ", fps limit " << w.fps_limit << ", window mode " << w.windowed_mode
-         << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off");
+         << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off")
+         << ", motion blur " << treatment(config.detail.motion_blur) << ", depth of field " << treatment(config.detail.depth_of_field) << ", fog " << treatment(config.detail.fog);
     return text.str();
 }
 
@@ -372,6 +380,7 @@ int run(int argc, char** argv) {
         options.d3d9_device = d3d9_device_on_nue_gfx(gfx);
         const fs::path settings_dir = game / "UserFiles", registry_file = settings_dir / "registry64.txt";
         if (fs::exists(registry_file)) options.registry_text = read_file(registry_file);
+        options.registry_text = apply_game_settings(std::move(options.registry_text), config.detail);   // motion blur, depth of field, fog: what the command line / launcher.ini ask
         Win32Facade facade(p, options, services.input.get());
 
         // DirectSound on NUE's audio device (NUE is already running: the sink does not start it again); no device -> a silent real-time output.

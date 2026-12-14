@@ -29,6 +29,7 @@ Merge commits on `integrate-port` (merge order as above): `3650d09` (platform-ap
 | Frame limiter | `--fps-limit N` | 60 |
 | Frame-rate log | `--fps-log`, `fps_log=` | off |
 | Detail settings | `[detail]` `world_detail`, `car_detail` | `original` |
+| The game's own softening effects (64-bit launcher) | `[detail]` `motion_blur`, `depth_of_field`, `fog` = `game`/`on`/`off`; `--motion-blur`, `--depth-of-field`, `--fog` | `game` (what the game has saved) |
 | Direct3D 9 recorder | `--record-d3d9 DIR` and friends | off |
 
 ## How each conflict was resolved

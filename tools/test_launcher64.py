@@ -101,6 +101,15 @@ class Launcher64(unittest.TestCase):
     def test_detail_options_are_checked(self):
         self.assertEqual(run(["--world-detail", "ultra"]).returncode, 2)
         self.assertEqual(run(["--streamer-lookahead", "11"]).returncode, 2)
+        self.assertEqual(run(["--fog", "maybe"]).returncode, 2)
+
+    def test_the_games_own_softening_effects_can_be_chosen(self):
+        result = run(["--verify-only", "--config", str(self.write_ini("[detail]\nmotion_blur=off\nfog=on\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs),
+                      "--depth-of-field", "off", "--fog", "game"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("motion blur off, depth of field off, fog game", self.log())   # the file's motion_blur, the command line's other two
+        run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertIn("motion blur game, depth of field game, fog game", self.log())
 
 
 if __name__ == "__main__":
