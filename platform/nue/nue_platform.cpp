@@ -100,7 +100,10 @@ private:
         case NUE_EVENT_WINDOW_MOUSE_LEAVE: name = "mouse leave"; break;
         default: break;
         }
-        if (name && (trace_window() || trace_input())) std::fprintf(stderr, "nue window: %s (window %u)\n", name, e.window_id);
+        if (name && (trace_window() || trace_input())) {
+            if (e.type == NUE_EVENT_WINDOW_PIXEL_SIZE_CHANGED) std::fprintf(stderr, "nue window: %s to %dx%d pixels (window %u)\n", name, int(e.payload.window.x), int(e.payload.window.y), e.window_id);
+            else std::fprintf(stderr, "nue window: %s (window %u)\n", name, e.window_id);
+        }
         if (!trace_input()) return;
         if (e.type == NUE_EVENT_MOUSE_BUTTON_DOWN || e.type == NUE_EVENT_MOUSE_BUTTON_UP)
             std::fprintf(stderr, "nue input: mouse button %u %s at %.0f,%.0f\n", unsigned(e.payload.button.button), e.type == NUE_EVENT_MOUSE_BUTTON_DOWN ? "down" : "up",
@@ -216,6 +219,7 @@ public:
         const nue_result r = nue_window_create(&d, &window_);
         if (r < 0) { window_ = nullptr; return status_from(r); }
         adopted_ = false;
+        frame_ = FrameStyle{mode == WindowMode::borderless, false};
         return Status::ok;
     }
     Status adopt(NativeSurface surface) override {
@@ -281,18 +285,33 @@ public:
         if (!window_) return;
         if (trace_window()) std::fprintf(stderr, "nue window: frame %s%s", frame.borderless ? "borderless" : "framed", frame.resizable ? " resizable" : "");
         if (trace_window()) std::fputc(10, stderr);
+        frame_ = frame;
         nue_window_set_bordered(window_, frame.borderless ? NUE_FALSE : NUE_TRUE);
         nue_window_set_resizable(window_, !frame.borderless && frame.resizable ? NUE_TRUE : NUE_FALSE);
     }
     void refresh_frame() override {}                                         // NUE applies a decoration change at once
-    // NUE sizes a window by its client area; the frame is the window system's business. The "outer" rectangle of this interface is therefore the client
-    // rectangle placed on the desktop (exact for borderless windows, which is what the game's window modes use).
+    // NUE sizes and places a window by its client area; the frame is the window system's business. The "outer" rectangle of this interface is the one
+    // the Win32 layer works with (the classic non-client metrics of its AdjustWindowRect: the game asked for a client area, got that plus the frame
+    // back, and sizes its window with it), so for a framed windowed window the client area is the outer rectangle less those metrics. Without that the
+    // client area was 4 x 24 pixels larger than the game's picture, and a 1280x720 picture was stretched, with a linear filter, over 1284x744 pixels:
+    // every pixel of the frame was resampled.
+    struct Insets { int32_t left = 0, top = 0, right = 0, bottom = 0; };
+    Insets frame_insets() const {
+        Insets in;
+        if (!window_ || frame_.borderless || nue_window_get_mode(window_) != NUE_WINDOW_MODE_WINDOWED) return in;
+        const int32_t border = frame_.resizable ? 5 : 2;     // sizing frame + border, or border only (legacy_win32 WindowSystem::adjust_window_rect)
+        const int32_t caption = 20;                          // caption bar and its border
+        in.left = in.right = in.bottom = border;
+        in.top = border + caption;
+        return in;
+    }
     void place_outer(int32_t x, int32_t y, int32_t width, int32_t height) override {
         if (!window_) return;
-        if (trace_window()) std::fprintf(stderr, "nue window: place %d,%d %dx%d", x, y, width, height);
-        if (trace_window()) std::fputc(10, stderr);
-        nue_window_set_size(window_, width, height);
-        nue_window_set_position(window_, x, y);
+        const Insets in = frame_insets();
+        const int32_t client_w = std::max(width - in.left - in.right, 1), client_h = std::max(height - in.top - in.bottom, 1);
+        if (trace_window()) std::fprintf(stderr, "nue window: place outer %d,%d %dx%d -> client %dx%d (frame %d,%d,%d,%d)\n", x, y, width, height, client_w, client_h, in.left, in.top, in.right, in.bottom);
+        nue_window_set_size(window_, client_w, client_h);
+        nue_window_set_position(window_, x + in.left, y + in.top);
     }
     void place_client_centered(int32_t client_width, int32_t client_height, int32_t display_width, int32_t display_height, bool show) override {
         if (!window_) return;
@@ -310,7 +329,8 @@ public:
         int32_t x = 0, y = 0, w = 0, h = 0;
         nue_window_get_position(window_, &x, &y);
         nue_window_get_size(window_, &w, &h);
-        r.left = x; r.top = y; r.right = x + w; r.bottom = y + h;
+        const Insets in = frame_insets();
+        r.left = x - in.left; r.top = y - in.top; r.right = x + w + in.right; r.bottom = y + h + in.bottom;
         return r;
     }
     Rect client_rect() override {                                            // pixels: what a renderer sizes its back buffer to
@@ -339,6 +359,7 @@ private:
     std::shared_ptr<Hub> hub_;
     nue_window window_ = nullptr;
     bool adopted_ = false;
+    FrameStyle frame_{false, false};   // what set_frame last asked (a window made windowed starts framed)
 };
 
 // ------------------------------------------------------------------------------------------------------------------------------------ input

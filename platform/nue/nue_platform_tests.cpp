@@ -59,10 +59,24 @@ int main() {
         check(window.client_rect().right == 640 && window.client_rect().bottom == 480 && window.client_rect().left == 0, "client rectangle in pixels, origin zero");
         window.place_client_centered(800, 600, 1920, 1080, true);
         const Rect outer = window.outer_rect();
-        check(outer.left == 560 && outer.top == 240 && outer.right == 1360 && outer.bottom == 840, "centred on the display");
+        check(outer.left == 558 && outer.top == 218 && outer.right == 1362 && outer.bottom == 842, "centred on the display by its client area (the frame is added around it)");
         check(window.client_rect().right == 800 && window.client_rect().bottom == 600, "client size after placing");
         window.place_outer(10, 20, 320, 200);
         check(window.outer_rect().left == 10 && window.outer_rect().top == 20 && window.outer_rect().right == 330 && window.outer_rect().bottom == 220, "place_outer");
+        // The outer rectangle is the Win32 layer's: for a framed window the client area is that less the classic frame (2 px sides and bottom, 22 px top), so that
+        // a game that asked for a 1280x720 client and got 1284x744 back shows its picture in 1280x720 pixels, not stretched over 1284x744.
+        check(window.client_rect().right == 316 && window.client_rect().bottom == 176, "a framed window's client area is the outer rectangle less the frame");
+        window.place_outer(0, 0, 1284, 744);
+        check(window.client_rect().right == 1280 && window.client_rect().bottom == 720, "1284x744 outer = 1280x720 client");
+        check(window.outer_rect().left == 0 && window.outer_rect().top == 0 && window.outer_rect().right == 1284 && window.outer_rect().bottom == 744, "and its outer rectangle reads back");
+        window.set_frame({false, true});
+        window.place_outer(0, 0, 1290, 750);
+        check(window.client_rect().right == 1280 && window.client_rect().bottom == 720, "a resizable frame is 5 px: 1290x750 outer = 1280x720 client");
+        window.set_frame({true, false});
+        window.place_outer(0, 0, 1280, 720);
+        check(window.client_rect().right == 1280 && window.client_rect().bottom == 720, "a borderless window's client area is its outer rectangle");
+        window.set_frame({false, false});
+        window.place_outer(10, 20, 320, 200);
         check(window.set_mode(WindowMode::borderless) == Status::ok, "set_mode borderless");
         check(window.set_mode(WindowMode::borderless) == Status::ok, "the same mode again is not an error");
         check(window.set_mode(WindowMode::windowed) == Status::ok, "set_mode windowed");
