@@ -41,9 +41,9 @@ std::vector<TouchElement> movement_touch_elements() {
     const float gas_h = 82, gas_w = gas_h * (0.80f * 224.0f) / (0.88f * 368.0f), brake_h = 53, brake_w = brake_h * (0.84f * 272.0f) / (0.80f * 256.0f);
     // Handbrake: a round glass button with a lever icon, 80 across, at the far bottom right (centre 87 / 119 from the right / bottom).
     return {
-        // Steering: two ovals close to circles (172 x 150), each drawn towards its outer end, the chevron towards that end too.
-        centred("steer_left_pad", "hud_aaa/steer_pad_left_rest.png", 112, 690, 172, 150, 0.88f),
-        centred("steer_right_pad", "hud_aaa/steer_pad_right_rest.png", 262, 690, 172, 150, 0.88f),
+        // Steering: two ovals that are almost circles (157 x 150), each drawn towards its outer end, the chevron towards that end too.
+        centred("steer_left_pad", "hud_aaa/steer_pad_left_rest.png", 112, 690, 157, 150, 0.88f),
+        centred("steer_right_pad", "hud_aaa/steer_pad_right_rest.png", 262, 690, 157, 150, 0.88f),
         {"steer_left", "hud_aaa/steer_left_rest.png", 88 - 0.5f * chevron_w, 690 - 0.5f * chevron_h, chevron_w, chevron_h, 0, 1},
         {"steer_right", "hud_aaa/steer_right_rest.png", 286 - 0.5f * chevron_w, 690 - 0.5f * chevron_h, chevron_w, chevron_h, 0, 1},
         centred("brake", "hud_aaa/brake_rest.png", 835, 800 - 135, brake_w, brake_h, 0.80f),
