@@ -321,20 +321,32 @@ def steer_pad(path, left, pressed):
     cv.paint(body, lambda x, y: (1, 1, 1, min(1.0, k * (0.02 + 0.15 * clamp(1.0 + body(x, y) / (ry * 0.45)) ** 3) * outer(x, y) ** 1.3)))
     mesh(cv, lambda x, y: body(x, y) + 4, ry * 0.08, 0.06 if pressed else 0.035)
 
+    # The outline, after the reference video and the round buttons: an outer rim of light (brighter at the top, a dark hairline inside it
+    # so it reads on bright roads), a second thin line close inside it, and between the two a dense band of small dots. All of it is
+    # strongest at the outer end and thins out along the top and bottom towards the middle.
+    band_out, band_in = ry * 0.045, ry * 0.150                 # the band between the outer rim and the inner line
+
+    def band_weight(x, y):
+        """How wide / strong the band is here: full at the outer end, nothing towards the inner side."""
+        return outer(x, y, 0.05, 0.75)
+
     def dots(x, y):
-        d = body(x, y)
-        if d > -ry * 0.05 or d < -ry * 0.17 or outer(x, y, 0.25, 0.6) <= 0.0:
+        d = -body(x, y)
+        wgt = band_weight(x, y)
+        if wgt <= 0.0 or d < band_out or d > band_out + (band_in - band_out) * (0.35 + 0.65 * wgt):
             return 1.0
-        pitch = ry * 0.06
-        gx, gy = (x / pitch) % 1.0 - 0.5, (y / pitch) % 1.0 - 0.5
-        return math.hypot(gx, gy) * pitch - pitch * 0.20
-    cv.paint(dots, lambda x, y: (1, 1, 1, (0.40 if pressed else 0.22) * outer(x, y, 0.25, 0.6)))
-    rim = lambda x, y: abs(body(x, y) + 3.5) - 2.6
+        pitch = ry * 0.042
+        gx, gy = (x / pitch) % 1.0 - 0.5, ((y / pitch) + 0.5 * (math.floor(x / pitch) % 2)) % 1.0 - 0.5     # staggered grid
+        return math.hypot(gx, gy) * pitch - pitch * 0.24
+    cv.paint(dots, lambda x, y: (1, 1, 1, (0.55 if pressed else 0.30) * band_weight(x, y) ** 0.7))
+    rim = lambda x, y: abs(body(x, y) + 3.0) - 2.4
+    fade = lambda x, y: outer(x, y, -0.30, 1.05) ** 1.3
     if pressed:
         glow(cv, lambda x, y: rim(x, y) + (1 - outer(x, y, 0.0, 0.8)) * 40, ry * 0.14, (1, 1, 1), 0.55)
-    cv.paint(rim, lambda x, y: (1, 1, 1, (1.0 if pressed else 0.82) * outer(x, y, -0.20, 1.0) ** 1.4))
-    inner = ellipse_sdf(cx, cy, rx - ry * 0.22, ry * 0.78)
-    cv.paint(lambda x, y: abs(inner(x, y)) - 1.2, lambda x, y: (1, 1, 1, (0.38 if pressed else 0.18) * outer(x, y, 0.30, 0.55) ** 1.5))
+    cv.paint(lambda x, y: abs(body(x, y) + 7.0) - 1.0, lambda x, y: (0, 0, 0, 0.30 * fade(x, y)))       # dark hairline inside the rim
+    cv.paint(rim, lambda x, y: (1, 1, 1, (1.0 if pressed else 0.85) * fade(x, y) * (0.55 + 0.45 * clamp((cy + ry * 0.3 - y) / (1.3 * ry)))))
+    inner = lambda x, y: abs(-body(x, y) - band_in) - 1.3
+    cv.paint(inner, lambda x, y: (1, 1, 1, (0.60 if pressed else 0.34) * outer(x, y, -0.15, 0.95) ** 1.2))
     cv.save(path)
 
 
