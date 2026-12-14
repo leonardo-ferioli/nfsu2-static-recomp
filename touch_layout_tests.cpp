@@ -44,20 +44,32 @@ int main() {
     const TouchElement* right = find(els, "steer_right");
     const TouchElement* brake = find(els, "brake");
     const TouchElement* gas = find(els, "gas");
-    check(lpad && rpad && left && right && brake && gas && els.size() == 6, "two steering discs, two chevrons, two pedals");
-    if (!(lpad && rpad && left && right && brake && gas)) return 1;
+    const TouchElement* nitro = find(els, "nitro");
+    const TouchElement* handbrake = find(els, "handbrake");
+    const TouchElement* pause = find(els, "pause");
+    check(lpad && rpad && left && right && brake && gas && nitro && handbrake && pause && els.size() == 9,
+          "steering discs and chevrons, pedals, nitro, handbrake, pause");
+    if (!(lpad && rpad && left && right && brake && gas && nitro && handbrake && pause)) return 1;
+    for (const auto& e : els) check(e.image.rfind("hud_aaa/", 0) == 0 && e.image.size() > 12 && e.image.compare(e.image.size() - 9, 9, "_rest.png") == 0,
+                                    "every control uses its rest picture from hud_aaa/");
     // Measured on the capture (fractions of its height, brought to 800 tall).
     r = place_touch_element(*lpad, 1200, 800);
     check(near(r.x0, 0) && near(0.5f * (r.y0 + r.y1), 672) && near(r.x1 - r.x0, 214), "left disc: radius 107, touching the left edge, centre 128 above the bottom");
     r = place_touch_element(*rpad, 1200, 800);
     check(near(0.5f * (r.x0 + r.x1), 313), "right disc centre 313 from the left edge");
     r = place_touch_element(*gas, 1200, 800);
-    check(near(r.y1 - r.y0, 82) && near(1200 - 0.5f * (r.x0 + r.x1), 252) && near(800 - 0.5f * (r.y0 + r.y1), 167), "gas (RT): 82 tall, centre 252 from the right, 167 from the bottom");
+    check(near(r.y1 - r.y0, 82) && near(1200 - 0.5f * (r.x0 + r.x1), 306) && near(800 - 0.5f * (r.y0 + r.y1), 196), "gas: 82 tall, centre 306 from the right, 196 from the bottom");
     const ScreenRect gas_rect = r;
     r = place_touch_element(*brake, 1200, 800);
-    check(near(r.y1 - r.y0, 53) && near(1200 - 0.5f * (r.x0 + r.x1), 252) && near(800 - 0.5f * (r.y0 + r.y1), 60), "brake: 53 tall, centre 252 from the right, 60 from the bottom");
-    check(gas_rect.y1 < r.y0 && near(0.5f * (gas_rect.x0 + gas_rect.x1), 0.5f * (r.x0 + r.x1)), "the gas sits right above the brake, on the same centre line");
-    check(near((gas->w) / (gas->h), 96.0f / 180.0f) && near(brake->w / brake->h, 112.0f / 104.0f), "the pedals keep the user's art's proportions");
+    check(near(r.y1 - r.y0, 53) && near(1200 - 0.5f * (r.x0 + r.x1), 221) && near(800 - 0.5f * (r.y0 + r.y1), 135), "brake: 53 tall, centre 221 from the right, 135 from the bottom");
+    check(gas_rect.x1 < r.x0 && gas_rect.y0 < r.y0, "the gas sits left of the brake and higher (where the user put them)");
+    // Nothing overlaps another control (the two steering discs touch by design, and each chevron sits in its disc).
+    for (size_t i = 0; i < els.size(); ++i)
+        for (size_t j = i + 1; j < els.size(); ++j) {
+            if (els[i].id.rfind("steer", 0) == 0 && els[j].id.rfind("steer", 0) == 0) continue;
+            const ScreenRect a = place_touch_element(els[i], 1200, 800), b = place_touch_element(els[j], 1200, 800);
+            check(a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0, "no two controls on top of each other");
+        }
     // The chevrons sit inside their discs.
     const ScreenRect ld = place_touch_element(*lpad, 1200, 800), lc = place_touch_element(*left, 1200, 800);
     const ScreenRect rd = place_touch_element(*rpad, 1200, 800), rc = place_touch_element(*right, 1200, 800);
@@ -66,11 +78,11 @@ int main() {
 
     // ---- a phone (2400x1080, 20:9): every image on screen, nothing on top of another control
     for (const auto& e : els) {
-        r = place_touch_element(e, 2400, 1080, true);
-        check(r.x0 >= -0.01f && r.y0 >= 0 && r.x1 <= 2400 && r.y1 <= 1080, "20:9 phone: every image on screen");
+        r = place_touch_element(e, 2400, 1080);   // the button; its picture's shadow margin may leave the screen at an edge
+        check(r.x0 >= -0.01f && r.y0 >= 0 && r.x1 <= 2400.01f && r.y1 <= 1080.01f, "20:9 phone: every control on screen");
     }
     const ScreenRect b = place_touch_element(*brake, 2400, 1080), g = place_touch_element(*gas, 2400, 1080);
-    check(g.y1 < b.y0, "20:9 phone: gas above the brake, not on top of it");
+    check(g.x1 <= b.x0 || g.y1 <= b.y0, "20:9 phone: gas and brake apart");
 
     // ---- touch_layout.ini (the external editor's file)
     {

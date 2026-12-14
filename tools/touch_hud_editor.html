@@ -128,15 +128,19 @@ textarea{width:100%;height:150px;font:12px/1.4 ui-monospace,Consolas,monospace;c
 <script>
 {
 const REF_W = 1200, REF_H = 800;
-// The touch controls as the game has them by default (touch_layout.cpp, movement_touch_elements).
-const gasH = 82, gasW = 96 * gasH / 180, brakeH = 53, brakeW = 112 * brakeH / 104;
+// The touch controls as the game has them by default (touch_layout.cpp, movement_touch_elements): art from hud_aaa/ (tools/gen_touch_hud_art.py).
+const centred = (id, image, cx, cy, w, h, share) => ({id, image, x: cx - w / 2, y: cy - h / 2, w, h, pad: h / 2 * (1 / share - 1), opacity: 1});
+const chH = 71 / 0.70, chW = chH * 240 / 288, gasH = 82, gasW = gasH * (0.80 * 224) / (0.88 * 368), brakeH = 53, brakeW = brakeH * (0.84 * 272) / (0.80 * 256);
 const defaults = () => [
-  {id: 'steer_left_pad', image: '@disc', x: 0, y: 565, w: 214, h: 214, pad: 0, opacity: 1},
-  {id: 'steer_right_pad', image: '@disc', x: 206, y: 565, w: 214, h: 214, pad: 0, opacity: 1},
-  {id: 'steer_left', image: '@chevron_left', x: 75, y: 629.5, w: 50, h: 71, pad: 0, opacity: 1},
-  {id: 'steer_right', image: '@chevron_right', x: 309, y: 629.5, w: 50, h: 71, pad: 0, opacity: 1},
-  {id: 'brake', image: 'pedals/brake_pedal_rest.png', x: 1200 - 252 - brakeW / 2, y: 800 - 60 - brakeH / 2, w: brakeW, h: brakeH, pad: 6 * brakeH / 104, opacity: 1},
-  {id: 'gas', image: 'pedals/gas_pedal_rest.png', x: 1200 - 252 - gasW / 2, y: 800 - 167 - gasH / 2, w: gasW, h: gasH, pad: 6 * gasH / 180, opacity: 1},
+  centred('steer_left_pad', 'hud_aaa/steer_pad_rest.png', 107, 672, 214, 214, 0.84),
+  centred('steer_right_pad', 'hud_aaa/steer_pad_rest.png', 313, 672, 214, 214, 0.84),
+  {id: 'steer_left', image: 'hud_aaa/steer_left_rest.png', x: 100 - chW / 2, y: 665 - chH / 2, w: chW, h: chH, pad: 0, opacity: 1},
+  {id: 'steer_right', image: 'hud_aaa/steer_right_rest.png', x: 334 - chW / 2, y: 665 - chH / 2, w: chW, h: chH, pad: 0, opacity: 1},
+  centred('brake', 'hud_aaa/brake_rest.png', 1200 - 221, 800 - 135, brakeW, brakeH, 0.80),
+  centred('gas', 'hud_aaa/gas_rest.png', 1200 - 306, 800 - 196, gasW, gasH, 0.88),
+  centred('handbrake', 'hud_aaa/handbrake_rest.png', 800, 800 - 130, 64, 64, 0.80),
+  centred('nitro', 'hud_aaa/nitro_rest.png', 1200 - 90, 330, 85, 85, 0.80),
+  centred('pause', 'hud_aaa/pause_rest.png', 1200 - 52, 146, 52, 52, 0.80),
 ];
 let els = defaults();          // touch controls (reference units)
 let pieces = [];               // the game's HUD from a scene: {key, name, url, x0, y0, x1, y1 (frame px now), dx, dy, scale, hide, start: values when loaded}
