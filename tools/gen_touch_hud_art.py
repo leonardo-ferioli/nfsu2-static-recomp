@@ -13,6 +13,10 @@ import sys
 import zlib
 from pathlib import Path
 
+# Rest pictures are drawn a little see-through (the game shows through them); pressed ones are fully opaque so a touch is plain to see.
+REST_ALPHA = 0.75
+SAVE_ALPHA = 1.0     # set per picture by main()
+
 # ----------------------------------------------------------------------------------------------------------------------- canvas
 class Canvas:
     def __init__(self, w, h):
@@ -47,6 +51,7 @@ class Canvas:
                 p[3] = a + p[3] * k
 
     def save(self, path):
+        scale = SAVE_ALPHA
         raw = bytearray()
         for y in range(self.h):
             raw.append(0)
@@ -54,7 +59,7 @@ class Canvas:
                 r, g, b, a = self.px[y * self.w + x]
                 if a > 0.0:
                     r, g, b = r / a, g / a, b / a
-                raw += bytes((clamp8(r), clamp8(g), clamp8(b), clamp8(a)))
+                raw += bytes((clamp8(r), clamp8(g), clamp8(b), clamp8(a * scale)))
 
         def chunk(kind, body):
             return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
@@ -163,28 +168,54 @@ def glow(cv, shape, spread, color, alpha):
              lambda x, y: color[:3] + ((alpha * clamp(1.0 - shape(x, y) / spread) ** 1.6) if shape(x, y) > 0.0 else 0.0,))
 
 
+def mesh(cv, shape, period, alpha, color=(1, 1, 1)):
+    """A fine diamond mesh (carbon-fibre-like texture) inside a shape."""
+    def col(x, y):
+        u = abs(((x + y) / period) % 1.0 - 0.5)
+        v = abs(((x - y) / period) % 1.0 - 0.5)
+        line = clamp((max(u, v) - 0.40) / 0.10)
+        return color + (alpha * line,)
+    cv.paint(shape, col)
+
+
+def ticks(cv, cx, cy, r0, r1, count, half_width, color, start=0.0):
+    """Short radial marks between radius r0 and r1 (an instrument dial)."""
+    marks = []
+    for i in range(count):
+        a = start + 2 * math.pi * i / count
+        ca, sa = math.cos(a), math.sin(a)
+        marks.append(segment(cx + ca * r0, cy + sa * r0, cx + ca * r1, cy + sa * r1, half_width))
+    cv.paint(union(*marks), solid(color))
+
+
 # ----------------------------------------------------------------------------------------------------------------------- pieces
 def glass_disc(cv, cx, cy, r, pressed, accent=None, dark=0.34, veil=1.0):
     """The base of every round control: soft shadow, dark tinted glass lighter towards the rim, a sheen on top, a light rim that fades
     from the upper left, a thin dark line inside the rim. `accent` tints the rim (and the glow when pressed); `veil` scales the white fill
     (the large steering pads keep the road visible through them)."""
     body = circle(cx, cy, r)
+    hue = accent[:3] if accent else WHITE
     soft_shadow(cv, body, r * 0.12, 0.35, dy=r * 0.04)
     if pressed:
-        glow(cv, body, r * 0.16, accent or (1, 1, 1), 0.45)
+        glow(cv, body, r * 0.30, hue, 0.80)
     cv.paint(body, solid((0.04, 0.05, 0.07, dark + (0.10 if pressed else 0.0))))
-    lo, hi = (0.20 * veil, 0.34 * veil) if pressed else (0.05 * veil, 0.15 * veil)
+    lo, hi = (0.26 * veil, 0.46 * veil) if pressed else (0.05 * veil, 0.15 * veil)
     cv.paint(body, radial(WHITE + (lo,), WHITE + (hi,), cx, cy, r))
-    if accent and pressed:
-        cv.paint(body, radial(accent[:3] + (0.30,), accent[:3] + (0.05,), cx, cy, r))
+    if pressed:
+        cv.paint(body, radial(hue + (0.42,), hue + (0.10,), cx, cy, r))
+    mesh(cv, circle(cx, cy, r * 0.97), r * 0.075, 0.07 if pressed else 0.05)
+    cv.paint(ring(cx, cy, r * 0.74, max(0.8, r * 0.006)), solid(hue + (0.40 if pressed else 0.16,)))
+    ticks(cv, cx, cy, r * 0.70, r * 0.78, 4, max(0.8, r * 0.008), hue + (0.75 if pressed else 0.32,), start=-math.pi / 2)
     # Sheen: an ellipse over the upper part, white fading downwards.
     sheen = lambda x, y: math.hypot((x - cx) / (r * 0.86), (y - (cy - r * 0.42)) / (r * 0.52)) * r * 0.6 - r * 0.6
     cv.paint(lambda x, y: max(sheen(x, y), body(x, y) + r * 0.04), vertical(WHITE + (0.16 if pressed else 0.10,), WHITE + (0.0,), cy - r, cy))
     rim_w = max(1.5, r * 0.026)
     cv.paint(ring(cx, cy, r - r * 0.05, rim_w * 0.6), solid((0, 0, 0, 0.30)))
-    top = (accent[:3] if accent else WHITE) + (1.0 if pressed else 0.85,)
-    bottom = (accent[:3] if accent else WHITE) + (0.55 if pressed else 0.22,)
-    cv.paint(ring(cx, cy, r - rim_w, rim_w), diagonal(top, bottom, cx - r * 0.7, cy - r * 0.7, cx + r * 0.7, cy + r * 0.7))
+    top = hue + (1.0 if pressed else 0.85,)
+    bottom = hue + (0.80 if pressed else 0.22,)
+    cv.paint(ring(cx, cy, r - rim_w, rim_w * (1.5 if pressed else 1.0)), diagonal(top, bottom, cx - r * 0.7, cy - r * 0.7, cx + r * 0.7, cy + r * 0.7))
+    # A hairline of light just inside the rim at the top (the glass edge catching the light).
+    cv.paint(lambda x, y: max(ring(cx, cy, r * 0.93, max(0.6, r * 0.004))(x, y), y - cy + r * 0.35), solid((1, 1, 1, 0.55 if pressed else 0.30)))
 
 
 def icon(cv, shape, top=(1, 1, 1, 0.96), bottom=(0.80, 0.84, 0.89, 0.96), y0=0.0, y1=1.0, shadow=3.0):
@@ -270,16 +301,18 @@ def steer_pad(path, pressed):
     body = circle(cx, cy, r)
     soft_shadow(cv, body, r * 0.06, 0.22, dy=r * 0.02)
     if pressed:
-        glow(cv, body, r * 0.12, (1, 1, 1), 0.30)
+        glow(cv, body, r * 0.20, (1, 1, 1), 0.60)
     cv.paint(body, solid((0.02, 0.03, 0.05, 0.14 if pressed else 0.10)))
-    k = 1.7 if pressed else 1.0
+    k = 2.6 if pressed else 1.0
 
     def frost(x, y):
         t = clamp(math.hypot(x - cx, y - cy) / r)
         a = 0.035 + 0.05 * t + 0.14 * t ** 6
         return (1, 1, 1, min(1.0, a * k))
     cv.paint(body, frost)
-    cv.paint(ring(cx, cy, r * 0.80, s * 0.0035), solid((1, 1, 1, 0.16 if pressed else 0.10)))
+    mesh(cv, circle(cx, cy, r * 0.97), r * 0.06, 0.06 if pressed else 0.035)
+    cv.paint(ring(cx, cy, r * 0.80, s * 0.0035), solid((1, 1, 1, 0.30 if pressed else 0.12)))
+    ticks(cv, cx, cy, r * 0.76, r * 0.84, 12, s * 0.003, (1, 1, 1, 0.45 if pressed else 0.16), start=-math.pi / 2)
     # Crescent of light under the top of the rim.
     crescent = lambda x, y: max(abs(math.hypot(x - cx, y - cy) - r * 0.92) - r * 0.05, (y - cy) / 1.0 + r * 0.15)
     cv.paint(crescent, vertical((1, 1, 1, 0.22 * k), (1, 1, 1, 0.0), cy - r, cy - r * 0.15))
@@ -309,10 +342,14 @@ def steer_chevron(path, left, pressed):
     for shape, alpha in shapes:
         cv.paint(shifted(shape, 3, 5), solid((0, 0, 0, 0.42 * alpha)), aa=6)
         if pressed and alpha == 1.0:
-            glow(cv, shape, h * 0.09, (1, 1, 1), 0.50)
+            glow(cv, shape, h * 0.16, (1, 1, 1), 0.85)
+        cv.paint(lambda x, y, sh=shape: sh(x, y) - 2.0, solid((0.05, 0.07, 0.10, 0.55 * alpha)))       # dark outline: reads on bright roads
         cv.paint(shape, vertical((0.86, 0.89, 0.93, alpha), (0.62, 0.67, 0.74, alpha), y0, y0 + ch_h))
         inner = lambda x, y, sh=shape: sh(x, y) + t * 0.14
         cv.paint(inner, vertical((1, 1, 1, alpha), (0.84, 0.88, 0.93, alpha), y0, y0 + ch_h))
+        # Specular line along the upper arm.
+        spec = lambda x, y, sh=shape: max(abs(sh(x, y) + t * 0.30) - 1.2, y - (y0 + ch_h * 0.42))
+        cv.paint(spec, solid((1, 1, 1, 0.85 * alpha)))
     cv.save(path)
 
 
@@ -320,15 +357,20 @@ def plate(cv, cx, cy, hw, hh, rad, pressed, rim_top, rim_bottom, accent):
     body = round_rect(cx, cy, hw, hh, rad)
     soft_shadow(cv, body, hw * 0.16, 0.40, dy=hh * 0.03)
     if pressed:
-        glow(cv, body, hw * 0.22, accent, 0.50)
+        glow(cv, body, hw * 0.38, accent, 0.85)
     cv.paint(body, vertical((0.16, 0.18, 0.22, 0.72), (0.05, 0.06, 0.08, 0.82), cy - hh, cy + hh))
     if pressed:
-        cv.paint(body, vertical(accent[:3] + (0.10,), accent[:3] + (0.32,), cy - hh, cy + hh))
+        cv.paint(body, vertical(accent[:3] + (0.28,), accent[:3] + (0.55,), cy - hh, cy + hh))
+    mesh(cv, round_rect(cx, cy, hw * 0.94, hh * 0.96, rad * 0.9), hw * 0.16, 0.06 if pressed else 0.045)
+    # An inner hairline frame, like a machined edge.
+    cv.paint(outline(round_rect(cx, cy, hw * 0.80, hh * 0.88, rad * 0.7), max(0.7, hw * 0.008)), solid((1, 1, 1, 0.22 if pressed else 0.10)))
     sheen = round_rect(cx, cy - hh * 0.55, hw * 0.86, hh * 0.40, rad * 0.8)
     cv.paint(lambda x, y: max(sheen(x, y), body(x, y) + 3), vertical(WHITE + (0.14,), WHITE + (0.0,), cy - hh, cy - hh * 0.1))
     rim_w = max(2.0, hw * 0.045)
     cv.paint(outline(round_rect(cx, cy, hw - rim_w * 1.6, hh - rim_w * 1.6, rad * 0.85), rim_w * 0.5), solid((0, 0, 0, 0.30)))
-    cv.paint(outline(round_rect(cx, cy, hw - rim_w, hh - rim_w, rad), rim_w), vertical(rim_top, rim_bottom, cy - hh, cy + hh))
+    cv.paint(outline(round_rect(cx, cy, hw - rim_w, hh - rim_w, rad), rim_w * (1.5 if pressed else 1.0)), vertical(rim_top, rim_bottom, cy - hh, cy + hh))
+    cv.paint(lambda x, y: max(outline(round_rect(cx, cy, hw - rim_w * 2.6, hh - rim_w * 2.6, rad * 0.8), max(0.6, hw * 0.006))(x, y), y - cy + hh * 0.55),
+             solid((1, 1, 1, 0.55 if pressed else 0.28)))
     return body
 
 
@@ -401,10 +443,12 @@ def nitro(path, state):
     body = circle(cx, cy, r)
     soft_shadow(cv, body, r * 0.10, 0.35, dy=r * 0.03)
     if not empty:
-        glow(cv, body, r * (0.22 if pressed else 0.14), cyan, 0.60 if pressed else 0.32)
+        glow(cv, body, r * (0.36 if pressed else 0.14), cyan, 0.90 if pressed else 0.32)
     cv.paint(body, radial((0.05, 0.08, 0.12, 0.62), (0.02, 0.03, 0.05, 0.80), cx, cy, r))
     if not empty:
-        cv.paint(circle(cx, cy, r * 0.80), radial(cyan[:3] + (0.42 if pressed else 0.24,), cyan[:3] + (0.0,), cx, cy, r * 0.80))
+        cv.paint(circle(cx, cy, r * 0.80), radial(cyan[:3] + (0.70 if pressed else 0.24,), cyan[:3] + (0.05 if pressed else 0.0,), cx, cy, r * 0.80))
+    mesh(cv, circle(cx, cy, r * 0.80), r * 0.08, 0.06)
+    cv.paint(ring(cx, cy, r * 0.74, max(0.8, r * 0.006)), solid((ice if not empty else (0.7, 0.7, 0.7, 1))[:3] + (0.45 if pressed else 0.20,)))
     # Charge ring: a dark track, then the segments.
     cv.paint(ring(cx, cy, r * 0.88, r * 0.055), solid((0, 0, 0, 0.40)))
     seg = charge_ring(cx, cy, r * 0.88, r * 0.045, 20)
@@ -483,7 +527,9 @@ def main():
         ]
     jobs += [("nitro_rest.png", lambda f: nitro(f, "rest")), ("nitro_pressed.png", lambda f: nitro(f, "pressed")),
              ("nitro_empty.png", lambda f: nitro(f, "empty"))]
+    global SAVE_ALPHA
     for name, job in jobs:
+        SAVE_ALPHA = 1.0 if "_pressed" in name else REST_ALPHA
         job(out / name)
         print(name)
 
