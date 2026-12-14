@@ -203,19 +203,28 @@ def glass_disc(cv, cx, cy, r, pressed, accent=None, dark=0.34, veil=1.0):
     if pressed:
         cv.paint(body, radial(hue + (0.42,), hue + (0.10,), cx, cy, r))
     mesh(cv, circle(cx, cy, r * 0.97), r * 0.075, 0.07 if pressed else 0.05)
-    cv.paint(ring(cx, cy, r * 0.74, max(0.8, r * 0.006)), solid(hue + (0.40 if pressed else 0.16,)))
-    ticks(cv, cx, cy, r * 0.70, r * 0.78, 4, max(0.8, r * 0.008), hue + (0.75 if pressed else 0.32,), start=-math.pi / 2)
     # Sheen: an ellipse over the upper part, white fading downwards.
     sheen = lambda x, y: math.hypot((x - cx) / (r * 0.86), (y - (cy - r * 0.42)) / (r * 0.52)) * r * 0.6 - r * 0.6
     cv.paint(lambda x, y: max(sheen(x, y), body(x, y) + r * 0.04), vertical(WHITE + (0.16 if pressed else 0.10,), WHITE + (0.0,), cy - r, cy))
-    rim_w = max(1.5, r * 0.026)
-    cv.paint(ring(cx, cy, r - r * 0.05, rim_w * 0.6), solid((0, 0, 0, 0.30)))
-    top = hue + (1.0 if pressed else 0.85,)
-    bottom = hue + (0.80 if pressed else 0.22,)
-    cv.paint(ring(cx, cy, r - rim_w, rim_w * (1.5 if pressed else 1.0)), diagonal(top, bottom, cx - r * 0.7, cy - r * 0.7, cx + r * 0.7, cy + r * 0.7))
-    # A hairline of light just inside the rim at the top (the glass edge catching the light).
-    cv.paint(lambda x, y: max(ring(cx, cy, r * 0.93, max(0.6, r * 0.004))(x, y), y - cy + r * 0.35), solid((1, 1, 1, 0.55 if pressed else 0.30)))
+    # The outline, as on the steering pads (after the reference video): an outer rim of light brighter at the top with a dark hairline
+    # inside it, a second thin line close inside, and between the two a band of small dots, strongest along the bottom.
+    rim_w = max(1.5, r * 0.022)
+    band_out, band_in = r * 0.045, r * 0.165
+    bottom_w = lambda y: 0.30 + 0.70 * clamp((y - cy + r * 0.2) / (r * 1.2))
 
+    def dots(x, y):
+        d = r - math.hypot(x - cx, y - cy)
+        if d < band_out or d > band_in:
+            return 1.0
+        pitch = r * 0.075
+        gx, gy = (x / pitch) % 1.0 - 0.5, ((y / pitch) + 0.5 * (math.floor(x / pitch) % 2)) % 1.0 - 0.5     # staggered grid
+        return math.hypot(gx, gy) * pitch - pitch * 0.24
+    cv.paint(dots, lambda x, y: hue + ((0.55 if pressed else 0.30) * bottom_w(y),))
+    cv.paint(ring(cx, cy, r - rim_w * 2.6, max(0.7, r * 0.006)), solid((0, 0, 0, 0.30)))           # dark hairline inside the rim
+    top = hue + (1.0 if pressed else 0.88,)
+    bottom = hue + (0.80 if pressed else 0.40,)
+    cv.paint(ring(cx, cy, r - rim_w, rim_w * (1.4 if pressed else 1.0)), vertical(top, bottom, cy - r, cy + r))
+    cv.paint(ring(cx, cy, r - band_in, max(0.8, r * 0.009)), solid(hue + (0.60 if pressed else 0.34,)))   # the inner line
 
 def icon(cv, shape, top=(1, 1, 1, 0.96), bottom=(0.80, 0.84, 0.89, 0.96), y0=0.0, y1=1.0, shadow=3.0):
     """A white icon with a gradient and a drop shadow."""
