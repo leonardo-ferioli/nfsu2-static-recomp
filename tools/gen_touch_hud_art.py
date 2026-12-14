@@ -483,16 +483,23 @@ def handbrake(path, pressed):
     lever = polygon([(w * 0.24, h * 0.22), (w * 0.33, h * 0.20), (ax, ay - h * 0.06), (ax + w * 0.01, ay + h * 0.04),
                      (w * 0.30, h * 0.90), (w * 0.20, h * 0.72), (ax - w * 0.27, ay - h * 0.02)])
     grip = rotated(round_rect(w * 0.22, h * 0.19, w * 0.085, h * 0.045, h * 0.02), w * 0.22, h * 0.19, math.radians(24))
-    shape = union(lever, grip)
-    cv.paint(shifted(shape, 4, 6), solid((0, 0, 0, 0.45)), aa=7)
+    base = union(lever, grip)
+    shape = lambda x, y: base(x, y) - 1.5                     # corners eased a little
+    # Glass lever: see-through white body, a frosted inner face, a bright edge that defines it, a faint outline and a soft shadow.
+    body_top, body_bottom = (0.92, 0.95) if pressed else (0.52, 0.30)
+    cv.paint(shifted(shape, 3, 5), solid((0, 0, 0, 0.30 if pressed else 0.20)), aa=9)
     if pressed:
-        glow(cv, shape, h * 0.10, (1, 1, 1), 0.85)
-    cv.paint(lambda x, y: shape(x, y) - 2.0, solid((0.05, 0.07, 0.10, 0.60)))
-    cv.paint(shape, vertical((0.93, 0.95, 0.97, 1), (0.58, 0.62, 0.68, 1), h * 0.15, h * 0.85))
-    cv.paint(lambda x, y: shape(x, y) + h * 0.022, vertical((1, 1, 1, 1), (0.80, 0.84, 0.89, 1), h * 0.15, h * 0.85))
-    ridges = union(*[rotated(segment(w * 0.17 + i * w * 0.035, h * 0.16, w * 0.17 + i * w * 0.035, h * 0.22, 1.6), w * 0.22, h * 0.19, math.radians(24))
+        glow(cv, shape, h * 0.12, (1, 1, 1), 0.85)
+    cv.paint(lambda x, y: shape(x, y) - 1.5, solid((0.04, 0.05, 0.08, 0.28 if pressed else 0.22)))
+    cv.paint(shape, vertical((1, 1, 1, body_top), (0.86, 0.89, 0.93, body_bottom), h * 0.15, h * 0.90))
+    cv.paint(lambda x, y: shape(x, y) + h * 0.03, vertical((1, 1, 1, 0.22 if pressed else 0.14), (1, 1, 1, 0.04), h * 0.15, h * 0.90))
+    mesh(cv, lambda x, y: shape(x, y) + h * 0.02, h * 0.035, 0.10 if pressed else 0.07)
+    edge = lambda x, y: abs(shape(x, y) + 1.2) - 1.3
+    cv.paint(edge, vertical((1, 1, 1, 1.0 if pressed else 0.92), (1, 1, 1, 0.70 if pressed else 0.40), h * 0.15, h * 0.90))
+    # Grip ridges: fine lines.
+    ridges = union(*[rotated(segment(w * 0.17 + i * w * 0.035, h * 0.165, w * 0.17 + i * w * 0.035, h * 0.215, 1.1), w * 0.22, h * 0.19, math.radians(24))
                      for i in range(4)])
-    cv.paint(ridges, solid((0.35, 0.38, 0.43, 0.85)))
+    cv.paint(ridges, solid((1, 1, 1, 0.80 if pressed else 0.55)))
     cv.save(path)
 
 
