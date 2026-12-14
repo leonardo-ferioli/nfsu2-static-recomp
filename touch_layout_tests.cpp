@@ -52,11 +52,15 @@ int main() {
     if (!(lpad && rpad && left && right && brake && gas && nitro && handbrake && pause)) return 1;
     for (const auto& e : els) check(e.image.rfind("hud_aaa/", 0) == 0 && e.image.size() > 12 && e.image.compare(e.image.size() - 9, 9, "_rest.png") == 0,
                                     "every control uses its rest picture from hud_aaa/");
-    // Measured on the capture (fractions of its height, brought to 800 tall).
+    // Steering: two wide ovals, 200 x 150, each with its own picture (drawn towards its outer end), the chevrons towards those ends.
     r = place_touch_element(*lpad, 1200, 800);
-    check(near(r.x0, 0) && near(0.5f * (r.y0 + r.y1), 672) && near(r.x1 - r.x0, 214), "left disc: radius 107, touching the left edge, centre 128 above the bottom");
+    check(near(r.x1 - r.x0, 200) && near(r.y1 - r.y0, 150) && near(0.5f * (r.x0 + r.x1), 112) && near(0.5f * (r.y0 + r.y1), 690) &&
+              lpad->image == "hud_aaa/steer_pad_left_rest.png", "left pad: oval 200 x 150 at 112 / 690");
     r = place_touch_element(*rpad, 1200, 800);
-    check(near(0.5f * (r.x0 + r.x1), 313), "right disc centre 313 from the left edge");
+    check(near(r.x1 - r.x0, 200) && near(0.5f * (r.x0 + r.x1), 298) && rpad->image == "hud_aaa/steer_pad_right_rest.png", "right pad: oval at 298");
+    check(0.5f * (place_touch_element(*left, 1200, 800).x0 + place_touch_element(*left, 1200, 800).x1) < 112 &&
+              0.5f * (place_touch_element(*right, 1200, 800).x0 + place_touch_element(*right, 1200, 800).x1) > 298,
+          "chevrons towards the outer ends");
     r = place_touch_element(*gas, 1200, 800);
     check(near(r.y1 - r.y0, 82) && near(1200 - 0.5f * (r.x0 + r.x1), 306) && near(800 - 0.5f * (r.y0 + r.y1), 196), "gas: 82 tall, centre 306 from the right, 196 from the bottom");
     const ScreenRect gas_rect = r;
@@ -78,8 +82,8 @@ int main() {
     // The chevrons sit inside their discs.
     const ScreenRect ld = place_touch_element(*lpad, 1200, 800), lc = place_touch_element(*left, 1200, 800);
     const ScreenRect rd = place_touch_element(*rpad, 1200, 800), rc = place_touch_element(*right, 1200, 800);
-    check(lc.x0 > ld.x0 && lc.x1 < ld.x1 && lc.y0 > ld.y0 && lc.y1 < ld.y1, "left chevron inside the left disc");
-    check(rc.x0 > rd.x0 && rc.x1 < rd.x1 && rc.y0 > rd.y0 && rc.y1 < rd.y1, "right chevron inside the right disc");
+    check(lc.x0 > ld.x0 && lc.x1 < ld.x1 && lc.y0 > ld.y0 && lc.y1 < ld.y1, "left chevron inside the left pad");
+    check(rc.x0 > rd.x0 && rc.x1 < rd.x1 && rc.y0 > rd.y0 && rc.y1 < rd.y1, "right chevron inside the right pad");
 
     // ---- a phone (2400x1080, 20:9): every image on screen, nothing on top of another control
     for (const auto& e : els) {

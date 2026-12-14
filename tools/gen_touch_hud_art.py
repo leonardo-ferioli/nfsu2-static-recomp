@@ -290,33 +290,51 @@ def sharp_chevron(x0, y0, w, h, t, left):
     return lambda x, y: shape(x, y) - t * 0.03
 
 
-def steer_pad(path, pressed):
-    """Frosted glass: almost clear in the middle, lighter towards the rim, a thin inner ring, a rim that shines most at the top, a soft
-    crescent of light just inside the top of the rim. Pressed: brighter all over with a white halo."""
-    s = 512
-    cv = Canvas(s, s)
-    cx = cy = s / 2
-    r = s / 2 - s * 0.07
-    body = circle(cx, cy, r)
-    soft_shadow(cv, body, r * 0.06, 0.22, dy=r * 0.02)
-    if pressed:
-        glow(cv, body, r * 0.20, (1, 1, 1), 0.60)
-    cv.paint(body, solid((0.02, 0.03, 0.05, 0.14 if pressed else 0.10)))
-    k = 2.6 if pressed else 1.0
+def ellipse_sdf(cx, cy, rx, ry):
+    """Approximate signed distance to an ellipse (good near its edge)."""
+    def d(x, y):
+        dx, dy = x - cx, y - cy
+        q = math.hypot(dx / rx, dy / ry)
+        g = math.hypot(dx / (rx * rx), dy / (ry * ry))
+        return (q - 1.0) * q / g if g > 1e-9 else -min(rx, ry)
+    return d
 
-    def frost(x, y):
-        t = clamp(math.hypot(x - cx, y - cy) / r)
-        a = 0.035 + 0.05 * t + 0.14 * t ** 6
-        return (1, 1, 1, min(1.0, a * k))
-    cv.paint(body, frost)
-    mesh(cv, circle(cx, cy, r * 0.97), r * 0.06, 0.06 if pressed else 0.035)
-    cv.paint(ring(cx, cy, r * 0.80, s * 0.0035), solid((1, 1, 1, 0.30 if pressed else 0.12)))
-    ticks(cv, cx, cy, r * 0.76, r * 0.84, 12, s * 0.003, (1, 1, 1, 0.45 if pressed else 0.16), start=-math.pi / 2)
-    # Crescent of light under the top of the rim.
-    crescent = lambda x, y: max(abs(math.hypot(x - cx, y - cy) - r * 0.92) - r * 0.05, (y - cy) / 1.0 + r * 0.15)
-    cv.paint(crescent, vertical((1, 1, 1, 0.22 * k), (1, 1, 1, 0.0), cy - r, cy - r * 0.15))
-    rim = ring(cx, cy, r - s * 0.006, s * 0.006)
-    cv.paint(rim, lambda x, y: (1, 1, 1, (0.95 if pressed else 0.72) * (0.25 + 0.75 * clamp((cy + r * 0.2 - y) / (1.2 * r)))))
+
+def steer_pad(path, left, pressed):
+    """A steering pad shaped as a wide oval (wider than tall), drawn only towards its outer end: the left pad's left end, the right pad's
+    right end. There the rim is a clear line of light with a second fainter line inside it and a band of small dots; along the top and
+    bottom edges the rim runs towards the middle of the screen and fades out, as does the frosted fill. Pressed: all of it brighter,
+    with a soft halo along the rim."""
+    W, H = 560, 420
+    cv = Canvas(W, H)
+    cx, cy = W / 2, H / 2
+    rx, ry = W * 0.44, H * 0.44
+    out = -1.0 if left else 1.0
+    k = 2.3 if pressed else 1.0
+    body = ellipse_sdf(cx, cy, rx, ry)
+
+    def outer(x, y, start=-0.35, length=1.05):
+        """0 at the inner end of the oval, 1 at the outer end."""
+        t = (x - cx) * out / rx
+        return clamp((t - start) / length)
+    cv.paint(body, lambda x, y: (0.02, 0.03, 0.05, (0.14 if pressed else 0.09) * outer(x, y) ** 0.8))
+    cv.paint(body, lambda x, y: (1, 1, 1, min(1.0, k * (0.02 + 0.15 * clamp(1.0 + body(x, y) / (ry * 0.45)) ** 3) * outer(x, y) ** 1.3)))
+    mesh(cv, lambda x, y: body(x, y) + 4, ry * 0.08, 0.06 if pressed else 0.035)
+
+    def dots(x, y):
+        d = body(x, y)
+        if d > -ry * 0.05 or d < -ry * 0.17 or outer(x, y, 0.25, 0.6) <= 0.0:
+            return 1.0
+        pitch = ry * 0.06
+        gx, gy = (x / pitch) % 1.0 - 0.5, (y / pitch) % 1.0 - 0.5
+        return math.hypot(gx, gy) * pitch - pitch * 0.20
+    cv.paint(dots, lambda x, y: (1, 1, 1, (0.40 if pressed else 0.22) * outer(x, y, 0.25, 0.6)))
+    rim = lambda x, y: abs(body(x, y) + 3.5) - 2.6
+    if pressed:
+        glow(cv, lambda x, y: rim(x, y) + (1 - outer(x, y, 0.0, 0.8)) * 40, ry * 0.14, (1, 1, 1), 0.55)
+    cv.paint(rim, lambda x, y: (1, 1, 1, (1.0 if pressed else 0.82) * outer(x, y, -0.20, 1.0) ** 1.4))
+    inner = ellipse_sdf(cx, cy, rx - ry * 0.22, ry * 0.78)
+    cv.paint(lambda x, y: abs(inner(x, y)) - 1.2, lambda x, y: (1, 1, 1, (0.38 if pressed else 0.18) * outer(x, y, 0.30, 0.55) ** 1.5))
     cv.save(path)
 
 
@@ -328,16 +346,13 @@ def steer_chevron(path, left, pressed):
     t = w * 0.20
     ch_h, ch_w = h * 0.66, w * 0.46
     y0 = (h - ch_h) / 2
-    shapes = []
-    if pressed:
-        gap = w * 0.24
-        lead_x = (w - ch_w - gap) / 2 + gap
-        trail_x = (w - ch_w - gap) / 2
-        if left:
-            lead_x, trail_x = trail_x, lead_x
-        shapes = [(sharp_chevron(trail_x, y0, ch_w, ch_h, t, left), 0.55), (sharp_chevron(lead_x, y0, ch_w, ch_h, t, left), 1.0)]
-    else:
-        shapes = [(sharp_chevron((w - ch_w) / 2, y0, ch_w, ch_h, t, left), 1.0)]
+    gap = w * 0.24
+    lead_x = (w - ch_w - gap) / 2 + gap
+    trail_x = (w - ch_w - gap) / 2
+    if left:
+        lead_x, trail_x = trail_x, lead_x
+    # A faint echo behind the leading chevron (motion); pressed, the echo is stronger.
+    shapes = [(sharp_chevron(trail_x, y0, ch_w, ch_h, t, left), 0.55 if pressed else 0.30), (sharp_chevron(lead_x, y0, ch_w, ch_h, t, left), 1.0)]
     for shape, alpha in shapes:
         cv.paint(shifted(shape, 3, 5), solid((0, 0, 0, 0.42 * alpha)), aa=6)
         if pressed and alpha == 1.0:
@@ -515,7 +530,8 @@ def main():
     for st in ("rest", "pressed"):
         p = st == "pressed"
         jobs += [
-            (f"steer_pad_{st}.png", lambda f, p=p: steer_pad(f, p)),
+            (f"steer_pad_left_{st}.png", lambda f, p=p: steer_pad(f, True, p)),
+            (f"steer_pad_right_{st}.png", lambda f, p=p: steer_pad(f, False, p)),
             (f"steer_left_{st}.png", lambda f, p=p: steer_chevron(f, True, p)),
             (f"steer_right_{st}.png", lambda f, p=p: steer_chevron(f, False, p)),
             (f"gas_{st}.png", lambda f, p=p: gas(f, p)),
