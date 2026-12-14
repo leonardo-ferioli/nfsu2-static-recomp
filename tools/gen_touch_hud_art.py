@@ -305,7 +305,7 @@ def steer_pad(path, left, pressed):
     right end. There the rim is a clear line of light with a second fainter line inside it and a band of small dots; along the top and
     bottom edges the rim runs towards the middle of the screen and fades out, as does the frosted fill. Pressed: all of it brighter,
     with a soft halo along the rim."""
-    W, H = 460, 420                                      # rx / ry = 1.09: an oval close to a circle
+    W, H = 470, 420                                      # rx / ry = 1.12: an oval close to a circle
     cv = Canvas(W, H)
     cx, cy = W / 2, H / 2
     rx, ry = W * 0.44, H * 0.44
