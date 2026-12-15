@@ -13,6 +13,7 @@
 #include "platform/input.hpp"
 #include "platform/virtual_gamepad.hpp"
 #include "nue/input.h"
+#include "nue/window.h"
 #include "game_trace.hpp"
 #include "touch_controls.hpp"
 #include "touch_layout.hpp"
@@ -46,6 +47,19 @@ struct TouchHud::Impl {
     std::unique_ptr<platform::VirtualGamepad> pad;
     std::unique_ptr<platform::VirtualPadInput> pad_input;
     std::unique_ptr<GameTrace> trace;          // NFSU2_TOUCH_TRACE=1: the game's state in the log, once a frame
+
+    // The system's mouse pointer: hidden while the HUD is touch (menus included: a touch is still a click there, the pointer is not wanted),
+    // given back when the HUD becomes classic. The game shows it again with ShowCursor at times, so it is hidden again twice a second.
+    int pointer_hidden = -1;                   // -1 not decided yet
+    uint32_t pointer_frames = 0;
+    void keep_pointer() {
+        const bool hide = hud::current_hud_mode() == hud::HudMode::touch;
+        if (int(hide) == pointer_hidden && !(hide && ++pointer_frames >= 30)) return;
+        pointer_frames = 0;
+        if (int(hide) != pointer_hidden) say(hide ? "touch HUD: the mouse pointer is hidden" : "touch HUD: the mouse pointer is back");
+        pointer_hidden = int(hide);
+        nue_cursor_set_visible(hide ? NUE_FALSE : NUE_TRUE);
+    }
 
     // The agreed layout (platform-api): axes[0] steering, axes[5] gas (right trigger), axes[4] brake (left trigger; DirectInput puts the
     // triggers together on Z, right minus left, as Xbox pads do); buttons 0 handbrake, 1 nitro, 7 pause (Start). 2/3 (gears) and 6 (look back)
@@ -211,7 +225,9 @@ uint32_t TouchHud::gfx_flags() const {
 TouchHud::Overlay TouchHud::overlay() {
     hud::TouchOverlay* o = impl_->overlay.get();
     GameTrace* t = impl_->trace.get();
-    return [o, t](nue::d3d9::Device& device, uint32_t width, uint32_t height) {
+    Impl* m = impl_.get();
+    return [o, t, m](nue::d3d9::Device& device, uint32_t width, uint32_t height) {
+        m->keep_pointer();                      // the game's thread (the one that calls ShowCursor), once a frame
         if (t) t->frame();
         o->draw(device, width, height);
     };
