@@ -59,6 +59,8 @@ struct Win32LayerOptions {
     // render states listed in kOverlayRenderStates, sampler 0, texture stages 0 and 1, texture 0, the FVF / declaration, the shaders, stream 0 and the
     // viewport; the facade puts all of them back to what the game set afterwards. Called on the game's render thread.
     std::function<void(nue::d3d9::Device& device, uint32_t width, uint32_t height)> d3d9_overlay;
+    // The finest timer period the guest asks for through timeBeginPeriod, in microseconds, 0 when it asks for none: the host passes it on (NUE: nue_power_set_timer_resolution).
+    std::function<void(uint32_t microseconds)> timer_resolution;
     bool any() const { return time || text || process || sync || memory || files || dinput || loader || registry || traps || resources || user32 || system || d3d9; }
 };
 
