@@ -29,11 +29,35 @@ using enum ControlLabel;
 #define CONTROL_TABLE_BEGIN(layout, address) constexpr TableRow layout##_rows[] = {
 #define CONTROL_ROW(callout, ...) {callout, {__VA_ARGS__}},
 #define CONTROL_TABLE_END };
+#define CONTROL_HASHES_BEGIN(layout)
+#define CONTROL_HASH_ROW(callout, ...)
+#define CONTROL_HASHES_END
 #include "console_controls.inc"
 #undef CONTROL_TABLE_END
 #undef CONTROL_ROW
 #undef CONTROL_TABLE_BEGIN
+#undef CONTROL_HASHES_BEGIN
+#undef CONTROL_HASH_ROW
+#undef CONTROL_HASHES_END
+
+// The same tables as the language keys the game sets on the callouts.
+#define CONTROL_TABLE_BEGIN(layout, address)
+#define CONTROL_ROW(callout, ...)
+#define CONTROL_TABLE_END
+#define CONTROL_HASHES_BEGIN(layout) constexpr uint32_t layout##_keys[][kControlTypes] = {
+#define CONTROL_HASH_ROW(callout, ...) {__VA_ARGS__},
+#define CONTROL_HASHES_END };
+#include "console_controls.inc"
+#undef CONTROL_TABLE_END
+#undef CONTROL_ROW
+#undef CONTROL_TABLE_BEGIN
+#undef CONTROL_HASHES_BEGIN
+#undef CONTROL_HASH_ROW
+#undef CONTROL_HASHES_END
 }  // namespace tables
+
+static_assert(std::size(tables::playstation_keys) == kCallouts, "the PlayStation keys have one row per callout");
+static_assert(std::size(tables::xbox_keys) == kCallouts, "the Xbox keys have one row per callout");
 
 static_assert(std::size(tables::playstation_rows) == kCallouts, "the PlayStation table has one row per callout");
 static_assert(std::size(tables::xbox_rows) == kCallouts, "the Xbox table has one row per callout");
@@ -236,6 +260,11 @@ ControlLabel preset_label(PadLayout layout, int callout, int control_type) {
     if (callout < 1 || callout > kCallouts || control_type < 0 || control_type >= kControlTypes) return ControlLabel::not_used;
     const TableRow* rows = layout == PadLayout::playstation ? tables::playstation_rows : tables::xbox_rows;
     return rows[callout - 1].columns[control_type];
+}
+
+uint32_t preset_label_key(PadLayout layout, int callout, int control_type) {
+    if (callout < 1 || callout > kCallouts || control_type < 0 || control_type >= kControlTypes) return 0;
+    return (layout == PadLayout::playstation ? tables::playstation_keys : tables::xbox_keys)[callout - 1][control_type];
 }
 
 PadButton callout_button(PadLayout layout, int callout) {

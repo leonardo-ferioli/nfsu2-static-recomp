@@ -63,6 +63,8 @@ int shown_number(int control_type);
 
 // What a callout says for a control type, straight from the disc's table. `callout` 1..14, `control_type` 0..8.
 ControlLabel preset_label(PadLayout, int callout, int control_type);
+// The same callout as the language key the table holds (the text the game sets on CButton_<callout>), or 0 out of range.
+uint32_t preset_label_key(PadLayout, int callout, int control_type);
 
 const char* name(DriveAction);          // the key, e.g. "brake_reverse"
 const char* display_name(DriveAction);  // as the game writes it, e.g. "Brake / Reverse"

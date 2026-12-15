@@ -133,6 +133,19 @@ def main() -> int:
     _, report = build_hybrid(pc_bundle, console_bundle, "packs", None, "xbox", guest)
     check("sin constructor de texturas no se anade nada", report.packs_added, [])
 
+    # ---- a pack the hub makes (the pad drawings): built from the PC's own pack (its header copied) and placed after the console's
+    shells = []
+
+    def made(shell, base_mod):
+        shells.append((b"teclas PC" in shell, base_mod))
+        return b"mandos".ljust(64, b"\x00")
+
+    hybrid, report = build_hybrid(pc_bundle, console_bundle, "packs", fake_builder, "xbox", None, {"Global\\ConsolePads.tpk": made})
+    check("el pack del hub se anade", report.packs_added[-1], "GLOBAL\\CONSOLEPADS.TPK (del hub)")
+    check("parte del pack propio del PC y va alineado", shells, [(True, 0)])
+    packs_out = [(pos, pl) for cid, pos, pl in chunks(hybrid) if cid == 0xB3300000]
+    check("va el ultimo de los anadidos, alineado a 128", (packs_out[-1][1][:6], (packs_out[-1][0] + 8) % ALIGN), (b"mandos", 0))
+
     if FAILURES:
         print("FALLOS:")
         for failure in FAILURES:

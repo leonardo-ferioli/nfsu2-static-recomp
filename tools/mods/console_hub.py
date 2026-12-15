@@ -31,6 +31,15 @@ The hook runs only for a real token (the spacer and a text with no token jump pa
 swaps some icons by language, so the hook also reads the game's language: the variable its getter returns (FUN_004ff970,
 `mov eax, [0x7f70d0]; ret`), found as the call whose result goes straight to the language-name function (FUN_004ff640) and kept in
 the mod variable console_hub_language_global.
+
+The loading screen with the pad. The consoles show Loading_Controller.fng while a race loads: the pad drawing (object 0x922A39C4) and
+fourteen callouts, CButton_1..14, each with the action on that button for the player's control type (Xbox FUN_000f0490 -> FUN_000dc8b0,
+FUN_000c2490). The PC build carries that package too (GLOBALB, loaded at boot) but never shows it: it shows PC_Loading.fng, its keyboard
+legend, and names it by one string in every place (push, is-active, pop, which-is-up, its resources). So the console profiles swap the
+name: every instruction that holds the address of "PC_Loading.fng" reads it from the mod variable console_hub_loading_screen, which the
+module points at "Loading_Controller.fng"; with the PC profile it stays the original. What fills the screen is the module's, through the
+front end's own helpers, named here (fn_console_hub_*): is a package up, find an object or a text object of a package by name, show, hide,
+set a text's language key, set an object's texture. All are the PC twins of the Xbox helpers the console code uses, found by their bytes.
 """
 import json
 import sys
@@ -53,6 +62,23 @@ STATE3_TARGETS = (0x4C8C65, 0x4C8E9E)
 TOKEN_ICON = "8D 84 24 88 00 00 00 57 50 E8 ?? ?? ?? ?? 83 C4 08 6A 00 6A 01 50 E8"   # the add esp, 8 is 14 bytes in
 LANGUAGE_NAME = "8B 54 24 04 33 C0 B9 ?? ?? ?? ?? EB 03 8D 49 00 39 11 74 12"          # FUN_004ff640: language id -> name
 CALL_THEN_PUSH_THEN_CALL = "E8 ?? ?? ?? ?? 50 E8"
+
+
+LOADING_IS_UP_THEN_POP = "68 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 04 84 C0 74 0B 68 ?? ?? ?? ?? E8"   # FUN_004a9310, PC_Loading's pop
+HIDE = "8B 44 24 04 85 C0 74 3C 8B 0D ?? ?? ?? ?? 85 C9 75 06 F6 40 1C 01 75 07 81 48 1C 01 00 40 00"
+SHOW = "8B 44 24 04 85 C0 74 49 8B 0D ?? ?? ?? ?? 85 C9 75 06 F6 40 1C 01 74 0F 8B 48 1C 83 E1 FE 81 C9 00 00 40 00"
+# FUN_004a8480: find object (by package name), show it, find its text object, set the text's language key; on the object 0x3c44a2c.
+OBJECT_AND_TEXT = "8B 46 04 68 2C 4A C4 03 50 E8 ?? ?? ?? ?? 50 E8 ?? ?? ?? ?? 8B 4F 08 8B 46 04 83 C4 0C 51 68 2C 4A C4 03 50 E8 ?? ?? ?? ?? 83 C4 08 50 E8"
+PC_LOADING = b"PC_Loading.fng\0"
+
+
+def rdata_string(address):
+    """The NUL-terminated bytes at an address of the exported read-only data."""
+    data = (ROOT / "export/memory_783000.bin").read_bytes()
+    start = address - 0x783000
+    if not 0 <= start < len(data):
+        raise ValueError(f"{address:#x} is not in .rdata")
+    return data[start: data.index(b"\0", start) + 1]
 
 
 def call_target(site):
@@ -84,6 +110,30 @@ def build():
         s.hook(f"console_hub_engage_icon_{number}", site, mode="before")
     s.hook("console_hub_help_glyph", P.get(TOKEN_ICON, count=1) + 14, mode="before")
     s.var("console_hub_language_global", language_global())
+
+    # The loading screen: its name, and the front end's helpers.
+    def pushed(site):
+        return int.from_bytes(P.text()[site - P.TEXT_BASE + 1: site - P.TEXT_BASE + 5], "little")
+    # The same "is it up, then pop it" exists for other screens: the one is PC_Loading's, by the string both pushes name.
+    pops = [site for site in P.find_all(LOADING_IS_UP_THEN_POP)
+            if pushed(site) == pushed(site + 17) and rdata_string(pushed(site)) == PC_LOADING]
+    if len(pops) != 1:
+        raise ValueError(f"PC_Loading.fng's pop is not found once: {[hex(site) for site in pops]}")
+    pop = pops[0]
+    name = pushed(pop)
+    sites = P.find_all(" ".join(f"{b:02X}" for b in name.to_bytes(4, "little")))
+    for byte in sites:
+        s.address_operand(byte, "console_hub_loading_screen", "the loading screen's name")
+    s.named_address("fn_console_hub_screen_up", call_target(pop + 5))
+    s.named_address("fn_console_hub_hide", P.get(HIDE, count=1))
+    s.named_address("fn_console_hub_show", P.get(SHOW, count=1))
+    labels = P.get(OBJECT_AND_TEXT, count=1)
+    s.named_address("fn_console_hub_find_object", call_target(labels + 9))
+    if call_target(labels + 15) != P.get(SHOW, count=1):
+        raise ValueError("the object-and-text code does not show what it finds with the show helper")
+    s.named_address("fn_console_hub_find_text", call_target(labels + 36))
+    s.named_address("fn_console_hub_set_text_key", call_target(labels + 45))
+    s.named_address("fn_console_hub_set_texture", call_target(STATE3_TARGETS[0] + 11))
     return s
 
 
@@ -93,7 +143,8 @@ def main():
             "nops": s.nops, "hooks": s.hooks, "data": s.data, "retargets": s.retargets, "force_jumps": s.force_jumps}
     out = ROOT / "mods/console_hub_spec.json"
     out.write_text(json.dumps(spec, indent=1) + "\n")
-    print(f"{len(s.hooks)} hooks at {', '.join(hex(h['begin']) for h in s.hooks)}, language at {s.vars['console_hub_language_global']:#x} -> {out}")
+    print(f"{len(s.hooks)} hooks at {', '.join(hex(h['begin']) for h in s.hooks)}, language at {s.vars['console_hub_language_global']:#x}, "
+          f"loading screen name at {len(s.addresses)} sites, helpers {', '.join(f'{d['name']}={d['address']:#x}' for d in s.data)} -> {out}")
 
 
 if __name__ == "__main__":

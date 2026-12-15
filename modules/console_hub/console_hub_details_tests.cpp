@@ -1,5 +1,6 @@
 // The module's answers to the game's hooks, without the game: which d-pad the street HUD's engage widget shows per profile and configuration.
 #include "console_hub_details.hpp"
+#include "control_scheme.hpp"
 
 #include <cstdio>
 
@@ -77,6 +78,42 @@ int main() {
     check(help_glyph_now("JOY_EVENT_FENG_SELECT", 0) == hash("XBOX_A"), "mando de Xbox");
     check(help_glyph_now(nullptr, 0) == 0, "sin nombre");
     set_glyph_state(GlyphSet::pc);
+
+    // ---- the loading screen with the pad
+    check(callout_object(1) == 0xBAA4198Eu && callout_object(9) == 0xBAA41996u && callout_object(10) == 0x0F274B7Eu &&
+              callout_object(14) == 0x0F274B82u, "CButton_1..14 son los objetos de Loading_Controller.fng");
+    // The drawings, as the consoles' code picks them (and as the discs' DYNTEX names them).
+    check(loading_pad_texture(GlyphSet::playstation, 0, false) == hash("Loading_controller_ps2"), "PS2: su mando");
+    check(loading_pad_texture(GlyphSet::playstation, 0, true) == 0x42226734u + 0xADE9A3B1u, "PS2 con cruceta: las lineas alternativas");
+    check(loading_pad_texture(GlyphSet::xbox, 0, false) == 0x86736C80u, "Xbox: L/R");
+    check(loading_pad_texture(GlyphSet::xbox, kLanguageFrench, false) == 0x87E50855u, "Xbox frances: G/D");
+    check(loading_pad_texture(GlyphSet::xbox, kLanguageItalian, true) == 0x6FD5B8A1u + 0x52EC2711u, "Xbox italiano con cruceta");
+    check(loading_pad_texture(GlyphSet::xbox, kLanguageSwedish, true) == 0x78DF9356u + 0xC89E6971u, "Xbox sueco con cruceta");
+    check(loading_pad_texture(GlyphSet::xbox, 4, true) == 0x86736C80u + 0xF57D3631u, "Xbox otro idioma con cruceta");
+    check(loading_pad_texture(GlyphSet::pc, 0, false) == 0, "PC: se deja");
+    // The callouts: the table's keys; away from the open world the four free-roam actions say "Not Used".
+    check(loading_callout_key(GlyphSet::xbox, 12, 0, true) == preset_label_key(PadLayout::xbox, 12, 0), "la clave de la tabla");
+    {
+        int engage_callout = 0;
+        for (int n = 1; n <= 14; ++n) if (preset_label(PadLayout::playstation, n, 0) == ControlLabel::engage) engage_callout = n;
+        check(engage_callout == 3, "Engage en la llamada 3 de PS2, tipo 0");
+        check(loading_callout_key(GlyphSet::playstation, 3, 0, true) == 0xAB1032FAu, "en el mundo abierto dice Entrar en tienda");
+        check(loading_callout_key(GlyphSet::playstation, 3, 0, false) == kNotUsed, "fuera de el, No se usa");
+        check(loading_callout_key(GlyphSet::playstation, 12, 0, false) == preset_label_key(PadLayout::playstation, 12, 0), "acelerar no cambia");
+    }
+    check(loading_callout_key(GlyphSet::pc, 1, 0, true) == 0, "PC: nada");
+    // What the hook reads follows the pad and the control type.
+    set_glyph_state(GlyphSet::xbox);
+    set_detail_state(ConsolePlatform::xbox, 6);
+    {
+        const LoadingScreenContent now = loading_screen_now(kLanguageFrench, true);
+        check(now.pad_texture == 0xC2EBFCE6u, "Xbox, frances, cruceta: G/D alternativo");
+        check(now.callout_keys[2] == preset_label_key(PadLayout::xbox, 3, 6), "las llamadas del tipo en curso");
+    }
+    set_glyph_state(GlyphSet::pc);
+    check(loading_screen_now(0, true).pad_texture == 0x86736C80u + 0xF57D3631u, "iconos de PC forzados en la piel de Xbox: su dibujo (tipo 6, cruceta)");
+    set_detail_state(ConsolePlatform::pc, 0);
+    check(loading_screen_now(0, true).pad_texture == 0, "en el perfil PC no toca el dibujo");
 
     if (failures == 0) std::printf("console_hub_details: todo pasa\n");
     return failures == 0 ? 0 : 1;

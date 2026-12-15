@@ -1,6 +1,9 @@
 #include "console_hub_details.hpp"
 
 #include <atomic>
+#include <cstdio>
+
+#include "control_scheme.hpp"
 
 namespace nfsu2::consolehub {
 namespace {
@@ -69,6 +72,56 @@ uint32_t help_glyph(GlyphSet glyphs, std::string_view event, int language) {
 }
 
 void set_glyph_state(GlyphSet glyphs) { g_glyphs.store(glyphs, std::memory_order_release); }
+
+uint32_t loading_pad_texture(GlyphSet glyphs, int language, bool dpad_steering) {
+    // The consoles' own arithmetic: the alternate guide lines are the plain drawing's hash plus a constant.
+    switch (glyphs) {
+        case GlyphSet::playstation: return dpad_steering ? 0xF00C0AE5u : 0x42226734u;
+        case GlyphSet::xbox:
+            switch (language) {
+                case kLanguageFrench: return dpad_steering ? 0xC2EBFCE6u : 0x87E50855u;
+                case kLanguageItalian: return dpad_steering ? 0xC2C1DFB2u : 0x6FD5B8A1u;
+                case kLanguageSwedish: return dpad_steering ? 0x417DFCC7u : 0x78DF9356u;
+                default: return dpad_steering ? 0x7BF0A2B1u : 0x86736C80u;
+            }
+        case GlyphSet::pc: break;
+    }
+    return 0;
+}
+
+uint32_t callout_object(int callout) {
+    char name[16];
+    std::snprintf(name, sizeof name, "CButton_%d", callout);
+    uint32_t h = 0xFFFFFFFFu;
+    for (const char* p = name; *p; ++p) h = h * 33u + uint8_t(*p >= 'a' && *p <= 'z' ? *p - 32 : *p);
+    return h;
+}
+
+uint32_t loading_callout_key(GlyphSet glyphs, int callout, int control_type, bool open_world) {
+    if (glyphs == GlyphSet::pc) return 0;
+    const uint32_t key = preset_label_key(glyphs == GlyphSet::playstation ? PadLayout::playstation : PadLayout::xbox, callout, control_type);
+    if (!open_world) {
+        switch (key) {
+            case 0x70A30056u:   // Career Statistics
+            case 0x6026C91Fu:   // World Map
+            case 0x6EF09D0Du:   // Display SMS
+            case 0xAB1032FAu:   // Enter Shop / Challenge Opponent
+                return kNotUsed;
+            default: break;
+        }
+    }
+    return key;
+}
+
+LoadingScreenContent loading_screen_now(int language, bool open_world) {
+    LoadingScreenContent out;
+    GlyphSet glyphs = g_glyphs.load(std::memory_order_acquire);
+    if (glyphs == GlyphSet::pc) glyphs = glyphs_of(g_platform.load(std::memory_order_acquire));   // PC glyphs forced on a console skin
+    const int type = g_control_type.load(std::memory_order_relaxed);
+    out.pad_texture = loading_pad_texture(glyphs, language, steers_with_dpad(type));
+    for (int n = 1; n <= kLoadingCallouts; ++n) out.callout_keys[n - 1] = loading_callout_key(glyphs, n, type, open_world);
+    return out;
+}
 
 uint32_t help_glyph_now(const char* event, int language) {
     return event ? help_glyph(g_glyphs.load(std::memory_order_acquire), event, language) : 0;

@@ -86,6 +86,8 @@ def main() -> int:
         check("el .inc trae las dos tablas", inc.count("CONTROL_TABLE_BEGIN"), 2)
         check("una fila por flecha", inc.count("CONTROL_ROW("), 2 * ROWS)
         check("token del stick", "stick_accelerate_brake" in inc, True)
+        check("y las claves de idioma, una fila por flecha", inc.count("CONTROL_HASH_ROW("), 2 * ROWS)
+        check("la clave de una fila", found[0].hashes[13][0] in TEXTS and TEXTS[found[0].hashes[13][0]].startswith("Up: Accelerate"), True)
 
     if FAILURES:
         print("FALLOS:")

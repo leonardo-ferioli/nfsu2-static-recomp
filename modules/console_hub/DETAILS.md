@@ -69,6 +69,33 @@ Xbox `FUN_000dc8b0` sets the texture of object 0x922A39C4 of `Loading_Controller
 The PC's executable does not name object 0x922A39C4 at all, so its loading screens do not show the pad; reproducing this one means showing
 `Loading_Controller.fng` where the console does, not just changing a value. `FUN_000d0450` does the same choice for the Controls screen.
 
+How the consoles run it (Xbox, the screen's class: constructor `FUN_000f0490`, vtable 0x3509e4):
+
+1. `FUN_000c2570` hides the drawing, the fourteen callouts `CButton_1..14` (their objects are the hashes of those names) and a tip
+   (0xBE813131);
+2. `FUN_000dc8b0` picks the drawing (above), sets it on 0x922A39C4 and asks DYNTEX for it (`FUN_000ad580`, with a callback);
+3. when it has loaded, `FUN_000c2490` sets each callout's language key, `FUN_001196b0(control type, callout, port, open world)` =
+   `table[0x3a2fa0 + type * 4 + callout * 0x24]`, except that away from the free roam (game mode 1) Enter Shop / Challenge, World Map, Career
+   Statistics and Display SMS become "Not Used" (0xF8B4303B); a 0 key hides the callout; then it shows the drawing.
+
+Which screen: `FUN_000dd350` pushes `Loading_Controller.fng` for a race's loading (`Loading.fng`, no pad, in game mode 8 and in mode 1 with a
+flag); `FUN_000dd300` pushes `Loading.fng` at boot; `FUN_000c3110` pops both, `FUN_000c3150` / `FUN_000c3190` ask which is up.
+
+The PC build carries and loads `Loading_Controller.fng` (GLOBALB; the user's feng_packages.log lists it in memory) and never shows it: it
+shows `PC_Loading.fng`, its keyboard legend, and names it by one string everywhere (18 instructions: push, is-up, pop, which-is-up, its
+resources). How the hub does it (tools/mods/console_hub.py, mods_console_hub.cpp):
+
+- with a console profile, every one of those 18 instructions reads the name from a mod variable that points at "Loading_Controller.fng";
+- each frame, when that screen has just come up, the module fills it as the console does, through the PC's own twins of the console
+  helpers: is a package up (0x52cf60), find an object / a text object of a package by name (0x5379c0 / 0x537a10), hide / show (0x50ca00 /
+  0x50ca50), set a text's language key (0x50c900), set an object's texture (0x50c990). The drawing and the callouts follow the pad in hand
+  (its glyphs) and the control type; the language swaps the Xbox drawing's letters;
+- the drawings are DYNTEX textures, which the game streams only for what its own code asks; the hub builds them into a pack of its own,
+  resident in GLOBALB (`Global\ConsolePads.tpk`: the twenty drawings of the disc, pads by language and guide lines, and wheels).
+
+Not done yet: the boot uses the same screen (the consoles show `Loading.fng` there); away from the free roam the callouts keep their free-roam
+texts (the PC's game mode variable is not read); the tip stays hidden, as the console's constructor leaves it.
+
 ### The help bars' button icons
 
 What the user sees: "Ⓐ Select Car  Ⓨ Help" on the Xbox, "✕ Install  □ Test N2O Purge  ○ Help" on the PlayStation 2.

@@ -49,4 +49,30 @@ void set_glyph_state(GlyphSet);
 // help_glyph for the glyphs in force: the function handed to install_console_hub_details.
 uint32_t help_glyph_now(const char* event, int language);
 
+// ---- the loading screen with the pad (Loading_Controller.fng), as the consoles fill it (Xbox FUN_000f0490 -> FUN_000c2570,
+// FUN_000dc8b0, FUN_000c2490; DETAILS.md)
+constexpr const char* kLoadingControllerScreen = "Loading_Controller.fng";
+constexpr uint32_t kLoadingPadObject = 0x922A39C4;   // the drawing
+constexpr uint32_t kLoadingTipObject = 0xBE813131;   // a tip the consoles hide on this screen
+constexpr uint32_t kNotUsed = 0xF8B4303B;            // "Not Used"
+constexpr int kLoadingCallouts = 14;
+
+// The pad drawing (a DYNTEX texture, also in the hub's resident pack) for the pad's glyphs: the PlayStation 2's, or the Xbox's by
+// language (French G/D, Italian S/D, Swedish V/H, else L/R); each with the alternate guide lines when steering with the d-pad. 0 for the
+// PC's glyphs: the screen keeps what it has.
+uint32_t loading_pad_texture(GlyphSet, int language, bool dpad_steering);
+// The object of callout `n` (1..14): the hash of "CButton_<n>".
+uint32_t callout_object(int callout);
+// The language key callout `n` shows (Xbox FUN_001196b0): the table's for the glyphs' drawing and the control type, except that away from
+// the open world (the career's free roam) the four that only mean something there (Enter Shop / Challenge, World Map, Career Statistics,
+// Display SMS) say "Not Used". 0 hides the callout.
+uint32_t loading_callout_key(GlyphSet, int callout, int control_type, bool open_world);
+
+// What the screen shows now, for the glyphs (the skin's when the PC's are forced) and the control type in force: the function handed to install_console_hub_details.
+struct LoadingScreenContent {
+    uint32_t pad_texture = 0;                    // 0: leave the drawing alone
+    uint32_t callout_keys[kLoadingCallouts] = {};   // 0: hide that callout
+};
+LoadingScreenContent loading_screen_now(int language, bool open_world);
+
 }  // namespace nfsu2::consolehub

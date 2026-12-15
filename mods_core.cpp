@@ -149,6 +149,11 @@ void before_reset(Cpu&) { for (auto& handler : events().before_reset) handler();
 void before_end_scene(Cpu&) { for (auto& handler : events().end_scene) handler(); }
 }  // namespace
 
+void ensure_frame_events() {
+    const int index = mod_hook_index("main_loop");
+    if (index >= 0 && !mod_hook_table[index]) install_hook("main_loop", main_loop);
+}
+
 void install_core(const WidescreenSettings&) {
     install_hook("main_loop", main_loop);
     install_hook("delta_time", delta_time);

@@ -645,7 +645,23 @@ int run(int argc, char** argv) {
             namespace ch = nfsu2::consolehub;
             console_pads = std::make_unique<ch::LivePads>(config.console_hub, *services.input, say);
             say(std::string("console hub: icons ") + ch::name(console_pads->glyphs()) + ", scheme " + std::string(console_pads->scheme().key));
-            say(install_console_hub_details({ch::engage_dpad_now, ch::help_glyph_now}));
+            nfsu2raw::ConsoleHubAnswers answers{ch::engage_dpad_now, ch::help_glyph_now};
+            if (config.console_hub.profile != ch::ConsolePlatform::pc) {
+                answers.loading_screen = ch::kLoadingControllerScreen;
+                answers.fill_loading_screen = [](int language, nfsu2raw::LoadingScreenFill& out) {
+                    // Away from the free roam the consoles mark four callouts "Not Used"; which mode the PC is in is not read yet, so the
+                    // callouts keep their free-roam meaning.
+                    const ch::LoadingScreenContent content = ch::loading_screen_now(language, true);
+                    if (!content.pad_texture) return false;   // the PC's glyphs: the console screen has nothing of the PC's to show
+                    out.image_object = ch::kLoadingPadObject;
+                    out.image_texture = content.pad_texture;
+                    out.hide[0] = ch::kLoadingTipObject;
+                    for (int n = 1; n <= ch::kLoadingCallouts; ++n) out.texts[n - 1] = {ch::callout_object(n), content.callout_keys[n - 1]};
+                    out.text_count = ch::kLoadingCallouts;
+                    return true;
+                };
+            }
+            say(install_console_hub_details(answers));
         }
 
         const fs::path trace = config.trace ? config.log_dir / "native_trace.log" : fs::path();

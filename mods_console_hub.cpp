@@ -1,6 +1,8 @@
 #include "mods_console_hub.hpp"
 #include "mods_internal.hpp"
 
+#include <iterator>
+
 namespace nfsu2raw {
 namespace {
 using namespace mods;
@@ -12,6 +14,10 @@ constexpr uint32_t kTokenLength = 128;              // the token function's own 
 
 ConsoleHubAnswers g_answers;
 uint32_t g_language_global = 0;                     // the game's language id (FUN_004ff970), from the spec
+uint32_t g_loading_name = 0;                        // the console loading screen's name, as a guest string
+bool g_loading_filled = false;                      // filled since it last came up
+
+int game_language() { return g_language_global ? i32_at(g_language_global) : 0; }
 
 // Before `call 0x50c990` (set an object's texture) at the three sites of tools/mods/console_hub.py: esi is the widget, byte [esi] its
 // state, [esp] the icon object and [esp+4] the texture about to be set. Only the phone in state 3 is replaced: the third site runs for
@@ -33,9 +39,47 @@ void help_glyph(Cpu& c) {
     uint32_t length = 0;
     while (length < kTokenLength && (event[length] = char(u8_at(name + length))) != 0) ++length;
     event[length] = 0;
-    const int language = g_language_global ? i32_at(g_language_global) : 0;
-    const uint32_t icon = g_answers.help_glyph(event, language);
+    const uint32_t icon = g_answers.help_glyph(event, game_language());
     if (icon) set_reg(c, EAX, icon);
+}
+
+// Each frame: when the console's loading screen has just come up, fill it as the console code does. The PC build pushes, checks and pops
+// it under its own name's every use (tools/mods/console_hub.py swaps the name), so nothing here pushes or pops anything.
+uint32_t find_object(uint32_t object) { return call_function("fn_console_hub_find_object", 0, 0, {g_loading_name, object}); }
+void hide(uint32_t object) { if (object) call_function("fn_console_hub_hide", 0, 0, {object}); }
+void show(uint32_t object) { if (object) call_function("fn_console_hub_show", 0, 0, {object}); }
+
+void loading_screen_frame() {
+    const bool up = (call_function("fn_console_hub_screen_up", 0, 0, {g_loading_name}) & 0xff) != 0;
+    if (!up) {
+        g_loading_filled = false;
+        return;
+    }
+    if (g_loading_filled) return;
+    g_loading_filled = true;
+    LoadingScreenFill fill;
+    if (!g_answers.fill_loading_screen(game_language(), fill)) return;
+    for (uint32_t object : fill.hide) {
+        if (object) hide(find_object(object));
+    }
+    for (int i = 0; i < fill.text_count && i < int(std::size(fill.texts)); ++i) {
+        const LoadingScreenFill::Text& text = fill.texts[i];
+        const uint32_t object = find_object(text.object);
+        if (!text.key) {
+            hide(object);
+            continue;
+        }
+        const uint32_t string = call_function("fn_console_hub_find_text", 0, 0, {g_loading_name, text.object});
+        if (string) call_function("fn_console_hub_set_text_key", 0, 0, {string, text.key});
+        show(object);
+    }
+    if (fill.image_texture) {
+        const uint32_t image = find_object(fill.image_object);
+        if (image) {
+            call_function("fn_console_hub_set_texture", 0, 0, {image, fill.image_texture});
+            show(image);
+        }
+    }
 }
 }  // namespace
 
@@ -46,10 +90,18 @@ std::string install_console_hub_details(const ConsoleHubAnswers& answers) {
         for (const char* name : {"console_hub_engage_icon_1", "console_hub_engage_icon_2", "console_hub_engage_icon_3"}) install_hook(name, engage_icon);
         done += "the street HUD's engage widget shows the console's d-pad";
     }
+    g_language_global = get_var("console_hub_language_global");
     if (answers.help_glyph) {
-        g_language_global = get_var("console_hub_language_global");
         install_hook("console_hub_help_glyph", help_glyph);
         done += std::string(done.empty() ? "" : "; ") + "the texts' button tokens draw the console's icons";
+    }
+    if (answers.loading_screen && answers.fill_loading_screen) {
+        static const std::string name = answers.loading_screen;   // the 32-bit host hands the guest this very string: keep it alive
+        g_loading_name = guest_text(name);
+        set_var("console_hub_loading_screen", g_loading_name);    // every use of PC_Loading.fng's name now names the console's screen
+        ensure_frame_events();
+        events().process.push_back(loading_screen_frame);
+        done += std::string(done.empty() ? "" : "; ") + "loading screens are " + name + ", filled for the pad in hand";
     }
     return "console hub: " + (done.empty() ? std::string("no game details hooked") : done);
 }

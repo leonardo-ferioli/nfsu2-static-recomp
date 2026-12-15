@@ -79,6 +79,7 @@ float aspect_ratio();
 
 // ---- modules (each installs its hooks/overrides when its option is on) ---------------------------------------------------------------------------
 void install_core(const WidescreenSettings&);        // main loop, delta time, device events
+void ensure_frame_events();                         // events().process runs each frame even with the widescreen fix off
 void install_resolution(const WidescreenSettings&);  // resolution list, options entry, label, saved value, window placement
 void install_rendering(const WidescreenSettings&);   // HUD, FOV, rain, video quad, cutscene bars, radar, mirrors
 void install_frontend_scale(const WidescreenSettings&);

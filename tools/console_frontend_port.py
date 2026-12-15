@@ -147,12 +147,42 @@ def packs_of(data: bytes) -> dict[str, bytes]:
 PackBuilder = Callable[[bytes | None, bytes, str, int], bytes]
 
 
+PADS_PATH = "Global\\ConsolePads.tpk"           # the hub's own resident pack: the consoles' pad drawings, out of DYNTEX
+PAD_DRAWING_PREFIXES = ("LOADING_CONTROLLER", "01_WHEEL", "02_WHEEL", "03_WHEEL", "04_WHEEL", "05_WHEEL", "06_GTFORCE_WHEEL")
+
+
+def pad_drawings_pack(console_dyntex: bytes, platform: str, shell: bytes, base_mod: int) -> bytes:
+    """A pack in the PC's format with the pad drawings of a console's DYNTEX (the loading screen's and the Controls screen's: each
+    console's pad, by language and with the alternate guide lines, and the wheels), to be resident in GLOBALB. The game streams DYNTEX
+    only for what its own code asks; the PC asks for none of these, so the hub keeps them in a pack of its own, named and hashed
+    (by its path, as every pack is) so it is no other. `shell` is any PC pack payload: its header is copied and renamed."""
+    from console_tpk import PACK_HEADER, find_packs, name_hash, read_pack
+    from console_tpk_pc import build_pack, raw_textures, to_pc
+    start, end = find_packs(console_dyntex)[0]
+    names = {t.hash: t.tpk_name.upper() for t in read_pack(console_dyntex, start, end, platform)[1]}
+    wanted = [raw for raw in raw_textures(console_dyntex, start, end)
+              if names.get(raw.key, "").startswith(PAD_DRAWING_PREFIXES)]
+    if not wanted:
+        raise PortError("el DYNTEX de consola no tiene dibujos de mando")
+    renamed = bytearray(shell)
+    at = renamed.find(struct.pack("<I", PACK_HEADER))
+    if at < 0:
+        raise PortError("el pack de muestra no tiene cabecera")
+    header = at + 8
+    path = PADS_PATH.encode()
+    renamed[header + 0x20: header + 0x60] = path.ljust(0x40, b"\0")
+    struct.pack_into("<I", renamed, header + 0x60, name_hash(PADS_PATH))
+    return build_pack(bytes(renamed), [to_pc(raw, platform) for raw in wanted], base_mod)
+
+
 def build_hybrid(pc: bytes, console: bytes, bundle: str = "", pack_builder: PackBuilder | None = None,
-                 platform: str = "", guest_packs: dict[str, tuple[bytes, str]] | None = None) -> tuple[bytes, Report]:
+                 platform: str = "", guest_packs: dict[str, tuple[bytes, str]] | None = None,
+                 resident_packs: dict[str, Callable[[bytes, int], bytes]] | None = None) -> tuple[bytes, Report]:
     """The PC bundle with its screens replaced by the console's and, given a pack builder, its texture packs by the console's
     textures in the PC's format. Both bundles are taken unpacked. `guest_packs` are packs of another console's same bundle, by path,
     each with its platform: added like the console's own platform packs (the other console's button icons, for a pad of that console
-    on this console's screens), unless the PC or this console has a pack of that path."""
+    on this console's screens), unless the PC or this console has a pack of that path. `resident_packs` are packs the hub makes, by
+    path: each is built from a PC pack (its header copied) and the position it goes to, and goes after the console's own."""
     report = Report(bundle, pc_size=len(pc))
     console_screens = screens_of(console)
     console_packs = packs_of(console) if pack_builder else {}
@@ -198,9 +228,13 @@ def build_hybrid(pc: bytes, console: bytes, bundle: str = "", pack_builder: Pack
                 report.packs_kept.append(path or "?")
         append(chunk_id, payload, want)
         if chunk_id == TEXTURE_PACK and pack_builder is not None and path == insert_after:
-            for only, payload, its_platform in console_only:
-                append(TEXTURE_PACK, pack_builder(None, payload, its_platform, 0), 0)   # a new chunk: its payload starts 128-aligned
+            pc_own = payload
+            for only, its_payload, its_platform in console_only:
+                append(TEXTURE_PACK, pack_builder(None, its_payload, its_platform, 0), 0)   # a new chunk: its payload starts 128-aligned
                 report.packs_added.append(only if its_platform == platform else f"{only} ({its_platform})")
+            for path_made, make in (resident_packs or {}).items():
+                append(TEXTURE_PACK, make(pc_own, 0), 0)
+                report.packs_added.append(f"{path_made.upper()} (del hub)")
     report.left_out = sorted(set(console_screens) - used)
     report.out_size = len(out)
     return bytes(out), report
@@ -279,9 +313,16 @@ def main(argv: list[str] | None = None) -> int:
             if guest_path is not None:
                 with open(guest_path, "rb") as handle:
                     guest_packs = {path: (payload, args.glifos_de[1]) for path, payload in packs_of(unpack_if_needed(handle.read())).items()}
+        resident = {}
+        if pack_builder is not None and relative.upper().startswith("GLOBAL/GLOBALB."):
+            dyntex_path = find(args.console, "GLOBAL/DYNTEX.BIN")
+            if dyntex_path is not None:
+                with open(dyntex_path, "rb") as handle:
+                    dyntex = handle.read()
+                resident[PADS_PATH] = lambda shell, base_mod: pad_drawings_pack(dyntex, platform, shell, base_mod)
         try:
             hybrid, report = build_hybrid(unpack_if_needed(pc_packed), unpack_if_needed(console_packed), relative, pack_builder, platform,
-                                          guest_packs)
+                                          guest_packs, resident)
         except PortError as exc:
             print(f"  {relative}: no se puede construir: {exc}", file=sys.stderr)
             return 2
