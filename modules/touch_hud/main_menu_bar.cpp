@@ -1,5 +1,6 @@
 #include "main_menu_bar.hpp"
 
+#include <cstdio>
 #include <cstring>
 #include <string>
 
@@ -68,6 +69,50 @@ int main_menu_bar_step(const GuestReader& read) {
     if (from_middle > kSelectedHalfWidth) return 1;
     if (from_middle < -kSelectedHalfWidth) return -1;
     return 0;
+}
+
+std::string describe_main_menu_bar(const GuestReader& read) {
+    char buf[160];
+    std::string out = "screens:";
+    const auto head = read.u32(kFEngPackageManager + 4);
+    if (head && *head) {
+        auto link = read.u32(*head);
+        for (int count = 0; link && *link != 0 && *link != *head && count < kFEngMaxPackages; ++count) {
+            const uint32_t node = *link - 4;
+            link = read.u32(*link);
+            const auto package = read.u32(node + kFEngNodePackageOffset);
+            const auto screen = read.u32(node + kFEngNodeScreenOffset);
+            if (!screen || *screen == 0) continue;
+            const auto vtable = read.u32(*screen);
+            const auto handler = vtable ? read.u32(*vtable + 4) : std::nullopt;
+            const auto lit_object = read.u32(*screen + 0x54);
+            std::snprintf(buf, sizeof buf, " | %s screen %08x vtable %08x [+4] %08x, +0x54 %08x, regions:",
+                          package && *package ? package_name(read, *package).c_str() : "?", *screen, vtable ? *vtable : 0u, handler ? *handler : 0u,
+                          lit_object ? *lit_object : 0u);
+            out += buf;
+            const uint32_t end = *screen + kScreenRegionsOffset;
+            auto r = read.u32(end);
+            int n = 0;
+            for (; r && *r != 0 && *r != end && n < 12; ++n) {
+                const uint32_t region = *r - kRegionNextOffset;
+                const auto lit = read.u8(region + kRegionLitOffset);
+                const auto enabled = read.u8(region + kRegionEnabledOffset);
+                const auto flags = read.u32(region + kRegionFlagsOffset);
+                std::snprintf(buf, sizeof buf, " [lit %d on %d flags %x]", lit ? int(*lit) : -1, enabled ? int(*enabled) : -1, flags ? *flags : 0xffffffffu);
+                out += buf;
+                r = read.u32(region + kRegionNextOffset);
+            }
+            out += !r ? " (unreadable)" : *r == end ? " (end)" : " (...)";
+        }
+    }
+    const auto x = read.u32(kMouseX);
+    const auto y = read.u32(kMouseX + 4);
+    const auto middle_bits = read.u32(kInterfaceMiddleX);
+    float middle = 0;
+    if (middle_bits) std::memcpy(&middle, &*middle_bits, 4);
+    std::snprintf(buf, sizeof buf, "; pointer %d,%d, middle %.1f", x ? int32_t(*x) : -1, y ? int32_t(*y) : -1, middle);
+    out += buf;
+    return out;
 }
 
 }  // namespace nfsu2::touchhud

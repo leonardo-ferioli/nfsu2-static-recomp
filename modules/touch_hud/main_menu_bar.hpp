@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 
 #include "race_hud.hpp"
 
@@ -36,5 +37,8 @@ MainMenuBar main_menu_bar(const GuestReader& read);
 // After the pointer went to a finger: -1 one step left, +1 one step right, 0 the game's own click (not the main menu, a region lit, or a finger
 // on the selected icon).
 int main_menu_bar_step(const GuestReader& read);
+
+// NFSU2_TOUCH_TRACE: what the above reads (each package's screen; the main menu's regions: lit, enabled, flags; the pointer and the middle).
+std::string describe_main_menu_bar(const GuestReader& read);
 
 }  // namespace nfsu2::touchhud

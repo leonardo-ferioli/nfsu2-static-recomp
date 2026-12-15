@@ -252,6 +252,7 @@ struct TouchHud::Impl {
         switch (click.poll(now_ns())) {
         case TapClick::Step::press:
             // The main menu's bar: a finger on an icon beside the selected one (the game lit nothing under it) is a step toward it.
+            if (trace) say("touch tap: " + describe_main_menu_bar(live_guest_reader()));
             if (const int step = main_menu_bar_step(live_guest_reader()); step != 0) {
                 pulse(step < 0 ? 29 : 30);
                 if (trace) say(std::string("touch tap: the main menu's bar, one step ") + (step < 0 ? "left" : "right"));
