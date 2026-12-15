@@ -4,6 +4,7 @@
 #include "guest_memory.hpp"
 #include "mods_win32.hpp"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <string>
@@ -17,6 +18,10 @@ struct MouseData { int delta_x = 0, delta_y = 0, wheel = 0; } g_mouse;
 struct StickData { int raw_x = 0, raw_y = 0; float x = 0.0f, y = 0.0f; } g_right_stick;
 bool g_hide_cursor_for_mouse_look = false;
 bool g_last_input_was_pad = false;
+// Touch mode (set by the touch HUD module, off by default: keyboard, mouse and gamepads work as before). While on, the game draws no menu
+// cursor, and the touch controls' virtual pad does not make the menus show gamepad texts ("(A) Continue"): a real gamepad turns the HUD
+// classic, which turns touch mode off.
+std::atomic<bool> g_touch_mode{false};
 WidescreenSettings g_settings;
 
 using SteadyClock = std::chrono::steady_clock;
@@ -114,7 +119,7 @@ void update_cursor_hiding() { g_hide_cursor_for_mouse_look = (SteadyClock::now()
 
 // The cursor-handling routine does nothing while the mouse looks around.
 void cursor_function(Cpu& c) {
-    if (!g_hide_cursor_for_mouse_look) set_reg(c, EAX, call_original("cursor_function", 0, 0, {argument(c, 0), argument(c, 1)}));
+    if (!g_hide_cursor_for_mouse_look && !g_touch_mode.load()) set_reg(c, EAX, call_original("cursor_function", 0, 0, {argument(c, 0), argument(c, 1)}));
 }
 
 // ---- input states ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -141,7 +146,7 @@ void joy_state(Cpu& c) {
     for (int i = 0; i < 32 && !input; ++i) input = (state->rgbButtons[i] & 0x80) != 0;
     if (!input)
         input = std::abs(state->lX) > left || std::abs(state->lY) > left || std::abs(state->lRx) > right || std::abs(state->lRy) > right || state->lZ != 0 || state->lRz != 0;
-    if (input) g_last_input_was_pad = true;
+    if (input && !g_touch_mode.load()) g_last_input_was_pad = true;
 }
 
 void mouse_state(Cpu& c) {
@@ -272,4 +277,10 @@ void install_input(const WidescreenSettings& settings) {
         events().process.push_back(update_cursor_hiding);
     }
 }
+// The touch HUD module's switch (declared there): see g_touch_mode. Turning it on also forgets a gamepad seen before.
+void set_touch_mode(bool on) {
+    g_touch_mode = on;
+    if (on) g_last_input_was_pad = false;
+}
+
 }  // namespace nfsu2raw::mods

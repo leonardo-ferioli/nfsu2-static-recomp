@@ -23,7 +23,10 @@
 #include "hud_lab_glue.hpp"
 #endif
 
-namespace nfsu2raw::mods { bool fe_in_race(); }   // mods_frontend.cpp: a race or free roam is on screen (the race HUD is drawn)
+namespace nfsu2raw::mods {
+bool fe_in_race();                 // mods_frontend.cpp: a race or free roam is on screen (the race HUD is drawn)
+void set_touch_mode(bool on);      // mods_input.cpp: no menu cursor drawn by the game, and no gamepad texts for the touch controls' pad
+}
 
 namespace nfsu2::touchhud {
 namespace fs = std::filesystem;
@@ -214,6 +217,7 @@ struct TouchHud::Impl {
                      : "touch HUD: the mouse pointer is back; touches are the mouse again");
             // With the touch HUD no touch is a system mouse: GameMouseInput makes menu taps clicks for the game itself.
             nue_touch_set_mouse_emulation(hide ? NUE_FALSE : NUE_TRUE);
+            nfsu2raw::mods::set_touch_mode(hide);
         }
         pointer_hidden = int(hide);
         nue_cursor_set_visible(hide ? NUE_FALSE : NUE_TRUE);
