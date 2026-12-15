@@ -1,6 +1,8 @@
 #include "mods_detail.hpp"
 #include "mods_internal.hpp"
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <initializer_list>
 #include <string>
@@ -56,6 +58,59 @@ void lookahead_frame() {
     f32_at(second + 0x10) = vy;
     u8_at(second + 0x14) = 1;
 }
+
+// ---- streamer trace (NFSU2_STREAM_TRACE=1) ------------------------------------------------------------------------------------------------
+// Once a second on stderr: what held the streamer's state machine (0x5e6a70) in the frames of that second, and whether the car's own section
+// was active. Layout (docs: loader-pipeline-re notes): section records at [0x88eb00], count +0x4, 0x50 bytes each, +0x8 id (word),
+// +0xc status (1 to load, 2 reading, 3 loaded, 4 active); phase +0x168 (0..6), outstanding reads +0x20, pool lent +0x6a8, skip this frame
+// +0x294 (byte), the car loader's busy flag [0x8a329c]; the car's section is slot 0's +0x16 (word); active queued files [0x8650f4].
+struct StreamStats {
+    uint64_t frames = 0, car_busy = 0, lent = 0, skip = 0, idle = 0, issue = 0, wait_reads = 0, reserve = 0, car_not_active = 0, activated = 0;
+    int last_car_section = -1, last_status = 0, worst_status = 4;
+    std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
+};
+StreamStats g_stream;
+uint32_t g_prev_active = 0;
+
+void stream_trace_frame() {
+    StreamStats& st = g_stream;
+    if (!u8_at(kSlot0 + 0x14)) return;                                // not in a race
+    ++st.frames;
+    const int32_t phase = i32_at(kStreamer + 0x168), outstanding = i32_at(kStreamer + 0x20);
+    const uint32_t records = u32_at(kStreamer), count = u32_at(kStreamer + 4);
+    const int car_section = int(*nfsu2::guest::ptr<int16_t>(kSlot0 + 0x16));
+    int car_status = 0;
+    uint32_t by_status[5] = {}, pending_load = 0;
+    for (uint32_t i = 0; records && i < count && i < 4096; ++i) {
+        const uint32_t r = records + i * 0x50;
+        const uint32_t status = u32_at(r + 0xc);
+        if (status < 5) ++by_status[status];
+        if (status == 1) ++pending_load;
+        if (int(*nfsu2::guest::ptr<uint16_t>(r + 8)) == car_section) car_status = int(status);
+    }
+    if (u8_at(kStreamer + 0x294)) ++st.skip;
+    else if (phase == 0) ++st.idle;
+    else if (i32_at(kStreamer + 0x6a8) > 0) ++st.lent;
+    else if (i32_at(0x8a329c) != 0) ++st.car_busy;
+    else if (phase == 2 || phase == 4 || phase == 6) ++st.issue;
+    else if (outstanding > 0) ++st.wait_reads;
+    else if (pending_load) ++st.reserve;                             // phase 1/3/5, no read out, sections to load: the pool reservation failed
+    if (car_status != 4) ++st.car_not_active;
+    if (car_status < st.worst_status) st.worst_status = car_status;
+    if (by_status[4] > g_prev_active) st.activated += by_status[4] - g_prev_active;
+    g_prev_active = by_status[4];
+    st.last_car_section = car_section; st.last_status = car_status;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - st.since < std::chrono::seconds(1)) return;
+    std::fprintf(stderr, "stream trace: %llu frames: held by skip %llu, idle(phase 0) %llu, pool lent %llu, car loader busy %llu, issuing %llu, waiting reads %llu, "
+                 "pool reservation failed %llu; car section %d status %d (worst %d, not active in %llu frames); sections to load %u reading %u loaded %u active %u "
+                 "(+%llu); outstanding %d, phase %d, queued files active %u\n",
+                 (unsigned long long)st.frames, (unsigned long long)st.skip, (unsigned long long)st.idle, (unsigned long long)st.lent,
+                 (unsigned long long)st.car_busy, (unsigned long long)st.issue, (unsigned long long)st.wait_reads, (unsigned long long)st.reserve,
+                 st.last_car_section, st.last_status, st.worst_status, (unsigned long long)st.car_not_active, by_status[1], by_status[2], by_status[3], by_status[4],
+                 (unsigned long long)st.activated, outstanding, phase, u32_at(0x8650f4));
+    st = StreamStats{};
+}
 }  // namespace
 
 std::string install_detail(const DetailSettings& settings) {
@@ -87,6 +142,11 @@ std::string install_detail(const DetailSettings& settings) {
             std::snprintf(text, sizeof text, ", streamer look-ahead %.1f s", double(g_lookahead));
             report += text;
         }
+    }
+    if (const char* trace = std::getenv("NFSU2_STREAM_TRACE"); trace && *trace && *trace != '0') {
+        static bool traced = false;
+        if (!traced) { events().process.push_back(stream_trace_frame); traced = true; }
+        report += ", streamer trace on (NFSU2_STREAM_TRACE)";
     }
     return report;
 }
