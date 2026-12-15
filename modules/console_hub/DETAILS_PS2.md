@@ -178,6 +178,29 @@ So the PC already has the whole path; only its records differ. The hook is the v
 retries with context 0x79 when the pad's own context has no record, and with no pad plugged in, it takes the context from the bytes at
 0x513790; the PC function does neither.
 
+Which context the front end is in (contexts are decimal in this document and in `ps2_glyph_table.py`):
+
+- The pad is the first one plugged in.
+- The kind is that pad's controller type (`0x568470[port]`). The wanted context is the port's current one,
+  `*(0x517608 + port * 0x1c8 + 0x1c4)` (`0x2e51d0`; set by `0x2e51b0`, which the Control Type and Steer With options call with
+  `list[configuration type]`).
+- `0x2e5280` keeps the wanted context if the kind's list holds it, and otherwise takes the list's first. The lists are at 0x5212a0
+  (7 × 0x14 bytes):
+
+| kind | contexts |
+| --- | --- |
+| 0x41 (digital pad) | 10–13 |
+| 0x53 | 20–23 |
+| 0x73 (DualShock) | 20–23 |
+| 0x79 (DualShock 2) | 30–38 |
+| 0x23 | 40 |
+| 0x16 | 50–53 |
+| 0x15 | 60–63 |
+
+So with a DualShock 2 the help bar is drawn in context 30 + Control Type. Before any is set, the context is 30. In context 34 (Control
+Type 4), `FENG_PAD_RIGHT_ALTERNATE` shows `PS2_LEFTANALOG`; elsewhere it shows `PS2_RIGHTANALOG`. Nothing in this path reads the language:
+unlike the Xbox's, the PS2's glyphs do not change with it.
+
 The whole table, driving contexts included, is printed by `python tools/ps2_glyph_table.py <SLES_527.25>` (or `--csv`). Eight glyph
 hashes the in-race and wheel records use are in no pack of any of the three discs; their names were found by hashing candidates, so
 nothing draws them: `PS2_LEFTANALOGUP` 0x10D05B35, `PS2_LEFTANALOGUPDOWN` 0x6B6B930D, `PS2_LEFTANALOGLEFTRIGHT` 0xEE3BF919,
