@@ -131,17 +131,17 @@ const REF_W = 1200, REF_H = 800;
 // The touch controls as the game has them by default (touch_layout.cpp, movement_touch_elements): art from hud_aaa/ (tools/gen_touch_hud_art.py).
 const centred = (id, image, cx, cy, w, h, share) => ({id, image, x: cx - w / 2, y: cy - h / 2, w, h, pad: h / 2 * (1 / share - 1), opacity: 1});
 const chH = 56 / 0.70, chW = chH * 240 / 288, gasH = 170, gasW = gasH * (0.80 * 224) / (0.88 * 368), brakeH = 72, brakeW = brakeH * (0.84 * 272) / (0.80 * 256);
-const gasX = 1200 - 250, gasY = 800 - 130, arcR = 145;
+const gasX = 1200 - 262, gasY = 800 - 111, arcR = 150;
 const arc = (id, image, deg, w, h, share) => centred(id, image, gasX + arcR * Math.cos(deg * Math.PI / 180), gasY - arcR * Math.sin(deg * Math.PI / 180), w, h, share);
 const defaults = () => [
   centred('steer_left_pad', 'hud_aaa/steer_pad_left_rest.png', 112, 690, 168, 150, 0.88),
   centred('steer_right_pad', 'hud_aaa/steer_pad_right_rest.png', 262, 690, 168, 150, 0.88),
   {id: 'steer_left', image: 'hud_aaa/steer_left_rest.png', x: 88 - chW / 2, y: 690 - chH / 2, w: chW, h: chH, pad: 0, opacity: 1},
   {id: 'steer_right', image: 'hud_aaa/steer_right_rest.png', x: 286 - chW / 2, y: 690 - chH / 2, w: chW, h: chH, pad: 0, opacity: 1},
-  arc('brake', 'hud_aaa/brake_rest.png', -35, brakeW, brakeH, 0.80),
+  arc('brake', 'hud_aaa/brake_rest.png', 0, brakeW, brakeH, 0.80),
   centred('gas', 'hud_aaa/gas_rest.png', gasX, gasY, gasW, gasH, 0.88),
-  arc('handbrake', 'hud_aaa/handbrake_rest.png', 210, 76, 76, 0.80),
-  arc('nitro', 'hud_aaa/nitro_rest.png', 165, 64, 64, 0.80),
+  arc('handbrake', 'hud_aaa/handbrake_rest.png', 180, 76, 76, 0.80),
+  arc('nitro', 'hud_aaa/nitro_rest.png', 135, 64, 64, 0.80),
   centred('pause', 'hud_aaa/pause_rest.png', 1200 - 52, 146, 52, 52, 0.80),
 ];
 let els = defaults();          // touch controls (reference units)

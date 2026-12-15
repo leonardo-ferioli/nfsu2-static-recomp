@@ -41,7 +41,7 @@ std::vector<TouchElement> movement_touch_elements() {
     // Shares of each picture its shape fills: pads 0.84, chevrons 0.70 (height), gas 0.88 (height), brake 0.80, round buttons 0.80.
     const float chevron_h = 56.0f / 0.70f, chevron_w = chevron_h * 240.0f / 288.0f;
     const float gas_h = 170, gas_w = gas_h * (0.80f * 224.0f) / (0.88f * 368.0f), brake_h = 72, brake_w = brake_h * (0.84f * 272.0f) / (0.80f * 256.0f);
-    const float gas_x = 1200 - 250, gas_y = 800 - 130, arc_r = 145;
+    const float gas_x = 1200 - 262, gas_y = 800 - 111, arc_r = 150;
     auto arc = [&](const char* id, const char* image, float degrees, float w, float h, float share) {
         const float a = degrees * 3.14159265f / 180.0f;
         return centred(id, image, gas_x + arc_r * std::cos(a), gas_y - arc_r * std::sin(a), w, h, share);
@@ -53,14 +53,15 @@ std::vector<TouchElement> movement_touch_elements() {
         centred("steer_right_pad", "hud_aaa/steer_pad_right_rest.png", 262, 690, 168, 150, 0.88f),
         {"steer_left", "hud_aaa/steer_left_rest.png", 88 - 0.5f * chevron_w, 690 - 0.5f * chevron_h, chevron_w, chevron_h, 0, 1},
         {"steer_right", "hud_aaa/steer_right_rest.png", 286 - 0.5f * chevron_w, 690 - 0.5f * chevron_h, chevron_w, chevron_h, 0, 1},
-        // Right-hand controls: the gas large (170 tall) under the speedometer, its top 18 units below it (the speedometer, moved up by the
-        // lab, ends 233 above the bottom and 292 from the right), shifted left so that it sticks out past the speedometer's left edge; the
-        // others close around it on an arc of radius 145, as the reference video arranges its controls around its main one: the nitro to
-        // the left (165 degrees), the handbrake under it (210), the brake down and to the right (-35).
-        arc("brake", "hud_aaa/brake_rest.png", -35, brake_w, brake_h, 0.80f),
+        // Right-hand controls, as the user arranged them in the editor and then made symmetric: the gas large (170 tall) under the
+        // speedometer (which, moved up by the lab, ends 233 above the bottom and 292 from the right), sticking out past its left edge; the
+        // others on a circle of radius 150 around it, as the reference video arranges its controls around its main one: the brake and the
+        // handbrake mirrored on either side at the gas's height (0 and 180 degrees), the nitro halfway between the handbrake and the top
+        // (135 degrees).
+        arc("brake", "hud_aaa/brake_rest.png", 0, brake_w, brake_h, 0.80f),
         centred("gas", "hud_aaa/gas_rest.png", gas_x, gas_y, gas_w, gas_h, 0.88f),
-        arc("handbrake", "hud_aaa/handbrake_rest.png", 210, 76, 76, 0.80f),
-        arc("nitro", "hud_aaa/nitro_rest.png", 165, 64, 64, 0.80f),
+        arc("handbrake", "hud_aaa/handbrake_rest.png", 180, 76, 76, 0.80f),
+        arc("nitro", "hud_aaa/nitro_rest.png", 135, 64, 64, 0.80f),
         centred("pause", "hud_aaa/pause_rest.png", 1200 - 52, 146, 52, 52, 0.80f),
     };
 }
