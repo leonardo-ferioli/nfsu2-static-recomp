@@ -81,6 +81,27 @@ int main() {
     for (const auto& e : elements) if (e.id == "gas") { const ScreenRect r = nfsu2::hud::place_touch_element(e, 2400, 1080); gx2 = 0.5f * (r.x0 + r.x1); gy2 = 0.5f * (r.y0 + r.y1); }
     check(phone.finger_down(1, gx2, gy2) && phone.output().gas == 1.0f, "20:9 phone: the gas where it is drawn");
 
+    // The game's own HUD: the phone slid up / right (events / messages), the map tapped.
+    {
+        TouchControls g;
+        g.set_layout(elements, 1200, 800);
+        float phx, phy, mx, my;
+        check(centre("phone", phx, phy) && centre("map", mx, my), "the built-in layout has the phone and the map");
+        check(g.finger_down(20, phx, phy) && g.output() == PadOutput{}, "a finger on the phone does nothing until it slides");
+        check(!g.finger_motion(20, phx + 5, phy - 5) && g.output().phone == 0, "a small move is no slide");
+        check(g.finger_motion(20, phx + 3, phy - 40) && g.output().phone == kPhoneUp, "slid up: the phone's up (events)");
+        check(!g.finger_motion(20, phx + 60, phy - 40) && g.output().phone == kPhoneUp, "decided once: moving on does not change it");
+        check(g.finger_up(20) && g.output().phone == 0, "let go when the finger lifts");
+        g.finger_down(21, phx, phy);
+        check(g.finger_motion(21, phx + 40, phy + 2) && g.output().phone == kPhoneRight, "slid right: the phone's right (messages)");
+        g.finger_up(21);
+        g.finger_down(22, phx, phy);
+        check(!g.finger_motion(22, phx - 50, phy + 50) && g.output().phone == 0, "down or left: nothing");
+        check(!g.finger_up(22), "and lifting it changes nothing");
+        check(g.finger_down(23, mx, my) && g.output().map, "a finger on the map presses it");
+        check(g.finger_up(23) && !g.output().map, "and lets go when it lifts (a tap)");
+    }
+
     if (failures == 0) std::printf("PASS touch_controls\n");
     return failures == 0 ? 0 : 1;
 }

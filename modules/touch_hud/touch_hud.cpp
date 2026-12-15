@@ -49,7 +49,7 @@ struct TouchHud::Impl {
 
     // The agreed layout (platform-api): axes[0] steering, axes[5] gas (right trigger), axes[4] brake (left trigger; DirectInput puts the
     // triggers together on Z, right minus left, as Xbox pads do); buttons 0 handbrake, 1 nitro, 7 pause (Start). 2/3 (gears) and 6 (look back)
-    // are kept for controls not on screen yet. Which ones NFSU2 reads has to be seen in the game (NFSU2_DINPUT_TRACE=1).
+    // are kept for controls not on screen yet; the phone slid is the d-pad (up / right), the map tapped is button 6 (Back). Which ones NFSU2 reads has to be seen in the game (NFSU2_DINPUT_TRACE=1).
     static void to_pad(platform::VirtualGamepad& p, const PadOutput& o) {
         const auto axis = [](float v) { return int16_t(v < -1 ? -32768 : v > 1 ? 32767 : v < 0 ? v * 32768.0f : v * 32767.0f); };
         p.set_axis(0, axis(o.steer));
@@ -58,6 +58,8 @@ struct TouchHud::Impl {
         p.set_button(0, o.handbrake);
         p.set_button(1, o.nitro);
         p.set_button(7, o.pause);
+        p.set_hat(0, o.phone);                // the phone slid up / right: the d-pad's up / right (events / text messages)
+        p.set_button(6, o.map);               // the map tapped: Back (provisional, like the rest: NFSU2_DINPUT_TRACE will tell)
     }
 
     // The touch side: the fingers on the controls (input thread) and the overlay's view of them (render thread).

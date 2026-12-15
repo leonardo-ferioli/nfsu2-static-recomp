@@ -47,10 +47,13 @@ int main() {
     const TouchElement* nitro = find(els, "nitro");
     const TouchElement* handbrake = find(els, "handbrake");
     const TouchElement* pause = find(els, "pause");
-    check(lpad && rpad && left && right && brake && gas && nitro && handbrake && pause && els.size() == 9,
-          "steering discs and chevrons, pedals, nitro, handbrake, pause");
+    const TouchElement* phone = find(els, "phone");
+    const TouchElement* map = find(els, "map");
+    check(lpad && rpad && left && right && brake && gas && nitro && handbrake && pause && phone && map && els.size() == 11,
+          "steering discs and chevrons, pedals, nitro, handbrake, pause, the phone and map areas");
+    check(phone && map && phone->image == "@none" && map->image == "@none", "the phone and the map are invisible touch areas");
     if (!(lpad && rpad && left && right && brake && gas && nitro && handbrake && pause)) return 1;
-    for (const auto& e : els) check(e.image.rfind("hud_aaa/", 0) == 0 && e.image.size() > 12 && e.image.compare(e.image.size() - 9, 9, "_rest.png") == 0,
+    for (const auto& e : els) check(e.image == "@none" || e.image.rfind("hud_aaa/", 0) == 0 && e.image.size() > 12 && e.image.compare(e.image.size() - 9, 9, "_rest.png") == 0,
                                     "every control uses its rest picture from hud_aaa/");
     // The layout the user made in the editor (see touch_layout.cpp): steering at the bottom left, the right-hand cluster around the gas.
     const auto centre_x = [](const ScreenRect& q) { return 0.5f * (q.x0 + q.x1); };
