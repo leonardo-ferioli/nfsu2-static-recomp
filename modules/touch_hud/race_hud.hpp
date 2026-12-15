@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace nfsu2::touchhud {
 
@@ -33,6 +34,10 @@ struct GuestReader {
 
 // Walks the package list and returns the race HUD loaded, or none (no list, a broken link, no race HUD package).
 RaceHud active_race_hud(const GuestReader& read);
+
+// Every package in the list, in list order: (package address, name; "" for a slot without a named package). For the diagnostic trace.
+struct LoadedPackage { uint32_t address; std::string name; };
+std::vector<LoadedPackage> loaded_packages(const GuestReader& read);
 
 // The name of a package (at most `max` characters), empty when it cannot be read or does not carry the package tag.
 std::string package_name(const GuestReader& read, uint32_t package);

@@ -13,6 +13,7 @@
 #include "platform/input.hpp"
 #include "platform/virtual_gamepad.hpp"
 #include "nue/input.h"
+#include "game_trace.hpp"
 #include "touch_controls.hpp"
 #include "touch_layout.hpp"
 #include "touch_overlay.hpp"
@@ -44,6 +45,7 @@ struct TouchHud::Impl {
     // turn the menus' button pictures into a gamepad's).
     std::unique_ptr<platform::VirtualGamepad> pad;
     std::unique_ptr<platform::VirtualPadInput> pad_input;
+    std::unique_ptr<GameTrace> trace;          // NFSU2_TOUCH_TRACE=1: the game's state in the log, once a frame
 
     // The agreed layout (platform-api): axes[0] steering, axes[5] gas (right trigger), axes[4] brake (left trigger; DirectInput puts the
     // triggers together on Z, right minus left, as Xbox pads do); buttons 0 handbrake, 1 nitro, 7 pause (Start). 2/3 (gears) and 6 (look back)
@@ -150,6 +152,10 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
         return true;
     }, m.say);
     m.overlay->watch_layout(layout_file);   // edits to touch_layout.ini and to the art show at once
+    if (touch_trace_requested()) {
+        m.trace = std::make_unique<GameTrace>(m.say);
+        m.say("touch HUD: NFSU2_TOUCH_TRACE on: the game's state goes to this log when it changes");
+    }
     // The fingers act on the controls as they are drawn: same layout, same screen size. While the controls are on screen a touch is a finger on them,
     // not the left mouse button NUE makes of it for the menus (nue_touch_set_mouse_emulation; NUE cannot keep it for some fingers only).
     m.overlay->set_touch_side(
@@ -198,7 +204,11 @@ uint32_t TouchHud::gfx_flags() const {
 
 TouchHud::Overlay TouchHud::overlay() {
     hud::TouchOverlay* o = impl_->overlay.get();
-    return [o](nue::d3d9::Device& device, uint32_t width, uint32_t height) { o->draw(device, width, height); };
+    GameTrace* t = impl_->trace.get();
+    return [o, t](nue::d3d9::Device& device, uint32_t width, uint32_t height) {
+        if (t) t->frame();
+        o->draw(device, width, height);
+    };
 }
 
 std::string TouchHud::install(nue_gfx gfx) {

@@ -42,6 +42,20 @@ std::string package_name(const GuestReader& read, uint32_t package) {
     return out;
 }
 
+std::vector<LoadedPackage> loaded_packages(const GuestReader& read) {
+    std::vector<LoadedPackage> out;
+    const auto head = read.u32(kFEngPackageManager + 4);
+    if (!head || *head == 0) return out;
+    auto link = read.u32(*head);
+    for (int count = 0; link && *link != 0 && *link != *head && count < kFEngMaxPackages; ++count) {
+        const auto package = read.u32(*link - 4 + kFEngNodePackageOffset);
+        const uint32_t p = package ? *package : 0;
+        out.push_back({p, p ? package_name(read, p) : std::string()});
+        link = read.u32(*link);
+    }
+    return out;
+}
+
 RaceHud active_race_hud(const GuestReader& read) {
     const auto head = read.u32(kFEngPackageManager + 4);
     if (!head || *head == 0) return RaceHud::none;

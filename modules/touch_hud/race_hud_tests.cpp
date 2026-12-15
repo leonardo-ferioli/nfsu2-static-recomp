@@ -77,6 +77,9 @@ int main() {
         FakeMemory m;
         build_list(m, {"PC_Loading.fng", "DiscError.fng", "", "ScreenPrintf.fng", "HUD_Drag.fng", "Chyron_IG.fng"});
         check(active_race_hud(m.reader()) == RaceHud::drag, "drag race: HUD_Drag found in the list");
+        const auto all = loaded_packages(m.reader());
+        check(all.size() == 6 && all[0].name == "PC_Loading.fng" && all[2].address == 0 && all[2].name.empty() && all[4].name == "HUD_Drag.fng",
+              "every package listed in order, unnamed slots included");
     }
     {
         FakeMemory m;
