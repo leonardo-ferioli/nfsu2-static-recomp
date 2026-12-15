@@ -7,11 +7,15 @@
 //    the options screen shows, so they are evidence, not invention.
 //  - The buttons of each pad are the hardware's: a PlayStation 2 pad has Cross, Circle, Square, Triangle, L1, L2, R1, R2, L3, R3, Start, Select and
 //    the d-pad; an Xbox pad has A, B, X, Y, Black, White, the two triggers, the two stick presses, Start, Back and the d-pad.
-//  - The preset mappings are NOT taken from the discs. The console builds carry no text naming a preset (the language files of both discs hold no
-//    "configuration 1/2/3" or anything like it), so the schemes are hardwired in each console executable, which is MIPS on the PlayStation 2 and a
-//    different build on the Xbox; neither is translated here. The tables below are therefore the port's own defaults, written to match how the
-//    console versions play, and they are meant to be corrected against the real thing. `source` on each preset says which it is, and the options
-//    screen is free to show that.
+//  - The console preset mappings are NOT taken from the discs. The console builds carry no text naming a preset (the language files of both discs
+//    hold no "configuration 1/2/3" or anything like it), so the schemes are hardwired in each console executable, which is MIPS on the PlayStation 2
+//    and a different build on the Xbox; neither is translated yet (XBOX_CONTROLS.md says how far the Xbox one has got). The console tables below
+//    are therefore the port's own defaults, meant to be corrected against the real thing.
+//  - The PC scheme IS the game's own: the default the PC executable gives an unknown pad with eight buttons or more (SPEED2.EXE, 0x5c11a0),
+//    read by static analysis of the translated code. Two limits: it was never checked with a pad in hand, and it names DirectInput buttons by
+//    number, so which physical button is "button 1" depends on the pad's driver. It also leaves Pause, Engage, the world map and the phone on no
+//    button at all, which is the game's own gap and is kept, not filled in.
+//  `source` on each scheme says which of these it is, and the options screen is free to show that.
 //
 // The pad drawing is real and comes from the user's own discs: every build references one texture, Loading_controller_ps2.tga, and each platform's
 // texture pack holds its own image under that name, which is why switching profile switches the drawing.
@@ -47,6 +51,9 @@ enum class PadButton : uint8_t {
     start, select_back,
     dpad_up, dpad_down, dpad_left, dpad_right,
     left_stick, right_stick,            // the sticks themselves, for steering and looking
+    // A DirectInput button by its number, counted from 1 as Windows shows it (the game's own b0 is button_1). Where it sits on the pad is the
+    // driver's business, so it has no face position; the PC executable's own scheme is written in these.
+    button_1, button_2, button_3, button_4, button_5, button_6, button_7, button_8, button_9, button_10,
 };
 
 // What that button is called on a given pad: "Cross" or "A", "L1" or "White", "Select" or "Back".
@@ -60,6 +67,7 @@ struct ActionBinding {
 // Where a preset's mapping comes from, so nothing here passes itself off as extracted from a disc.
 enum class SchemeSource : uint8_t {
     port_default,   // this port's own table, written to match the console version; to be confirmed against the real game
+    pc_executable,  // the PC game's own default, read statically out of SPEED2.EXE; never checked with a pad in hand
     from_disc,      // read out of the user's own disc
     user,           // the user changed it
 };

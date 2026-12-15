@@ -56,6 +56,31 @@ const std::vector<ActionBinding>& xbox_default() {
     return bindings;
 }
 
+// The PC game's own default for an unknown pad with eight buttons or more: SPEED2.EXE, function 0x5c11a0, read statically out of the translated
+// code (nfsu2-joystick-mapping.md, section 4, marked as read in code). The numbers are DirectInput buttons; the game's b0 is button_1 here.
+// What it does NOT bind is kept unbound on purpose, because that is what the game does: Pause, Engage, World Map and SMS sit on no button for an
+// unknown pad with six buttons or more. Buttons 9 and 10 hold the hydraulics, which this module has no action for.
+// Two parts are inferred rather than read, and are said so: accept on button 1 (the front end puts action 31 there, whose meaning is not
+// verified) and accelerating on the negative side of the combined Rz axis (the digital buttons below are the read part).
+const std::vector<ActionBinding>& pc_executable_default() {
+    static const std::vector<ActionBinding> bindings = {
+        {DriveAction::brake_reverse, PadButton::button_1},      // b0
+        {DriveAction::accelerate, PadButton::button_2},         // b1
+        {DriveAction::look_back, PadButton::button_3},          // b2
+        {DriveAction::camera, PadButton::button_4},             // b3
+        {DriveAction::nitrous, PadButton::button_5},            // b4
+        {DriveAction::handbrake, PadButton::button_6},          // b5
+        {DriveAction::shift_down, PadButton::button_7},         // b6
+        {DriveAction::shift_up, PadButton::button_8},           // b7
+        {DriveAction::steer_left, PadButton::dpad_left},        // POV left (and the X axis)
+        {DriveAction::steer_right, PadButton::dpad_right},      // POV right (and the X axis)
+        {DriveAction::accept, PadButton::button_1},             // front end: b0 -> action 31 [inferred meaning]
+        {DriveAction::back, PadButton::button_2},               // front end: b1 -> action 34, back / Esc
+        // pause: no button. The game gives none to an unknown pad.
+    };
+    return bindings;
+}
+
 struct ActionName {
     DriveAction action;
     const char* key;
@@ -105,6 +130,17 @@ constexpr ButtonLabels kButtonLabels[] = {
     {PadButton::dpad_right, "D-Pad Right", "D-Pad Right"},
     {PadButton::left_stick, "Left Stick", "Left Stick"},
     {PadButton::right_stick, "Right Stick", "Right Stick"},
+    // A numbered DirectInput button reads the same on any pad: its place on the pad is the driver's, not the game's.
+    {PadButton::button_1, "Button 1", "Button 1"},
+    {PadButton::button_2, "Button 2", "Button 2"},
+    {PadButton::button_3, "Button 3", "Button 3"},
+    {PadButton::button_4, "Button 4", "Button 4"},
+    {PadButton::button_5, "Button 5", "Button 5"},
+    {PadButton::button_6, "Button 6", "Button 6"},
+    {PadButton::button_7, "Button 7", "Button 7"},
+    {PadButton::button_8, "Button 8", "Button 8"},
+    {PadButton::button_9, "Button 9", "Button 9"},
+    {PadButton::button_10, "Button 10", "Button 10"},
     {PadButton::none, "-", "-"},
 };
 
@@ -134,6 +170,7 @@ const char* button_label(PadButton button, GlyphSet glyphs) {
 
 const char* name(SchemeSource source) {
     switch (source) {
+        case SchemeSource::pc_executable: return "del exe de PC (estatico, sin probar con mando)";
         case SchemeSource::from_disc: return "del disco";
         case SchemeSource::user: return "del usuario";
         case SchemeSource::port_default: break;
@@ -152,8 +189,8 @@ const std::vector<ControlScheme>& control_schemes() {
     static const std::vector<ControlScheme> schemes = {
         ControlScheme{"ps2_default", "PlayStation 2", ConsolePlatform::ps2, SchemeSource::port_default, kPadImage, ps2_default()},
         ControlScheme{"xbox_default", "Xbox", ConsolePlatform::xbox, SchemeSource::port_default, kPadImage, xbox_default()},
-        // The PC build drives a pad with the same layout its own options screen shows.
-        ControlScheme{"pc_pad", "PC", ConsolePlatform::pc, SchemeSource::port_default, kPadImage, xbox_default()},
+        // The PC game's own default, not a guess: see pc_executable_default().
+        ControlScheme{"pc_exe", "PC", ConsolePlatform::pc, SchemeSource::pc_executable, kPadImage, pc_executable_default()},
     };
     return schemes;
 }
@@ -185,7 +222,7 @@ const ControlScheme* scheme_for_pad(PadFamily family, ConsolePlatform profile) {
         case ConsolePlatform::xbox: return find_scheme("xbox_default");
         case ConsolePlatform::pc: break;
     }
-    return find_scheme("pc_pad");
+    return find_scheme("pc_exe");
 }
 
 SchemeChooser::SchemeChooser(ConsolePlatform profile, PadFamily family) : profile_(profile), family_(family) {
