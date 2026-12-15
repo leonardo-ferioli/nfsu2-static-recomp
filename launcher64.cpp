@@ -636,12 +636,12 @@ int run(int argc, char** argv) {
         // The end-of-frame wait (mods_pacing.hpp): NUE's precise sleep (an OS sleep for most of it, then a short spin) instead of the game's loop on
         // QueryPerformanceCounter, which keeps a core busy for the whole wait.
         say(install_frame_wait(config.frame_wait_sleep ? +[](int64_t ns) { nue_sleep_ns(ns, NUE_SLEEP_PRECISE); } : nullptr));
-        // The console hub module: the details the console's code picks (DETAILS.md), answered for the profile in force. The configuration type
-        // starts at 1, the console's own default. The texts' button icons follow the glyphs ([console_hub] glyphs): the pad's when automatic,
+        // The console hub module: the details the console's code picks (DETAILS.md), answered for the profile in force. The control type
+        // (control_scheme.hpp) starts at 0, what the consoles start on. The texts' button icons follow the glyphs ([console_hub] glyphs): the pad's when automatic,
         // which until a pad is seen are the profile's own.
         if (config.console_hub.enabled) {
             namespace ch = nfsu2::consolehub;
-            ch::set_detail_state(config.console_hub.profile, 1);
+            ch::set_detail_state(config.console_hub.profile, 0);
             const ch::GlyphChooser glyphs(config.console_hub.glyphs, ch::glyphs_of(config.console_hub.profile));
             ch::set_glyph_state(glyphs.glyphs());
             say(install_console_hub_details({ch::engage_dpad_now, ch::help_glyph_now}));

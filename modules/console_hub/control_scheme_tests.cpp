@@ -109,12 +109,26 @@ int main() {
         check(one.button_for(DriveAction::steer_left) == PadButton::left_stick, "Xbox 1: stick izquierdo gira");
         check(one.button_for(DriveAction::engage) == PadButton::dpad_up, "Xbox 1: cruceta arriba tienda/desafio");
     }
+    // The control type: 0-3 steer with the stick, 5-8 with the d-pad, 4 is shared (DETAILS_PS2.md, the PlayStation 2's Controls code).
+    for (int t = 0; t <= 4; ++t) check(!steers_with_dpad(t), "0-4 giran con el stick");
+    for (int t = 5; t <= 8; ++t) check(steers_with_dpad(t), "5-8 giran con la cruceta");
+    check(!steers_with_dpad(9) && !steers_with_dpad(-1), "fuera de rango no es cruceta");
+    check(shown_number(0) == 1 && shown_number(3) == 4 && shown_number(5) == 1 && shown_number(8) == 4, "cada mitad se ve como 1-4");
+    check(shown_number(4) == 5 && shown_number(9) == 0, "el 4 se ve como 5; fuera de rango, 0");
+    // The d-pad half of the table moves the left-hand callouts by one: Steer goes to callout 3, where the alternate drawing points at the
+    // d-pad, and the d-pad's own actions move down to the callouts that drawing points at the left stick.
+    for (int t = 0; t < 4; ++t) {
+        check(preset_label(PadLayout::playstation, 7, t) == ControlLabel::steer, "stick: girar en la llamada 7");
+        check(preset_label(PadLayout::playstation, 3, t + kFirstDpadType) == ControlLabel::steer, "cruceta: girar en la llamada 3");
+        check(preset_label(PadLayout::playstation, 3, t) == preset_label(PadLayout::playstation, 4, t + kFirstDpadType), "Engage baja una llamada");
+    }
     // White changes camera in every Xbox configuration: it is what tells the Xbox table apart.
-    for (int c = 1; c <= kConfigurations; ++c) {
+    for (int c = 0; c < kControlTypes; ++c) {
         check(preset_label(PadLayout::xbox, 12, c) == ControlLabel::camera, "Blanco = camara en todas las configuraciones de Xbox");
         check(preset_label(PadLayout::playstation, 14, c) == ControlLabel::stick_accelerate_brake, "stick derecho de PS2 en todas");
     }
-    check(preset_label(PadLayout::xbox, 0, 1) == ControlLabel::not_used && preset_label(PadLayout::xbox, 1, 6) == ControlLabel::not_used,
+    check(preset_label(PadLayout::xbox, 0, 0) == ControlLabel::not_used && preset_label(PadLayout::xbox, 1, kControlTypes) == ControlLabel::not_used
+              && preset_label(PadLayout::xbox, 1, -1) == ControlLabel::not_used,
           "fuera de rango no lee la tabla");
     check(callout_button(PadLayout::xbox, 11) == PadButton::shoulder_right && callout_button(PadLayout::playstation, 1) == PadButton::trigger_left,
           "las flechas de los dibujos");
@@ -138,7 +152,8 @@ int main() {
             check(s.button_for(DriveAction::pause) == PadButton::none, "el juego no da pausa a un mando desconocido");
         } else {
             check(s.source == SchemeSource::from_disc, "los de consola se declaran del disco");
-            check(s.configuration >= 1 && s.configuration <= kConfigurations, "cada esquema de consola es una configuracion 1-5");
+            check(s.control_type >= 0 && s.control_type < kSchemeTypes, "cada esquema de consola es un tipo 0-4");
+            check(!steers_with_dpad(s.control_type), "los esquemas son de la mitad del stick");
         }
     }
     check(schemes_for(ConsolePlatform::ps2).size() == 5, "cinco configuraciones de PS2");

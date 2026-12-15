@@ -36,7 +36,7 @@ Xbox, `FUN_000e09c0` (and `FUN_000c5970`, its twin), a state machine on the widg
 | state | Xbox | PC (`FUN_004c8b80`, jump table at 0x4c8db4) |
 | --- | --- | --- |
 | 2 | `ENGAGE_PHONE_ICON`, animations Pulse / pulse / Blink | the same (0x4c8bad) |
-| 3 | **`3RDPERSON_DPAD_XBOX`** (0x718741F7), or **`3RDPERSON_DPAD_XBOX_LEFT`** (0xEA84017E) when the player's configuration type is 5 or more | **`ENGAGE_PHONE_ICON`** (0x6FFF0767): `PUSH 0x6fff0767` at **0x4c8c6a**, then `CALL 0x50c990` (set an object's texture) |
+| 3 | **`3RDPERSON_DPAD_XBOX`** (0x718741F7), or **`3RDPERSON_DPAD_XBOX_LEFT`** (0xEA84017E) when the player's control type is 5 or more (steering with the d-pad) | **`ENGAGE_PHONE_ICON`** (0x6FFF0767): `PUSH 0x6fff0767` at **0x4c8c6a**, then `CALL 0x50c990` (set an object's texture) |
 | 4 | goes to 3 | goes to 3 (0x4c8b9a) |
 | 6 | `ENGAGE_CINGULAR_ICON`, animation static | the same (0x4c8d10) |
 
@@ -50,7 +50,7 @@ state 2 of the three widgets, and the other two belong to a small function that 
 | `PUSH 0x6fff0767` at 0x4c8ea3 | `FUN_004c8dd0`, 0x4c9010 | 3 | `FUN_000e0bc0` |
 | `PUSH 0x6fff0767` at 0x4abb13 | `FUN_004abaf0`, 0x4abe34 | 2 and 3 share it: replace only when the widget's first byte is 3 | `FUN_000c5970` |
 
-The value: `3RDPERSON_DPAD_XBOX` (0x718741F7) while the configuration type is below 5, `3RDPERSON_DPAD_XBOX_LEFT` (0xEA84017E) from 5 up
+The value: `3RDPERSON_DPAD_XBOX` (0x718741F7) while the control type (0–8, control_scheme.hpp) is below 5, `3RDPERSON_DPAD_XBOX_LEFT` (0xEA84017E) from 5 up
 (Xbox reads it from the player's settings, `DAT_00406d2c + player * 40`; on the PC the module's own scheme holds it). The
 PlayStation 2 one is, by its textures' names, `3rdperson_DPAD_PS2` / `3RDPERSON_DPAD_PS2_LEFT`; its code is MIPS and is not read yet
 (MIPS builds a 32-bit constant from two halves, so searching for the hash as one word finds nothing).

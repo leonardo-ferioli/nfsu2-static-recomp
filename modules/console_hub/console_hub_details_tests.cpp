@@ -13,13 +13,15 @@ void check(bool ok, const char* what) {
 }  // namespace
 
 int main() {
-    // The Xbox code: the cross below configuration type 5, the _LEFT one from 5 up.
-    for (int configuration = 1; configuration <= 4; ++configuration) {
-        check(engage_dpad_texture(ConsolePlatform::xbox, configuration) == kDpadXbox, "Xbox 1-4: la cruz");
+    // The consoles' code: the cross for control types 0-4 (steering with the stick, and the shared 4), the _LEFT one for 5-8 (the d-pad).
+    for (int type = 0; type <= 4; ++type) {
+        check(engage_dpad_texture(ConsolePlatform::xbox, type) == kDpadXbox, "Xbox 0-4: la cruz");
+        check(engage_dpad_texture(ConsolePlatform::ps2, type) == kDpadPs2, "PS2 0-4: la suya");
     }
-    check(engage_dpad_texture(ConsolePlatform::xbox, 5) == kDpadXboxLeft, "Xbox 5: la de la izquierda");
-    check(engage_dpad_texture(ConsolePlatform::ps2, 1) == kDpadPs2, "PS2 1: la suya");
-    check(engage_dpad_texture(ConsolePlatform::ps2, 5) == kDpadPs2Left, "PS2 5: la suya de la izquierda");
+    for (int type = 5; type <= 8; ++type) {
+        check(engage_dpad_texture(ConsolePlatform::xbox, type) == kDpadXboxLeft, "Xbox 5-8: la de la izquierda");
+        check(engage_dpad_texture(ConsolePlatform::ps2, type) == kDpadPs2Left, "PS2 5-8: la suya de la izquierda");
+    }
     // The PC keeps its own: 0 tells the hook to change nothing.
     check(engage_dpad_texture(ConsolePlatform::pc, 1) == 0, "PC: no se toca");
 
@@ -37,10 +39,10 @@ int main() {
 
     // The state the hook reads follows what is set, so a profile switched while the game runs takes effect at once.
     check(engage_dpad_now() == 0, "arranca en PC");
-    set_detail_state(ConsolePlatform::xbox, 1);
+    set_detail_state(ConsolePlatform::xbox, 0);
     check(engage_dpad_now() == kDpadXbox, "Xbox");
     set_detail_state(ConsolePlatform::xbox, 5);
-    check(engage_dpad_now() == kDpadXboxLeft, "Xbox config 5");
+    check(engage_dpad_now() == kDpadXboxLeft, "Xbox girando con la cruceta");
     set_detail_state(ConsolePlatform::ps2, 2);
     check(engage_dpad_now() == kDpadPs2, "PS2");
     set_detail_state(ConsolePlatform::pc, 2);

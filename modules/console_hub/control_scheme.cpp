@@ -21,7 +21,7 @@ constexpr std::string_view kPadImage = "Loading_controller_ps2.tga";
 
 struct TableRow {
     int callout;
-    ControlLabel columns[9];   // columns 0-4 are configurations 1-5; 5-8 serve a drawing this module does not use
+    ControlLabel columns[kControlTypes];   // one per control type, 0..8
 };
 
 namespace tables {
@@ -101,7 +101,7 @@ bool is_stick(PadButton button) { return button == PadButton::left_stick || butt
 
 // One configuration of one console, from the disc's table. Buttons first and sticks after, so an action held by both (the PlayStation's
 // Cross and its right stick both accelerate) reads as its button.
-std::vector<ActionBinding> console_bindings(PadLayout layout, int configuration) {
+std::vector<ActionBinding> console_bindings(PadLayout layout, int control_type) {
     const auto& callouts = layout == PadLayout::playstation ? kPlayStationCallouts : kXboxCallouts;
     std::vector<ActionBinding> bindings;
     for (const bool sticks : {false, true}) {
@@ -109,7 +109,7 @@ std::vector<ActionBinding> console_bindings(PadLayout layout, int configuration)
             const PadButton button = callouts[callout - 1];
             if (is_stick(button) != sticks) continue;
             DriveAction actions[2];
-            const int count = actions_of(preset_label(layout, callout, configuration), actions);
+            const int count = actions_of(preset_label(layout, callout, control_type), actions);
             for (int i = 0; i < count; ++i) bindings.push_back({actions[i], button});
         }
     }
@@ -212,11 +212,11 @@ constexpr ButtonLabels kButtonLabels[] = {
     {PadButton::none, "-", "-"},
 };
 
-constexpr std::string_view kSchemeKeys[2][kConfigurations] = {
+constexpr std::string_view kSchemeKeys[2][kSchemeTypes] = {
     {"ps2_config_1", "ps2_config_2", "ps2_config_3", "ps2_config_4", "ps2_config_5"},
     {"xbox_config_1", "xbox_config_2", "xbox_config_3", "xbox_config_4", "xbox_config_5"},
 };
-constexpr std::string_view kSchemeNames[2][kConfigurations] = {
+constexpr std::string_view kSchemeNames[2][kSchemeTypes] = {
     {"PlayStation 2 - Configuracion 1", "PlayStation 2 - Configuracion 2", "PlayStation 2 - Configuracion 3",
      "PlayStation 2 - Configuracion 4", "PlayStation 2 - Configuracion 5"},
     {"Xbox - Configuracion 1", "Xbox - Configuracion 2", "Xbox - Configuracion 3", "Xbox - Configuracion 4", "Xbox - Configuracion 5"},
@@ -224,10 +224,18 @@ constexpr std::string_view kSchemeNames[2][kConfigurations] = {
 
 }  // namespace
 
-ControlLabel preset_label(PadLayout layout, int callout, int configuration) {
-    if (callout < 1 || callout > kCallouts || configuration < 1 || configuration > kConfigurations) return ControlLabel::not_used;
+bool steers_with_dpad(int control_type) { return control_type >= kFirstDpadType && control_type < kControlTypes; }
+
+int shown_number(int control_type) {
+    if (control_type < 0 || control_type >= kControlTypes) return 0;
+    if (control_type == kFirstDpadType - 1) return kFirstDpadType;   // type 4
+    return control_type % kFirstDpadType + 1;
+}
+
+ControlLabel preset_label(PadLayout layout, int callout, int control_type) {
+    if (callout < 1 || callout > kCallouts || control_type < 0 || control_type >= kControlTypes) return ControlLabel::not_used;
     const TableRow* rows = layout == PadLayout::playstation ? tables::playstation_rows : tables::xbox_rows;
-    return rows[callout - 1].columns[configuration - 1];
+    return rows[callout - 1].columns[control_type];
 }
 
 PadButton callout_button(PadLayout layout, int callout) {
@@ -279,17 +287,17 @@ const std::vector<ControlScheme>& control_schemes() {
         std::vector<ControlScheme> out;
         for (const PadLayout layout : {PadLayout::playstation, PadLayout::xbox}) {
             const int which = layout == PadLayout::playstation ? 0 : 1;
-            for (int configuration = 1; configuration <= kConfigurations; ++configuration) {
+            for (int type = 0; type < kSchemeTypes; ++type) {
                 ControlScheme scheme;
-                scheme.key = kSchemeKeys[which][configuration - 1];
-                scheme.display = kSchemeNames[which][configuration - 1];
+                scheme.key = kSchemeKeys[which][type];
+                scheme.display = kSchemeNames[which][type];
                 scheme.platform = layout == PadLayout::playstation ? ConsolePlatform::ps2 : ConsolePlatform::xbox;
                 scheme.source = SchemeSource::from_disc;
                 scheme.pad_image = kPadImage;
-                scheme.configuration = configuration;
-                // The user's own captures of the PlayStation 2 game show configurations 1 to 3.
-                scheme.seen_on_screen = layout == PadLayout::playstation && configuration <= 3;
-                scheme.bindings = console_bindings(layout, configuration);
+                scheme.control_type = type;
+                // The user's own captures of the PlayStation 2 game show types 1 to 3 (0 to 2), steering with the stick.
+                scheme.seen_on_screen = layout == PadLayout::playstation && type <= 2;
+                scheme.bindings = console_bindings(layout, type);
                 out.push_back(std::move(scheme));
             }
         }

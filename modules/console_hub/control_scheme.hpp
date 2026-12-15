@@ -1,7 +1,9 @@
 // The native control schemes of the console versions: what each button does in each configuration, and the pad drawing that goes with it.
 //
-// The console versions' Controls screen offers a configuration type (1 to 5) and draws the pad with fourteen callouts, CButton_1 to CButton_14,
-// each filled with the action on that button. Where each part of this module's tables comes from:
+// The console versions' Controls screen offers a control type and "Steer With:" (the left stick or the d-pad), and draws the pad with fourteen
+// callouts, CButton_1 to CButton_14, each filled with the action on that button. The game keeps one value for both, the control type 0..8,
+// which is also the column of the presets table (console-ps2-details, DETAILS_PS2.md; the Xbox reads the same column): 0-3 steer with the
+// stick, 5-8 with the d-pad, and "Steer With" moves the value into the other half; 4 is a type both halves leave as it is. Where each part of this module's tables comes from:
 //
 //  - The presets are read out of the user's own discs (CONTROLS.md says how). Both console executables carry the same two tables of fourteen
 //    callouts by nine configurations, one per pad drawing, holding the hash of each callout's text; tools/console_controls.py finds them and
@@ -50,10 +52,17 @@ enum class ControlLabel : uint8_t {
 enum class PadLayout : uint8_t { playstation, xbox };
 
 constexpr int kCallouts = 14;        // CButton_1 .. CButton_14
-constexpr int kConfigurations = 5;   // the configuration types the screen offers
+constexpr int kControlTypes = 9;     // the control type, 0..8: a column of the presets table
+constexpr int kFirstDpadType = 5;    // 5..8 steer with the d-pad
+constexpr int kSchemeTypes = 5;      // the types this module has schemes for: 0..4 (the d-pad half needs its drawing's callouts, CONTROLS.md)
 
-// What a callout says in a configuration, straight from the disc's table. `callout` 1..14, `configuration` 1..5.
-ControlLabel preset_label(PadLayout, int callout, int configuration);
+// Whether a control type steers with the d-pad ("Steer With: D-pad"): what the street HUD's d-pad icon and the alternate pad drawing follow.
+bool steers_with_dpad(int control_type);
+// The number the screen shows for a control type: 1-4 in each half (0-3 and 5-8); 5 for type 4, which the screen's cycling never reaches.
+int shown_number(int control_type);
+
+// What a callout says for a control type, straight from the disc's table. `callout` 1..14, `control_type` 0..8.
+ControlLabel preset_label(PadLayout, int callout, int control_type);
 
 const char* name(DriveAction);          // the key, e.g. "brake_reverse"
 const char* display_name(DriveAction);  // as the game writes it, e.g. "Brake / Reverse"
@@ -96,13 +105,13 @@ enum class SchemeSource : uint8_t {
 const char* name(SchemeSource);
 
 struct ControlScheme {
-    std::string_view key;                   // "ps2_config_1" .. "ps2_config_5", "xbox_config_1" .. "xbox_config_5", "pc_exe"
+    std::string_view key;                   // "ps2_config_1" .. "ps2_config_5", "xbox_config_1" .. "xbox_config_5" (types 0..4), "pc_exe"
     std::string_view display;               // what the options screen shows
     ConsolePlatform platform = ConsolePlatform::pc;
     SchemeSource source = SchemeSource::port_default;
     std::string_view pad_image;             // the texture with the pad drawing, as every build names it
-    int configuration = 0;                  // the configuration type it is (1..5), 0 for the PC scheme
-    bool seen_on_screen = false;            // also checked against the game running (PlayStation configurations 1-3)
+    int control_type = -1;                  // the control type it is (0..8, the table's column), -1 for the PC scheme
+    bool seen_on_screen = false;            // also checked against the game running (PlayStation types 0-2, shown as 1-3)
     std::vector<ActionBinding> bindings;
 
     // The button an action sits on, or PadButton::none when the scheme does not bind it.

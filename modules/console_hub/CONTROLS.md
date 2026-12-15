@@ -38,8 +38,13 @@ control labels. Each executable holds exactly two:
 
 **Both executables hold the same two tables, byte for byte.** The tool writes them to `console_controls.inc`, which the module compiles in.
 
-Columns 0–4 are configuration types 1–5. Columns 5–8 repeat types 1–4 with the left-hand callouts in another order, for a drawing this module
-does not use; which screen picks them is not known yet.
+**The column is the control type the game keeps, 0–8** (console-ps2-details read the PlayStation 2's Controls code, DETAILS_PS2.md): the
+screen's "Control Type" cycles 0–3 while steering with the left stick and 5–8 while steering with the d-pad, and "Steer With:" moves the value
+into the other half; 4 is shared and the cycling never reaches it. So each half is shown as types 1–4. The d-pad half (5–8) moves the left-hand
+callouts by one, because its drawing (the alternate guide lines, LOADING_CONTROLLER_PS2_ 0xF00C0AE5) points callout 3 at the d-pad (Steer)
+and callouts 4–7 at the left stick (Engage, World Map, Race Stats, SMS). The module has schemes for types 0–4; the d-pad half needs stick
+directions as bindings, which it does not model yet. Earlier notes here called the columns "configuration types 1–5" and the d-pad half "a drawing this module
+does not use"; both were wrong.
 
 The label texts that occur: Accelerate, Brake / Reverse, Handbrake, Nitrous, Look Back, Shift Up, Shift Down, Change Camera, Steer, World Map,
 Career Statistics, Display SMS, Enter Shop / Challenge Opponent, Not Used, "Up: Accelerate / Down: Brake / Reverse" (a stick) and "Shift Up

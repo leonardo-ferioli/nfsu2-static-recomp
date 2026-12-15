@@ -1,8 +1,8 @@
 // What the console would pick where the PC's code picks something else (DETAILS.md): the module's answers to the hooks of
 // mods_console_hub.hpp.
 //
-// The answers depend on two things that can change while the game runs: the profile (pc, ps2, xbox) and the configuration type the player
-// is on (1..5, console_profile.hpp and control_scheme.hpp). They are held here in atomics, set from wherever they change and read on the
+// The answers depend on things that can change while the game runs: the profile (pc, ps2, xbox), the control type the player is on (0..8,
+// control_scheme.hpp) and the glyphs of the pad in use (pad_family.hpp). They are held here in atomics, set from wherever they change and read on the
 // game's thread by the hooks, which take plain functions with no arguments.
 //
 // Plain logic: no game memory. The values are texture hashes as the game's packs name them.
@@ -22,13 +22,13 @@ constexpr uint32_t kDpadXboxLeft = 0xEA84017E;   // 3RDPERSON_DPAD_XBOX_LEF...
 constexpr uint32_t kDpadPs2 = 0x58C5E9CB;        // 3rdperson_DPAD_PS2
 constexpr uint32_t kDpadPs2Left = 0x5A759CD2;    // 3RDPERSON_DPAD_PS2_LEFT...
 
-// The engage widget's d-pad for a profile and a configuration type, read in each console's code: the Xbox's FUN_000e09c0 and its twins, the
-// PlayStation 2's state machine at 0x249148 with its helper 0x248d30 (slti / movn on the player's configuration type). Both: the _LEFT
-// texture from configuration type 5 up. 0 for the PC, which keeps its own.
-uint32_t engage_dpad_texture(ConsolePlatform, int configuration);
+// The engage widget's d-pad for a profile and a control type (0..8, control_scheme.hpp), read in each console's code: the Xbox's
+// FUN_000e09c0 and its twins, the PlayStation 2's state machine at 0x249148 with its helper 0x248d30 (slti / movn on the player's control
+// type). Both: the _LEFT texture from 5 up, the types that steer with the d-pad. 0 for the PC, which keeps its own.
+uint32_t engage_dpad_texture(ConsolePlatform, int control_type);
 
-// The state the hooks read: set it when the profile or the configuration type changes.
-void set_detail_state(ConsolePlatform, int configuration);
+// The state the hooks read: set it when the profile or the control type changes.
+void set_detail_state(ConsolePlatform, int control_type);
 // engage_dpad_texture for the state in force: the function handed to install_console_hub_details.
 uint32_t engage_dpad_now();
 
