@@ -1,11 +1,14 @@
 // Look-around camera (mouse / right stick), gamepad texts and dead zones, front-end button mapping, and the input states they need
 // (the mod's Camera and Controller modules).
 #include "mods_internal.hpp"
+#include "mods_interface_math.hpp"
 #include "guest_memory.hpp"
 #include "mods_win32.hpp"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,6 +20,10 @@ struct MouseData { int delta_x = 0, delta_y = 0, wheel = 0; } g_mouse;
 struct StickData { int raw_x = 0, raw_y = 0; float x = 0.0f, y = 0.0f; } g_right_stick;
 bool g_hide_cursor_for_mouse_look = false;
 bool g_last_input_was_pad = false;
+// Touch mode (set by the touch HUD module, off by default: keyboard, mouse and gamepads work as before). While on, the game draws no menu
+// cursor, and the touch controls' virtual pad does not make the menus show gamepad texts ("(A) Continue"): a real gamepad turns the HUD
+// classic, which turns touch mode off.
+std::atomic<bool> g_touch_mode{false};
 WidescreenSettings g_settings;
 
 using SteadyClock = std::chrono::steady_clock;
@@ -114,7 +121,7 @@ void update_cursor_hiding() { g_hide_cursor_for_mouse_look = (SteadyClock::now()
 
 // The cursor-handling routine does nothing while the mouse looks around.
 void cursor_function(Cpu& c) {
-    if (!g_hide_cursor_for_mouse_look) set_reg(c, EAX, call_original("cursor_function", 0, 0, {argument(c, 0), argument(c, 1)}));
+    if (!g_hide_cursor_for_mouse_look && !g_touch_mode.load()) set_reg(c, EAX, call_original("cursor_function", 0, 0, {argument(c, 0), argument(c, 1)}));
 }
 
 // ---- input states ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -141,7 +148,7 @@ void joy_state(Cpu& c) {
     for (int i = 0; i < 32 && !input; ++i) input = (state->rgbButtons[i] & 0x80) != 0;
     if (!input)
         input = std::abs(state->lX) > left || std::abs(state->lY) > left || std::abs(state->lRx) > right || std::abs(state->lRy) > right || state->lZ != 0 || state->lRz != 0;
-    if (input) g_last_input_was_pad = true;
+    if (input && !g_touch_mode.load()) g_last_input_was_pad = true;
 }
 
 void mouse_state(Cpu& c) {
@@ -153,6 +160,33 @@ void mouse_state(Cpu& c) {
     g_mouse.delta_y = i32_at(state + 4);
     g_mouse.wheel = i32_at(state + 8);
     if (g_mouse.delta_x != 0 || g_mouse.delta_y != 0 || g_mouse.wheel != 0) g_last_input_was_pad = false;
+}
+
+// ---- the mouse position the menus use ------------------------------------------------------------------------------------------------------------------------
+// The mouse object's update (0x5bf750) turns the pointer into the interface's space with (cursor - GetWindowRect's corner) * width / GetClientRect's width:
+// the corner of the OUTER rectangle. Full screen there is no frame and it is the client area's corner; a window with a frame (the windowed modes; and on a
+// 64-bit host the game's own window keeps the caption it was created with while the platform shows it without one) puts every click lower and to the
+// right by the frame. After GetClientRect this puts the client area's corner in place of the outer one, from the two sizes: the side and bottom borders
+// are equal and the rest of the height is the caption. Without a frame nothing changes.
+bool g_pointer_trace = false;
+int32_t g_traced_frame[4] = {-1, -1, -1, -1};
+
+void mouse_window_origin(Cpu& c) {
+    const uint32_t esp = reg(c, ESP);
+    int32_t* window = nfsu2::guest::ptr<int32_t>(esp + 0x30);         // RECT from GetWindowRect
+    const int32_t* client = nfsu2::guest::ptr<int32_t>(esp + 0x20);   // RECT from GetClientRect (origin 0,0)
+    int32_t left = window[0], top = window[1];
+    const bool framed = interface_math::client_corner(window, client[2] - client[0], client[3] - client[1], left, top);
+    // NFSU2_POINTER_TRACE=1: the rectangles the mouse is measured with, whenever they change.
+    if (g_pointer_trace && (g_traced_frame[0] != window[2] - window[0] || g_traced_frame[1] != window[3] - window[1] || g_traced_frame[2] != client[2] || g_traced_frame[3] != client[3])) {
+        g_traced_frame[0] = window[2] - window[0]; g_traced_frame[1] = window[3] - window[1]; g_traced_frame[2] = client[2]; g_traced_frame[3] = client[3];
+        GuestPlatform::active()->log_line("pointer: the game's window " + std::to_string(g_traced_frame[0]) + "x" + std::to_string(g_traced_frame[1]) + " at " +
+                                          std::to_string(window[0]) + "," + std::to_string(window[1]) + ", client area " + std::to_string(client[2]) + "x" + std::to_string(client[3]) +
+                                          (framed ? ", " + std::to_string(left - window[0]) + " px from the left and " + std::to_string(top - window[1]) +
+                                                        " px from the top: the mouse is measured from there" : ", no frame"));
+    }
+    window[0] = left;
+    window[1] = top;
 }
 
 void keyboard_state(Cpu& c) {
@@ -260,6 +294,8 @@ void install_input(const WidescreenSettings& settings) {
     install_hook("mouse_state", mouse_state);
     install_hook("keyboard_state", keyboard_state);
     install_hook("cursor_function", cursor_function);
+    if (const char* trace = std::getenv("NFSU2_POINTER_TRACE"); trace && *trace && *trace != '0') g_pointer_trace = true;
+    install_hook("mouse_window_origin", mouse_window_origin);
     if (settings.improve_gamepad) {
         install_hook("catch_pad", catch_pad);
         install_hook("fe_remap", fe_remap);
@@ -272,4 +308,10 @@ void install_input(const WidescreenSettings& settings) {
         events().process.push_back(update_cursor_hiding);
     }
 }
+// The touch HUD module's switch (declared there): see g_touch_mode. Turning it on also forgets a gamepad seen before.
+void set_touch_mode(bool on) {
+    g_touch_mode = on;
+    if (on) g_last_input_was_pad = false;
+}
+
 }  // namespace nfsu2raw::mods

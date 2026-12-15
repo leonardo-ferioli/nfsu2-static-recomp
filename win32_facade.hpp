@@ -11,15 +11,19 @@
 #ifdef NFSU2_NATIVE32
 #include "native32.hpp"   // tests and tools that build the facade over the 32-bit platform
 #endif
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
 
 namespace nfsu2::platform { class Input; class Window; class Display; class Storage; }
 namespace nue::gpu { class Gpu; }
-namespace nue::d3d9 { class GfxDevice; struct LayerOptions; }   // NUE's Direct3D 9 layer on a nue_gfx context (nue_legacy/d3d9_gfx.hpp)
+namespace nue::d3d9 { class GfxDevice; class Device; struct LayerOptions; }   // NUE's Direct3D 9 layer on a nue_gfx context (nue_legacy/d3d9_gfx.hpp)
 
 namespace nfsu2raw {
+
+// The render states a d3d9_overlay may change (z, blending, alpha test, fog, culling, stencil, lighting, colour write, scissor, sRGB write).
+inline constexpr uint32_t kOverlayRenderStates[] = {7, 14, 15, 19, 20, 22, 27, 28, 52, 137, 168, 171, 174, 194, 206};
 
 struct Win32LayerOptions {
     bool time = false, text = false, process = false, sync = false, memory = false, files = false, dinput = false;
@@ -55,6 +59,12 @@ struct Win32LayerOptions {
     // that serves the game's files its own way (NUE's virtual file system, .nuepack packages: platform/nue/nue_storage.hpp, nue_pack_storage.hpp) returns its Storage here,
     // with nothing mounted: the facade mounts the game's folder on it as the root "data" (and the drive C: and the current directory of the guest are that root).
     std::function<std::unique_ptr<nfsu2::platform::Storage>()> storage_factory;
+    // Drawn over each finished frame, just before Present (the touch HUD): the layer device and the size of the game's back buffer. It may change only the
+    // render states listed in kOverlayRenderStates, sampler 0, texture stages 0 and 1, texture 0, the FVF / declaration, the shaders, stream 0 and the
+    // viewport; the facade puts all of them back to what the game set afterwards. Called on the game's render thread.
+    std::function<void(nue::d3d9::Device& device, uint32_t width, uint32_t height)> d3d9_overlay;
+    // The finest timer period the guest asks for through timeBeginPeriod, in microseconds, 0 when it asks for none: the host passes it on (NUE: nue_power_set_timer_resolution).
+    std::function<void(uint32_t microseconds)> timer_resolution;
     bool any() const { return time || text || process || sync || memory || files || dinput || loader || registry || traps || resources || user32 || system || d3d9; }
 };
 

@@ -20,6 +20,8 @@
 #include "mods_widescreen.hpp"
 #include "mods_detail.hpp"
 #include "platform/nue/nue_pack_storage.hpp"
+#include "mods_pacing.hpp"
+#include "touch_hud.hpp"          // the touch HUD module (modules/touch_hud)
 #include "platform/nue/nue_platform.hpp"
 #include "platform/nue/nue_storage.hpp"
 #include "platform/services.hpp"
@@ -44,6 +46,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <io.h>
 #endif
 
 // The guest image blocks held in the program (image_data.cpp, made by tools/embed_image.py).
@@ -51,6 +54,7 @@ extern const nfsu2raw::EmbeddedImageBlock embedded_image_blocks[];
 extern const unsigned embedded_image_block_count;
 
 // (NUE exports NvOptimusEnablement and AmdPowerXpressRequestHighPerformance: on a laptop with two graphics processors the game runs on the fast one.)
+
 
 using namespace nfsu2raw;
 using namespace nfsu2raw::launcher_ini;
@@ -73,13 +77,25 @@ const char* usage_text =
     "  --no-widescreen      desactiva el parche de pantalla ancha (resolucion original 640x480)\n"
     "  --width N --height N resolucion de pantalla ancha; con estas opciones se usa siempre, aunque haya otra guardada\n"
     "  --windowed           abre el juego en una ventana con borde (1280x720 salvo que se indique otra con --width/--height)\n"
-    "  --world-detail original|high|max   distancia de los modelos detallados del escenario ([detail] world_detail)\n"
+    "  --hud auto|classic|touch          HUD de carrera: auto = clasico con teclado o mando conectado, tactil sin ninguno\n"
+    "  --touch-assets CARPETA            imagenes de los controles tactiles (arrows/, pedals/...; por defecto touch junto al programa)\n"
+    "  --hud-lab            laboratorio de HUD: edita el HUD de carrera en vivo con comandos de texto (modules/touch_hud/tools/hudlab.py); ver modules/touch_hud/HUD_LAB.md\n"
+    "  --hud-lab-dir CARPETA  carpeta del laboratorio (disposiciones .ini, cmd.txt/reply.txt, capturas; por defecto hud_lab)\n"
+    "  --hud-lab-layout NOMBRE disposicion que se carga al empezar (por defecto: original = el HUD del juego tal cual)\n"
+    "  --world-detail original|high|max|ultra|extreme   distancia de dibujo del escenario: high ve los modelos detallados al doble de distancia y objetos desde 8 px, max siempre que esten cargados y desde 4 px, ultra desde 2 px (el doble de lejos que max), extreme ultra sin la visibilidad precalculada del mapa, con todas las secciones cargadas y el cargador 2 s por delante; px de una pantalla virtual de 512 de ancho ([detail] world_detail)\n"
+    "  --motion-blur game|on|off          desenfoque de movimiento del propio juego (game = lo que tenga guardado; [detail] motion_blur)\n"
+    "  --depth-of-field game|on|off       profundidad de campo del propio juego, que desenfoca la distancia ([detail] depth_of_field)\n"
+    "  --fog game|on|off                  niebla y niebla del horizonte del propio juego ([detail] fog)\n"
     "  --car-detail original|max          coches y ruedas siempre con su modelo detallado ([detail] car_detail)\n"
+    "  --full-map on|off                 mapa completo (port de NFSU2 ForceLOD 2 de LUCENT, MIT): toda la region cargada y activada en la pantalla de carga, las secciones reales en lugar de los decorados lejanos, siempre el modelo detallado (LOD A); por defecto off ([detail] full_map)\n"
     "  --streamer-lookahead SEGUNDOS      el cargador de la pista carga tambien lo que hay SEGUNDOS por delante del coche (0 = no; experimental)\n"
     "  --pack-dir DIR       carpeta de paquetes .nuepack hechos del juego (tools/make_nuepack.py): lo que no esta suelto se lee de ellos\n"
     "  --pack-policy loose|pack   que gana si hay archivo suelto y paquete: loose (por defecto) o pack\n"
     "  --pack-cache-mb N    memoria para los archivos reconstruidos de los paquetes (por defecto 256)\n"
     "  --file-backend nue|std     los archivos del juego por el sistema de archivos virtual de NUE (por defecto) o por std::filesystem\n"
+    "  --vsync              fuerza la sincronizacion vertical (sin desgarro de imagen); sin ella se sigue la opcion VSync del juego ([launcher] vsync)\n"
+    "  --power performance|sustained|off  pide al sistema rendimiento (por defecto), rendimiento estable (sesiones largas) o nada ([launcher] power)\n"
+    "  --frame-wait sleep|spin            la espera de fin de fotograma duerme (por defecto) o gira como el juego original ([launcher] frame_wait)\n"
     "  --no-trace           no escribe native_trace.log\n"
     "  --max-instructions N detiene la ejecucion tras N instrucciones traducidas (diagnostico)\n"
     "  --version, --help\n"
@@ -94,8 +110,15 @@ struct Config {
     bool nue_files = true;              // the game's files through NUE's virtual file system (false: std::filesystem, as before)
     unsigned pack_cache_mb = 256;
     bool trace = true, verify_only = false, info = false, help = false, version = false;
+    bool vsync = false;               // vertical sync forced on; off: the game's own choice (its options menu, g_VSyncOn)
+    std::string power = "performance";   // [launcher] power / --power: performance, sustained (long sessions on a hot laptop) or off
+    // [launcher] frame_wait / --frame-wait: sleep (the end-of-frame wait sleeps, mods_pacing.hpp) or spin (the game's own loop on QueryPerformanceCounter).
+    // [launcher] frame_wait default sleep: with NUE core 5957c91 the precise sleep wakes on time on Windows. Measured headless to the menu: 59.8 fps,
+    // slowest frame 18 ms, 25% of a core, against the game's loop: 59.8 fps, slowest 31 ms, 112% of a core.
+    bool frame_wait_sleep = true;
     WidescreenSettings widescreen;
     DetailSettings detail;
+    nfsu2::touchhud::TouchHudSettings touch;                          // [touch], --hud, --touch-assets, --hud-lab* (the touch HUD module)
     std::vector<std::string> notes;   // [launcher] keys of the 32-bit launcher that this one does not use (written to the log)
 };
 
@@ -130,13 +153,24 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
         if (value != "nue" && value != "std") throw std::runtime_error(origin + ": file_backend must be nue or std");
         config.nue_files = value == "nue";
     }
+    else if (key == "vsync") config.vsync = parse_bool(value, false);   // as the 32-bit launcher's: on forces it, off follows the game
+    else if (key == "frame_wait") {
+        const std::string v = lower(value_before_comment(value));
+        if (v != "sleep" && v != "spin") throw std::runtime_error(origin + ": frame_wait is sleep or spin");
+        config.frame_wait_sleep = v == "sleep";
+    }
+    else if (key == "power") {
+        const std::string v = lower(value_before_comment(value));
+        if (v != "performance" && v != "sustained" && v != "off") throw std::runtime_error(origin + ": power is performance, sustained or off");
+        config.power = v;
+    }
     else if (key == "fps_limit") {
         try { config.widescreen.fps_limit = std::stoi(value); } catch (const std::exception&) { throw std::runtime_error(origin + ": invalid number for " + key); }
         if (config.widescreen.fps_limit < -2 || config.widescreen.fps_limit > 1000) throw std::runtime_error(origin + ": invalid number for " + key);
     }
     // The 32-bit launcher's own switches (its Direct3D bridge, recorder, profiler, watchdog, SLEIGH, Windows' DirectSound): one launcher.ini serves both.
     else if (key == "sleigh_spec" || key == "record_d3d9" || key == "win32_layer" || key == "record_frames" || key == "record_capture_every" ||
-             key == "record_start_frame" || key == "record_max_mb" || key == "watchdog_seconds" || key == "state_cache" || key == "vsync" || key == "profile" ||
+             key == "record_start_frame" || key == "record_max_mb" || key == "watchdog_seconds" || key == "state_cache" || key == "profile" ||
              key == "fps_log" || key == "audio" || key == "audio_latency_ms" || key == "audio_sample_rate" || key == "audio_spatial")
         config.notes.push_back(origin + ": " + key + " is a setting of the 32-bit launcher; not used here");
     else throw std::runtime_error(origin + ": unknown key " + key);
@@ -147,6 +181,7 @@ void load_ini(const fs::path& file, Config& config, bool explicit_file) {
         if (is_widescreen_section(line.section)) { apply_widescreen_setting(config.widescreen, line.section, line.key, value_before_comment(line.value), line.origin); return; }
         if (line.section == "detail") { apply_detail_setting(config.detail, line.key, line.value, line.origin); return; }
         if (line.section == "speed") { config.notes.push_back(line.origin + ": [speed] is a section of the 32-bit launcher; not used here"); return; }
+        if (line.section == "touch") { nfsu2::touchhud::apply_touch_setting(config.touch, line.key, line.value, line.origin); return; }
         if (!line.section.empty() && line.section != "launcher") return;   // other sections belong to future components
         apply_setting(config, line.key, line.value, line.base, line.origin);
     });
@@ -162,7 +197,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
     config.detail.cars = true;
     fs::path ini_override;
     std::map<std::string, std::string> overrides;
-    std::vector<std::pair<std::string, std::string>> widescreen_overrides, detail_overrides;
+    std::vector<std::pair<std::string, std::string>> widescreen_overrides, detail_overrides, touch_overrides;
     bool windowed_requested = false, given_size = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -175,6 +210,9 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--verify-only") config.verify_only = true;
         else if (arg == "--info") config.info = true;
         else if (arg == "--no-trace") overrides["trace"] = "off";
+        else if (arg == "--vsync") overrides["vsync"] = "on";
+        else if (arg == "--power") overrides["power"] = value();
+        else if (arg == "--frame-wait") overrides["frame_wait"] = value();
         else if (arg == "--config") ini_override = utf8_path(value());
         else if (arg == "--game-dir") overrides["game_dir"] = value();
         else if (arg == "--log-dir") overrides["log_dir"] = value();
@@ -185,12 +223,21 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--max-instructions") overrides["max_instructions"] = value();
         else if (arg == "--fps-limit") overrides["fps_limit"] = value();
         else if (arg == "--world-detail") detail_overrides.emplace_back("world_detail", value());
+        else if (arg == "--full-map") detail_overrides.emplace_back("full_map", value());
         else if (arg == "--car-detail") detail_overrides.emplace_back("car_detail", value());
         else if (arg == "--streamer-lookahead") detail_overrides.emplace_back("streamer_lookahead", value());
+        else if (arg == "--motion-blur") detail_overrides.emplace_back("motion_blur", value());
+        else if (arg == "--depth-of-field") detail_overrides.emplace_back("depth_of_field", value());
+        else if (arg == "--fog") detail_overrides.emplace_back("fog", value());
         else if (arg == "--no-widescreen") widescreen_overrides.emplace_back("enabled", "off");
         else if (arg == "--width") { widescreen_overrides.emplace_back("width", value()); widescreen_overrides.emplace_back("force_resolution", "on"); given_size = true; }
         else if (arg == "--height") { widescreen_overrides.emplace_back("height", value()); widescreen_overrides.emplace_back("force_resolution", "on"); given_size = true; }
         else if (arg == "--windowed") windowed_requested = true;
+        else if (arg == "--hud") touch_overrides.emplace_back("hud", value());
+        else if (arg == "--touch-assets") touch_overrides.emplace_back("assets", value());
+        else if (arg == "--hud-lab") config.touch.lab = true;
+        else if (arg == "--hud-lab-dir") config.touch.lab_dir = value();
+        else if (arg == "--hud-lab-layout") config.touch.lab_layout = value();
         else throw std::runtime_error("opcion desconocida: " + arg);
     }
     if (windowed_requested) {
@@ -207,6 +254,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
     for (const auto& [key, value] : overrides) apply_setting(config, key, value, fs::current_path(), "command line");
     for (const auto& [key, value] : widescreen_overrides) apply_widescreen_setting(config.widescreen, "widescreen", key, value, "command line");
     for (const auto& [key, value] : detail_overrides) apply_detail_setting(config.detail, key, value, "command line");
+    for (const auto& [key, value] : touch_overrides) nfsu2::touchhud::apply_touch_setting(config.touch, key, value, "command line");
     return config;
 }
 
@@ -250,10 +298,13 @@ bool attach_console() {
     return false;
 }
 // stdout and stderr into a file: what the layers print there (the Direct3D 9 layer, the audio banks, NFSU2_FRAME_TRACE) is kept.
+// The file is opened once, for stdout, and stderr shares its descriptor: opening it a second time for stderr fails (the file is in use), and a
+// stderr left closed ends the process at its first message without a word (that is what stopped the game after Direct3DCreate9). If stdout
+// cannot be redirected, both stay where they are.
 void output_to_file(const fs::path& file) {
     FILE* stream;
-    _wfreopen_s(&stream, file.wstring().c_str(), L"w", stdout);
-    _wfreopen_s(&stream, file.wstring().c_str(), L"a", stderr);
+    if (_wfreopen_s(&stream, file.wstring().c_str(), L"w", stdout) != 0) return;
+    if (_wfreopen_s(&stream, L"NUL", L"w", stderr) == 0) _dup2(_fileno(stdout), _fileno(stderr));
     std::setvbuf(stdout, nullptr, _IOLBF, 4096);
     std::setvbuf(stderr, nullptr, _IONBF, 0);
 }
@@ -272,13 +323,17 @@ void report_failure(const std::string& text) { logger.error(text); }
 
 // What the settings come to, for the log (and the tests, which read it without opening the window).
 std::string describe(const Config& config) {
-    static const char* const world[] = {"original", "high", "max"};
+    static const char* const world[] = {"original", "high", "max", "ultra", "extreme"};
     const WidescreenSettings& w = config.widescreen;
+    const auto treatment = [](int choice) { return choice < 0 ? "game" : choice ? "on" : "off"; };
     std::ostringstream text;
-    text << "settings: scenery " << world[config.detail.world < 0 || config.detail.world > 2 ? 0 : config.detail.world]
+    text << "settings: scenery " << world[config.detail.world < 0 || config.detail.world > 4 ? 0 : config.detail.world]
          << ", cars " << (config.detail.cars ? "max" : "original") << ", streamer look-ahead " << config.detail.streamer_lookahead << " s"
          << ", widescreen " << (w.enabled ? "on" : "off") << ", fps limit " << w.fps_limit << ", window mode " << w.windowed_mode
          << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off")
+         << ", motion blur " << treatment(config.detail.motion_blur) << ", depth of field " << treatment(config.detail.depth_of_field) << ", fog " << treatment(config.detail.fog)
+         << ", vsync " << (config.vsync ? "on" : "game") << ", power " << config.power << ", frame wait " << (config.frame_wait_sleep ? "sleep" : "spin") << ", hud " << config.touch.hud
+         << ", full map " << (config.detail.full_map ? "on" : "off")
          << ", game files through " << (config.nue_files ? "NUE's file system" : "std::filesystem");
     if (!config.pack_dir.empty()) text << ", packages " << config.pack_dir.string() << " (" << (config.pack_first ? "package first" : "loose file first") << ", cache " << config.pack_cache_mb << " MB)";
     return text.str();
@@ -377,6 +432,29 @@ int run(int argc, char** argv) {
     }
 
     int status = Exit::ok;
+    // What the game asks of the system's power management, through NUE (nue/power.h): before nue_gfx_create, as the GPU choice of a laptop with two
+    // takes effect at the next device. Without it Windows may move the game to efficiency cores, throttle it (EcoQoS) and ignore the 1 ms timer the
+    // game's frame pacing and its loader threads' Sleep(1) need. power=off leaves everything to the system.
+    if (config.power != "off") {
+        nue_power_request power;
+        NUE_STRUCT_INIT(&power);
+        power.profile = config.power == "sustained" ? NUE_PERF_SUSTAINED : NUE_PERF_HIGH;
+        power.game_hint = NUE_GAME_HINT_GAMEPLAY;
+        power.keep_awake = NUE_KEEP_AWAKE_DISPLAY;
+        power.gpu = NUE_GPU_HIGH_PERFORMANCE;
+        power.cpu = NUE_CPU_PERFORMANCE_CORES;
+        power.timer_resolution_us = 1000;
+        power.target_frame_time_us = 16666;
+        power.disable_power_throttling = NUE_TRUE;
+        nue_power_applied applied = 0;
+        const nue_result result = nue_power_apply(&power, &applied);
+        std::ostringstream text;
+        text << "power: " << config.power << " requested (" << (NUE_SUCCEEDED(result) ? "applied mask 0x" : "refused, mask 0x") << std::hex << applied << std::dec
+             << "), timer " << nue_power_get_timer_resolution() << " us";
+        logger.info(text.str());
+    } else {
+        logger.info("power: off (left to the system)");
+    }
     // The window, its displays and input: NUE's, through the platform API the Win32 layer and the mods listen to. The game and the widescreen fix choose
     // its mode and size; it starts as a 1280x720 window.
     auto services = nfsu2::platform::nue_backend::make_services();
@@ -385,6 +463,13 @@ int run(int argc, char** argv) {
         return Exit::stopped;
     }
     nfsu2::platform::set_services({services.display.get(), services.window.get()});
+    // The touch HUD module (modules/touch_hud/touch_hud.hpp): the race HUD choice, the touch controls over the game and the HUD lab.
+    auto touch_hud = std::make_unique<nfsu2::touchhud::TouchHud>(config.touch, *services.input, program_dir, [](const std::string& text) { logger.info(text); });
+    // The mods and the Win32 layer see the window through the module: while the HUD is touch neither can show the mouse pointer (the widescreen
+    // fix forces it visible over the window frame when the mouse is not over the game, which is always the case with a finger).
+    // nue_window_of() (nue_gfx below) needs NUE's own window: always call it with *services.window, never with platform::services().window or
+    // options.window, which are the module's wrapper.
+    nfsu2::platform::set_services({services.display.get(), &touch_hud->game_window(*services.window)});
     // nue_gfx on that window: bgfx on the platform's renderer, with the handle counts the Direct3D 9 layer needs for a race of this game.
     nue_gfx_desc gd;
     NUE_STRUCT_INIT(&gd);
@@ -393,6 +478,15 @@ int run(int argc, char** argv) {
     // The game asks for 16x anisotropic filtering on most draws. Without this flag bgfx resets every anisotropic sampler to 1x (on Direct3D 11:
     // MaxAnisotropy 1): far and grazing surfaces (road, map, traffic) blur, and the sharp top mip level only shows close to the camera.
     gd.flags = NUE_GFX_MAXANISOTROPY;
+    gd.flags |= touch_hud->gfx_flags();
+    // Vertical sync. The Direct3D 9 layer on nue_gfx does not follow the game's present interval, and without this flag nothing waits for the display:
+    // the picture tears (a horizontal line that moves with the camera). On when forced (--vsync, vsync=on) or when the game's options menu saved it on.
+    {
+        const fs::path registry_file = game / "UserFiles" / "registry64.txt";
+        const bool saved_on = fs::exists(registry_file) && game_vsync(read_file(registry_file));
+        if (config.vsync || saved_on) gd.flags |= NUE_GFX_VSYNC;
+        logger.info(std::string("vertical sync: ") + (config.vsync ? "forced on" : saved_on ? "on (the game's options)" : "off (the game's options; --vsync forces it)"));
+    }
     gd.max_texture_handles = 16384; gd.max_buffer_handles = 16384; gd.max_framebuffer_handles = 1024;
     gd.transient_vertex_mb = 64; gd.transient_index_mb = 16;
     gd.shader_cache_dir = "cache:shaders/d3d9";
@@ -417,13 +511,22 @@ int run(int argc, char** argv) {
         logger.info("guest image held in the program: every block verified");
         std::string error;
         auto options = parse_win32_layer("all", error);
-        options.window = services.window.get();
+        options.window = &touch_hud->game_window(*services.window);   // the platform's window; the mouse pointer stays hidden while the HUD is touch
         options.display = services.display.get();
         options.d3d9_device = d3d9_device_on_nue_gfx(gfx);
         if (config.nue_files) options.storage_factory = [&config] { return make_game_files(config); };
+        // The game's timeBeginPeriod/timeEndPeriod reach the system's timer through NUE. With power on, the launcher's own 1 ms request stays the floor:
+        // a finer period from the game replaces it, and the game releasing its own falls back to it, never to the system's default.
+        options.timer_resolution = [floor_us = config.power != "off" ? 1000u : 0u](uint32_t microseconds) {
+            const uint32_t wanted = microseconds && (!floor_us || microseconds < floor_us) ? microseconds : floor_us;
+            nue_power_set_timer_resolution(wanted);
+        };
+        options.d3d9_overlay = touch_hud->overlay();   // the touch controls over the game
         const fs::path settings_dir = game / "UserFiles", registry_file = settings_dir / "registry64.txt";
         if (fs::exists(registry_file)) options.registry_text = read_file(registry_file);
-        Win32Facade facade(p, options, services.input.get());
+        const std::string registry_before = options.registry_text;   // the saved resolution, if this run forces another (keep_saved_resolution)
+        options.registry_text = apply_game_settings(std::move(options.registry_text), config.detail);   // motion blur, depth of field, fog: what the command line / launcher.ini ask
+        Win32Facade facade(p, options, &touch_hud->game_input());   // the platform's input; the touch controls hold the game's own actions through it
 
         // DirectSound on NUE's audio device (NUE is already running: the sink does not start it again); no device -> a silent real-time output.
         pa::register_nue_host_sink(false);
@@ -439,8 +542,12 @@ int run(int argc, char** argv) {
 
         // The mods with the launcher.ini settings. The game's saves and settings go to UserFiles in the game folder: this host has no shell folders.
         if (config.widescreen.custom_user_directory.empty() || config.widescreen.custom_user_directory == "0") config.widescreen.custom_user_directory = "UserFiles";
+        say(touch_hud->install(gfx));   // before the widescreen layer: the lab rides on the interface hooks it installs
         say(install_widescreen(config.widescreen));
         say(install_detail(config.detail));
+        // The end-of-frame wait (mods_pacing.hpp): NUE's precise sleep (an OS sleep for most of it, then a short spin) instead of the game's loop on
+        // QueryPerformanceCounter, which keeps a core busy for the whole wait.
+        say(install_frame_wait(config.frame_wait_sleep ? +[](int64_t ns) { nue_sleep_ns(ns, NUE_SLEEP_PRECISE); } : nullptr));
 
         const fs::path trace = config.trace ? config.log_dir / "native_trace.log" : fs::path();
         say("Platform64: " + facade.installed_report());
@@ -455,13 +562,18 @@ int run(int argc, char** argv) {
         }
         std::error_code ec;
         fs::create_directories(settings_dir, ec);
-        std::ofstream(registry_file, std::ios::binary) << facade.registry_text();
+        // A size forced for this run (--windowed, --width/--height) is not saved: the next run starts from the player's own choice again.
+        const bool forced = config.widescreen.enabled && config.widescreen.force_resolution;
+        std::ofstream(registry_file, std::ios::binary)
+            << (forced ? keep_saved_resolution(facade.registry_text(), registry_before, config.widescreen.width, config.widescreen.height) : facade.registry_text());
         pa::shutdown_dsound(say);
     } catch (const std::exception& e) {
         report_failure(std::string("the 64-bit host stopped: ") + e.what());
         status = Exit::stopped;
     }
     arena.reset();
+    nfsu2::platform::set_services({services.display.get(), services.window.get()});   // the window the module wrapped goes with it
+    touch_hud.reset();   // before the platform's services: it listens to their input
     nfsu2::platform::set_services({});
     nue_gfx_destroy(gfx);
     services = {};
@@ -476,6 +588,9 @@ int nue_main(int argc, char** argv) {
     init.app_name = "Need for Speed Underground 2"; init.app_id = "nfsu2-port"; init.org_name = "NUE";
     init.log_level = NUE_LOG_INFO;
     if (!NUE_SUCCEEDED(nue_init(&init))) { std::cerr << "nue_init: " << nue_get_last_error_message() << "\n"; return 1; }
+    // A touch is the left mouse button at the touched point (the menus read the cursor with GetCursorPos and click with the left button):
+    // touch screens on Windows and Android work without a mouse.
+    nue_touch_set_mouse_emulation(NUE_TRUE);
     const int status = run(argc, argv);
     nue_shutdown();
     return status;

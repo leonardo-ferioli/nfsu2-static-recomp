@@ -63,6 +63,8 @@ struct State {
     // reads of the other guest threads (the streamer) in the window: count, bytes, time, and the slowest single read (written by those threads)
     uint64_t window_other_reads = 0, window_other_bytes = 0, window_other_ns = 0;
     std::atomic<uint64_t> other_read_max_ns{0};
+    // waits and sleeps of the other guest threads in the window (a loader that waits instead of reading shows here)
+    std::atomic<uint64_t> other_wait_ns{0}, other_waits{0}, other_sleep_ns{0}, other_sleeps{0};
     // the main thread's calls by name (static names: the import table's and the Direct3D methods'), for the top list of the summary
     struct Call { const char* name = nullptr; uint64_t ticks = 0, calls = 0; };
     std::array<Call, 1024> table{};
@@ -126,6 +128,12 @@ public:
             s.other_reads += 1;
             uint64_t seen = s.other_read_max_ns.load(std::memory_order_relaxed);
             while (spent > seen && !s.other_read_max_ns.compare_exchange_weak(seen, spent, std::memory_order_relaxed)) {}
+        } else if (kind_ == wait) {
+            s.other_wait_ns += spent;
+            s.other_waits += 1;
+        } else if (kind_ == sleep) {
+            s.other_sleep_ns += spent;
+            s.other_sleeps += 1;
         }
     }
     void bytes(uint32_t n) { bytes_ = n; }
@@ -188,6 +196,8 @@ inline void end_frame(uint64_t instructions) {
                      static_cast<unsigned long long>(s.window_slow), double(s.window_ns) / 1e6 / frames, double(s.window_instructions) / 1e6 / frames);
         std::fprintf(stderr, "; other threads' reads %llu (%.1f MB, %.1f ms, slowest %.1f ms)", static_cast<unsigned long long>(s.window_other_reads),
                      double(s.window_other_bytes) / 1048576.0, double(s.window_other_ns) / 1e6, double(s.other_read_max_ns.exchange(0)) / 1e6);
+        std::fprintf(stderr, ", waits %llu (%.1f ms), sleeps %llu (%.1f ms)", static_cast<unsigned long long>(s.other_waits.exchange(0)),
+                     double(s.other_wait_ns.exchange(0)) / 1e6, static_cast<unsigned long long>(s.other_sleeps.exchange(0)), double(s.other_sleep_ns.exchange(0)) / 1e6);
         s.window_other_reads = s.window_other_bytes = s.window_other_ns = 0;
         if (calls_enabled()) {
             const double native_frame_ms = to_ms(s.window_native_ticks) / frames;

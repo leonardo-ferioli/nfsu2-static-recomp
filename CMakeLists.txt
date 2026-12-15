@@ -181,7 +181,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 4 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${FAST_DI
         if(variant STREQUAL "fast_trace")
             set(exclude EXCLUDE_FROM_ALL)  # differential builds only: cmake --build --target fast_resource_trace_tests
         endif()
-        add_library(nfsu2_${variant} STATIC ${exclude} runtime.cpp userops.cpp ${PLATFORM_SOURCE} ${FAST_DIR}/dispatch.cpp ${FAST_DIR}/mods_tables.cpp mods_runtime.cpp mods_core.cpp mods_resolution.cpp mods_rendering.cpp mods_frontend.cpp mods_anchor.cpp mods_system.cpp mods_input.cpp mods_nos.cpp mods_registry.cpp mods_gamma.cpp mods_widescreen.cpp mods_detail.cpp ${FAST_UNITS})
+        add_library(nfsu2_${variant} STATIC ${exclude} runtime.cpp userops.cpp ${PLATFORM_SOURCE} ${FAST_DIR}/dispatch.cpp ${FAST_DIR}/mods_tables.cpp mods_runtime.cpp mods_core.cpp mods_resolution.cpp mods_rendering.cpp mods_frontend.cpp mods_anchor.cpp mods_system.cpp mods_input.cpp mods_nos.cpp mods_registry.cpp mods_gamma.cpp mods_widescreen.cpp mods_detail.cpp mods_fullmap.cpp ${FAST_UNITS})
         target_compile_definitions(nfsu2_${variant} PUBLIC NFSU2_NATIVE32=1 NFSU2_FAST_BACKEND=1)
         target_link_libraries(nfsu2_${variant} PUBLIC legacy_win32_host)
         target_include_directories(nfsu2_${variant} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -336,8 +336,18 @@ endif()
 # (not tracked: 400 MB of source; the mods still need the platform interface of GuestPlatform), run by Platform64 over the guest arena.
 if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated_fast64/dispatch.cpp")
     file(GLOB FAST64_UNITS CONFIGURE_DEPENDS generated_fast64/page_*.cpp)
-    add_library(nfsu2_fast64 STATIC runtime.cpp userops.cpp ${PLATFORM_SOURCE} generated_fast64/dispatch.cpp generated_fast64/mods_tables.cpp mods_runtime.cpp mods_core.cpp mods_resolution.cpp mods_rendering.cpp mods_frontend.cpp mods_anchor.cpp mods_system.cpp mods_input.cpp mods_nos.cpp mods_registry.cpp mods_gamma.cpp mods_widescreen.cpp mods_detail.cpp ${FAST64_UNITS})
+    add_library(nfsu2_fast64 STATIC runtime.cpp userops.cpp ${PLATFORM_SOURCE} generated_fast64/dispatch.cpp generated_fast64/mods_tables.cpp mods_runtime.cpp mods_core.cpp mods_resolution.cpp mods_rendering.cpp mods_frontend.cpp mods_anchor.cpp mods_system.cpp mods_input.cpp mods_nos.cpp mods_registry.cpp mods_gamma.cpp mods_widescreen.cpp mods_detail.cpp mods_fullmap.cpp mods_pacing.cpp ${FAST64_UNITS})
     target_compile_definitions(nfsu2_fast64 PUBLIC NFSU2_FAST_BACKEND=1)
+    # The pages say whether the guest's x87 is virtual (generate_fast.py --x87 double|soft80; double is the default on aarch64): the mods' hooks
+    # (x87_hooks.hpp) are compiled in the same mode.
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/generated_fast64/page_00401.cpp" FAST64_X87_VIRTUAL REGEX "^#define NFSU2_X87_VIRTUAL" LIMIT_COUNT 1)
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/generated_fast64/page_00401.cpp" FAST64_X87_SOFT80 REGEX "^#define NFSU2_X87_SOFT80" LIMIT_COUNT 1)
+    if(FAST64_X87_VIRTUAL)
+        target_compile_definitions(nfsu2_fast64 PRIVATE NFSU2_X87_VIRTUAL=1)
+    endif()
+    if(FAST64_X87_SOFT80)
+        target_compile_definitions(nfsu2_fast64 PRIVATE NFSU2_X87_SOFT80=1)
+    endif()
     target_include_directories(nfsu2_fast64 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_options(nfsu2_fast64 PRIVATE "-O${RAW_OPT_LEVEL}" -g0 -fno-fast-math -fno-strict-aliasing -Wno-unused-label -ffunction-sections)
     target_link_libraries(nfsu2_fast64 PUBLIC nfsu2_audio nfsu2_audio_code)
@@ -358,6 +368,8 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
         target_compile_definitions(speed_fast64 PRIVATE NFSU2_RUNNER_AUDIO_NUE=1 NFSU2_RUNNER_STORAGE_NUE=1)
     endif()
     if(NFSU2_HAVE_NUE AND NFSU2_D3D9_GROUP)
+        # The touch HUD module (modules/touch_hud/touch_hud.hpp): its own folder, started by the launcher with one object; its tests run without a window.
+        add_subdirectory(modules/touch_hud)
         # The game in a NUE window (plan H5): NUE's window, input, audio and nue_gfx with NUE's Direct3D 9 layer. Opens a window: not a ctest.
         add_executable(nfsu2_play64 play64.cpp)
         set_property(TARGET nfsu2_play64 PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")   # NUE's headers, not the in-tree copy
@@ -371,10 +383,20 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
         add_custom_command(OUTPUT "${IMAGE_DATA64_CPP}"
             COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_image.py" "${CMAKE_CURRENT_SOURCE_DIR}/generated/platform_image.inc" "${CMAKE_CURRENT_SOURCE_DIR}/export" "${IMAGE_DATA64_CPP}"
             DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_image.py" "${CMAKE_CURRENT_SOURCE_DIR}/generated/platform_image.inc" ${IMAGE_BLOCK_FILES64} VERBATIM)
-        add_executable(nfsu2_launcher64 WIN32 launcher64.cpp launcher_ini.cpp "${IMAGE_DATA64_CPP}")
+        if(ANDROID)
+            # Android: the app's native library, libmain.so, which SDL's activity loads and calls through SDL_main (nue::entry -> nue_main); 16 KB pages.
+            add_library(nfsu2_launcher64 SHARED launcher64.cpp launcher_ini.cpp "${IMAGE_DATA64_CPP}")
+            set_target_properties(nfsu2_launcher64 PROPERTIES OUTPUT_NAME main)
+            # SDL_main (nue::entry's main, renamed by SDL_main.h) is in a static library and nothing in the program calls it: the activity looks it up
+            # by name, so the linker is told to keep it.
+            target_link_options(nfsu2_launcher64 PRIVATE -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -Wl,--undefined=SDL_main)
+            target_link_libraries(nfsu2_launcher64 PRIVATE log android)
+        else()
+            add_executable(nfsu2_launcher64 WIN32 launcher64.cpp launcher_ini.cpp "${IMAGE_DATA64_CPP}")
+        endif()
         set_property(TARGET nfsu2_launcher64 PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")
         set_source_files_properties("${IMAGE_DATA64_CPP}" PROPERTIES COMPILE_OPTIONS "-Wno-c23-extensions;-Wno-c++-extensions")
-        target_link_libraries(nfsu2_launcher64 PRIVATE nue::entry nfsu2_platform_nue nfsu2_audio_nue nfsu2_storage_nue nfsu2_fast64)
+        target_link_libraries(nfsu2_launcher64 PRIVATE nue::entry nfsu2_platform_nue nfsu2_audio_nue nfsu2_storage_nue nfsu2_fast64 nfsu2_touch_hud)
         if(TARGET Python3::Interpreter)
             add_test(NAME launcher64_cli COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_launcher64.py" $<TARGET_FILE:nfsu2_launcher64> "${GAME_DIR}")
         endif()
@@ -385,6 +407,16 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
         add_test(NAME fast64_boot COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_fast64_boot.py" $<TARGET_FILE:speed_raw> $<TARGET_FILE:speed_fast64> "${CMAKE_CURRENT_SOURCE_DIR}/export" "${GAME_DIR}")
     endif()
 endif()
+
+# launcher.ini's [detail] keys and what the 64-bit launcher writes into the game's saved settings (no game, no window).
+add_executable(launcher_ini_tests launcher_ini_tests.cpp launcher_ini.cpp)
+target_include_directories(launcher_ini_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME launcher_ini COMMAND launcher_ini_tests)
+
+# The interface layout's arithmetic and the hit test that follows it (mods_interface_math.hpp; no game, no window).
+add_executable(interface_math_tests interface_math_tests.cpp)
+target_include_directories(interface_math_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME interface_math COMMAND interface_math_tests)
 
 # The guest memory model: identity on the 32-bit host, the arena on a 64-bit host (docs/MEMORY_MODEL_64.md).
 add_executable(guest_arena_tests guest_arena.cpp guest_arena_tests.cpp)

@@ -83,7 +83,37 @@ private:
         input_.push_back(e);
         if (input_.size() > 65536) input_.erase(input_.begin(), input_.begin() + 32768);
     }
+    // NFSU2_NUE_WINDOW_TRACE: the window's focus, size and lifecycle events; NFSU2_NUE_INPUT_TRACE: also mouse buttons and touches (a touch with the
+    // mouse emulation on comes as a finger and as mouse events).
+    static void trace_event(const nue_event& e) {
+        const char* name = nullptr;
+        switch (e.type) {
+        case NUE_EVENT_WINDOW_FOCUS_GAINED: name = "focus gained"; break;
+        case NUE_EVENT_WINDOW_FOCUS_LOST: name = "focus lost"; break;
+        case NUE_EVENT_WINDOW_PIXEL_SIZE_CHANGED: name = "pixel size changed"; break;
+        case NUE_EVENT_WINDOW_DISPLAY_CHANGED: case NUE_EVENT_DISPLAY_CHANGED: name = "display changed"; break;
+        case NUE_EVENT_APP_PAUSED: name = "app paused"; break;
+        case NUE_EVENT_APP_RESUMED: name = "app resumed"; break;
+        case NUE_EVENT_SURFACE_LOST: name = "surface lost"; break;
+        case NUE_EVENT_SURFACE_CREATED: name = "surface created"; break;
+        case NUE_EVENT_WINDOW_MOUSE_ENTER: name = "mouse enter"; break;
+        case NUE_EVENT_WINDOW_MOUSE_LEAVE: name = "mouse leave"; break;
+        default: break;
+        }
+        if (name && (trace_window() || trace_input())) {
+            if (e.type == NUE_EVENT_WINDOW_PIXEL_SIZE_CHANGED) std::fprintf(stderr, "nue window: %s to %dx%d pixels (window %u)\n", name, int(e.payload.window.x), int(e.payload.window.y), e.window_id);
+            else std::fprintf(stderr, "nue window: %s (window %u)\n", name, e.window_id);
+        }
+        if (!trace_input()) return;
+        if (e.type == NUE_EVENT_MOUSE_BUTTON_DOWN || e.type == NUE_EVENT_MOUSE_BUTTON_UP)
+            std::fprintf(stderr, "nue input: mouse button %u %s at %.0f,%.0f\n", unsigned(e.payload.button.button), e.type == NUE_EVENT_MOUSE_BUTTON_DOWN ? "down" : "up",
+                         e.payload.button.x, e.payload.button.y);
+        if (e.type == NUE_EVENT_FINGER_DOWN || e.type == NUE_EVENT_FINGER_UP || e.type == NUE_EVENT_FINGER_CANCELED)
+            std::fprintf(stderr, "nue input: finger %s at %.3f,%.3f\n", e.type == NUE_EVENT_FINGER_DOWN ? "down" : e.type == NUE_EVENT_FINGER_UP ? "up" : "canceled",
+                         e.payload.finger.x, e.payload.finger.y);
+    }
     void sort(const nue_event& e) {
+        trace_event(e);
         switch (e.type) {
         case NUE_EVENT_WINDOW_CLOSE_REQUESTED: window_event(EventKind::close); break;
         case NUE_EVENT_WINDOW_FOCUS_GAINED: window_event(EventKind::focus_gained); break;
@@ -110,6 +140,16 @@ private:
         case NUE_EVENT_MOUSE_WHEEL:
             input_event(InputEventKind::mouse_wheel, e.timestamp_ns, 0, int32_t(std::lround(e.payload.wheel.y * 120.0f)), int32_t(std::lround(e.payload.wheel.x * 120.0f)));
             break;
+        case NUE_EVENT_KEYBOARD_ADDED: case NUE_EVENT_KEYBOARD_REMOVED:
+            input_event(e.type == NUE_EVENT_KEYBOARD_ADDED ? InputEventKind::keyboard_added : InputEventKind::keyboard_removed, e.timestamp_ns, e.payload.key.device_id, 0);
+            break;
+        case NUE_EVENT_FINGER_DOWN: case NUE_EVENT_FINGER_MOTION: case NUE_EVENT_FINGER_UP: case NUE_EVENT_FINGER_CANCELED: {
+            const InputEventKind kind = e.type == NUE_EVENT_FINGER_DOWN ? InputEventKind::finger_down
+                                      : e.type == NUE_EVENT_FINGER_MOTION ? InputEventKind::finger_motion : InputEventKind::finger_up;
+            const auto unit = [](float v) { return int32_t(std::lround(std::clamp(v, 0.0f, 1.0f) * float(kFingerUnit))); };
+            input_event(kind, e.timestamp_ns, uint32_t(e.payload.finger.finger_id), unit(e.payload.finger.x), unit(e.payload.finger.y));
+            break;
+        }
         default: break;
         }
     }
@@ -189,6 +229,7 @@ public:
         const nue_result r = nue_window_create(&d, &window_);
         if (r < 0) { window_ = nullptr; return status_from(r); }
         adopted_ = false;
+        frame_ = FrameStyle{mode == WindowMode::borderless, false};
         return Status::ok;
     }
     Status adopt(NativeSurface surface) override {
@@ -254,18 +295,49 @@ public:
         if (!window_) return;
         if (trace_window()) std::fprintf(stderr, "nue window: frame %s%s", frame.borderless ? "borderless" : "framed", frame.resizable ? " resizable" : "");
         if (trace_window()) std::fputc(10, stderr);
+        frame_ = frame;
         nue_window_set_bordered(window_, frame.borderless ? NUE_FALSE : NUE_TRUE);
         nue_window_set_resizable(window_, !frame.borderless && frame.resizable ? NUE_TRUE : NUE_FALSE);
     }
     void refresh_frame() override {}                                         // NUE applies a decoration change at once
-    // NUE sizes a window by its client area; the frame is the window system's business. The "outer" rectangle of this interface is therefore the client
-    // rectangle placed on the desktop (exact for borderless windows, which is what the game's window modes use).
+    // NUE sizes and places a window by its client area; the frame is the window system's business. The "outer" rectangle of this interface is the one
+    // the Win32 layer works with (the classic non-client metrics of its AdjustWindowRect: the game asked for a client area, got that plus the frame
+    // back, and sizes its window with it), so for a framed windowed window the client area is the outer rectangle less those metrics. Without that the
+    // client area was 4 x 24 pixels larger than the game's picture, and a 1280x720 picture was stretched, with a linear filter, over 1284x744 pixels:
+    // every pixel of the frame was resampled.
+    struct Insets { int32_t left = 0, top = 0, right = 0, bottom = 0; };
+    Insets frame_insets() const {
+        Insets in;
+        if (!window_ || frame_.borderless || nue_window_get_mode(window_) != NUE_WINDOW_MODE_WINDOWED) return in;
+        const int32_t border = frame_.resizable ? 5 : 2;     // sizing frame + border, or border only (legacy_win32 WindowSystem::adjust_window_rect)
+        const int32_t caption = 20;                          // caption bar and its border
+        in.left = in.right = in.bottom = border;
+        in.top = border + caption;
+        return in;
+    }
     void place_outer(int32_t x, int32_t y, int32_t width, int32_t height) override {
         if (!window_) return;
-        if (trace_window()) std::fprintf(stderr, "nue window: place %d,%d %dx%d", x, y, width, height);
+        const Insets in = frame_insets();
+        const int32_t client_w = std::max(width - in.left - in.right, 1), client_h = std::max(height - in.top - in.bottom, 1);
+        if (trace_window()) std::fprintf(stderr, "nue window: place outer %d,%d %dx%d -> client %dx%d (frame %d,%d,%d,%d)\n", x, y, width, height, client_w, client_h, in.left, in.top, in.right, in.bottom);
+        nue_window_set_size(window_, client_w, client_h);
+        nue_window_set_position(window_, x + in.left, y + in.top);
+    }
+    // NUE sizes and places a window by its client area: SDL's position is the client's top-left corner.
+    void place_client(int32_t x, int32_t y, int32_t client_width, int32_t client_height) override {
+        if (!window_) return;
+        if (trace_window()) std::fprintf(stderr, "nue window: place client %d,%d %dx%d", x, y, client_width, client_height);
         if (trace_window()) std::fputc(10, stderr);
-        nue_window_set_size(window_, width, height);
+        nue_window_set_size(window_, client_width, client_height);
         nue_window_set_position(window_, x, y);
+    }
+    Rect client_logical_rect() override {
+        Rect r;
+        if (!window_) return r;
+        int32_t w = 0, h = 0;
+        nue_window_get_size(window_, &w, &h);
+        r.right = w; r.bottom = h;
+        return r;
     }
     void place_client_centered(int32_t client_width, int32_t client_height, int32_t display_width, int32_t display_height, bool show) override {
         if (!window_) return;
@@ -283,7 +355,8 @@ public:
         int32_t x = 0, y = 0, w = 0, h = 0;
         nue_window_get_position(window_, &x, &y);
         nue_window_get_size(window_, &w, &h);
-        r.left = x; r.top = y; r.right = x + w; r.bottom = y + h;
+        const Insets in = frame_insets();
+        r.left = x - in.left; r.top = y - in.top; r.right = x + w + in.right; r.bottom = y + h + in.bottom;
         return r;
     }
     Rect client_rect() override {                                            // pixels: what a renderer sizes its back buffer to
@@ -312,6 +385,7 @@ private:
     std::shared_ptr<Hub> hub_;
     nue_window window_ = nullptr;
     bool adopted_ = false;
+    FrameStyle frame_{false, false};   // what set_frame last asked (a window made windowed starts framed)
 };
 
 // ------------------------------------------------------------------------------------------------------------------------------------ input
@@ -335,6 +409,7 @@ public:
     uint32_t mouse_state(float* x, float* y) override { return nue_mouse_get_state(x, y); }
     uint32_t mouse_relative(float* dx, float* dy) override { return nue_mouse_get_relative_state(dx, dy); }
     bool mouse_present() override { return nue_mouse_is_present() != NUE_FALSE; }
+    uint32_t keyboards() override { return nue_keyboard_get_count(); }
 
     std::vector<GamepadInfo> gamepads() override {
         std::vector<GamepadInfo> out;

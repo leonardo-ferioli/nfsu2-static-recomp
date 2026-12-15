@@ -26,6 +26,15 @@ bool native_call_hook(Cpu& c){
 }
 constexpr uint32_t import_token_base=0xf0000000u,import_token_end=0xf0010000u,dynamic_token_base=0xf0010000u,dynamic_token_end=0xf0100000u;
 std::string sha256(const std::vector<uint8_t>& bytes){return audio_banks::sha256_hex(bytes.data(),bytes.size());}
+// The P-code temporaries (Cpu::unique, 4 MiB zero-filled per processor) are used only by the reference engine's pages (generated/, u<>/wu<>); the
+// fast backend's pages keep their temporaries in locals. A fast build gives the memory back: 4 MiB resident per guest thread and callback context.
+void release_unique_space(Cpu& c){
+#ifdef NFSU2_FAST_BACKEND
+    std::vector<uint8_t>().swap(c.unique);
+#else
+    (void)c;
+#endif
+}
 std::string hex(uint32_t v){std::ostringstream s;s<<"0x"<<std::hex<<v;return s.str();}
 }
 
@@ -47,10 +56,12 @@ Platform64::Platform64(Cpu& main,Embedded image,const std::filesystem::path& gam
       for(unsigned i=0;i<image.count;++i)if(image.blocks[i].base==base && image.blocks[i].size==size)return std::vector<uint8_t>(image.blocks[i].data,image.blocks[i].data+size);
       throw Fault(std::string("the program holds no data for guest image block ")+file);}){load_image();}
 void Platform64::load_image(){
+    release_unique_space(main_);
     auto* space=nfsu2::guest::current_address_space();
     if(!space)throw Fault("Platform64 needs the guest arena (nfsu2::guest::create_arena) before it is built");
     space_=space;
     stop_at_=host_os::environment("NFSU2_STOP_AT_IMPORT");
+    callers_of_=host_os::environment("NFSU2_CALLERS");
     trace_fails_=host_os::environment_set("NFSU2_TRACE_FAILS");
     if(g_current)throw Fault("Platform64 supports one active game image per process");
     if(!std::filesystem::is_directory(game_))throw Fault("game asset directory does not exist");
@@ -77,7 +88,17 @@ void Platform64::load_image(){
     apply_speed_settings();   // NFSU2_SPEED=0 / NFSU2_SPEED_NATIVE_CALLS=0 keep every call on the loop (the comparison run)
     g_native_hook=speed_settings().native_calls?&native_call_hook:nullptr;
 }
+void Platform64::print_callers(){
+    std::vector<std::pair<uint64_t,uint32_t>> top;
+    for(const auto& [address,count]:callers_)top.emplace_back(count,address);
+    std::sort(top.rbegin(),top.rend());
+    std::fprintf(stderr,"callers of %s (%llu calls):",callers_of_.c_str(),static_cast<unsigned long long>(callers_total_));
+    for(size_t i=0;i<top.size() && i<12;++i)std::fprintf(stderr," 0x%x=%llu",top[i].second,static_cast<unsigned long long>(top[i].first));
+    std::fprintf(stderr,"\n");
+    std::fflush(stderr);
+}
 Platform64::~Platform64(){
+    if(!callers_.empty()){std::lock_guard lock(mutex_);print_callers();}
     stopping_=true;
     g_native_hook=nullptr;
     g_current=nullptr;
@@ -102,6 +123,7 @@ std::unique_ptr<Platform64::Context> Platform64::make_context(){
     auto* space=nfsu2::guest::current_address_space();
     auto context=std::make_unique<Context>();
     context->owned=std::make_unique<Cpu>();context->cpu=context->owned.get();
+    release_unique_space(*context->cpu);
     context->stack=space->alloc_aligned(stack_size,0x1000);context->teb=space->alloc_aligned(0x1000,0x1000);
     if(!context->stack || !context->teb)throw Fault("the guest arena has no room for another guest thread");
     return context;
@@ -211,6 +233,11 @@ bool Platform64::dispatch(Cpu& c){
         throw Fault(message.str());
     }
     ++handler->calls;   // a diagnostic: the trace ends with the busiest imports
+    if(!callers_of_.empty() && token>=import_token_base && token<import_token_end && callers_of_==imports[(token-import_token_base)>>4].name){
+        std::lock_guard lock(mutex_);
+        ++callers_[stack_word(c,uint32_t(r<4>(c,16)))];
+        if((++callers_total_&((1u<<22)-1))==0)print_callers();   // every ~4 million calls, so a run that never ends still says where they come from
+    }
     // NFSU2_FRAME_TRACE: the time of every call on the presenting thread, by import name (the Direct3D methods name themselves inside)
     const char* timed_name=token>=import_token_base && token<import_token_end?imports[(token-import_token_base)>>4].name
                           :token>=method_token_base?"(Direct3D methods)":"(dynamic imports)";

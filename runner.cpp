@@ -18,12 +18,15 @@ using ActivePlatform=nfsu2raw::Platform;
 #ifdef NFSU2_HAS_MODS
 #include "mods_widescreen.hpp"
 #include "mods_detail.hpp"
+#include "mods_pacing.hpp"
 #endif
 #include "win32_facade.hpp"
 #include "platform/audio/dsound_install.hpp"
 #include "platform/audio/host_sink.hpp"
 #ifdef NFSU2_RUNNER_AUDIO_NUE
 #include "platform/audio/nue/nue_sink.hpp"
+#include "nue/core.h"
+#include "nue/power.h"
 #endif
 #ifdef NFSU2_RUNNER_STORAGE_NUE
 #include "platform/nue/nue_pack_storage.hpp"
@@ -107,8 +110,20 @@ int main(int argc,char** argv){
             if(const char* mods=std::getenv("NFSU2_BOOT64_MODS")){
                 WidescreenSettings settings;
                 if(std::string(mods)=="all"){settings.windowed_mode=1;settings.console_gamma=true;settings.custom_user_directory="UserFiles";}   // every mod that touches the window, the registry and the device
-                std::cout<<install_widescreen(settings)<<std::endl<<install_detail(DetailSettings{})<<std::endl;
-            }   // opt-in: the engine comparison (fast64_boot) runs the unmodded game   // opt-in: the engine comparison (fast64_boot) runs the unmodded game
+                // NFSU2_BOOT64_FULL_MAP=1: also the full map ([detail] full_map=on, mods_fullmap.cpp), to check that the game still starts with it.
+                DetailSettings detail;const char* full_map=std::getenv("NFSU2_BOOT64_FULL_MAP");detail.full_map=full_map && *full_map && *full_map!='0';
+                std::cout<<install_widescreen(settings)<<std::endl<<install_detail(detail)<<std::endl;
+            }   // opt-in: the engine comparison (fast64_boot) runs the unmodded game
+            // NFSU2_BOOT64_FRAME_WAIT=1: the end-of-frame wait sleeps (mods_pacing.hpp) instead of the game's loop on QueryPerformanceCounter, to compare
+            // the CPU a run costs with and without it.
+            if(std::getenv("NFSU2_BOOT64_FRAME_WAIT")){
+#ifdef NFSU2_RUNNER_AUDIO_NUE
+                nue_power_set_timer_resolution(1000);   // as nfsu2_launcher64 with power=performance: the precise sleep needs a 1 ms timer
+                std::cout<<install_frame_wait(+[](int64_t ns){nue_sleep_ns(ns,NUE_SLEEP_PRECISE);})<<std::endl;
+#else
+                std::cout<<install_frame_wait(+[](int64_t ns){std::this_thread::sleep_for(std::chrono::nanoseconds(ns));})<<std::endl;
+#endif
+            }
 #endif
             const auto log=std::filesystem::absolute(argv[2]).parent_path()/"logs/boot64_trace.log";
             std::cout<<"Platform64: "<<facade.installed_report()<<"\ntrace: "<<log<<std::endl;

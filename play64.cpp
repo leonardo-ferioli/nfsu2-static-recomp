@@ -65,6 +65,7 @@ int main(int argc, char** argv) {
     init.app_name = "Need for Speed Underground 2"; init.app_id = "nfsu2-port"; init.org_name = "NUE";
     init.log_level = NUE_LOG_INFO;
     if (!NUE_SUCCEEDED(nue_init(&init))) { std::cerr << "nue_init: " << nue_get_last_error_message() << "\n"; return 1; }
+    nue_touch_set_mouse_emulation(NUE_TRUE);   // a touch is the left mouse button at the touched point (see launcher64.cpp)
 
     int status = 0;
     {

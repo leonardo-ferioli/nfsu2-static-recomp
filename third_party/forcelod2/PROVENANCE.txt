@@ -1,0 +1,17 @@
+The full map of nfsu2_launcher64.exe ([detail] full_map=on, --full-map on) is a port of the "full map" and "LOD A" parts of
+NFSU2 ForceLOD 2 by LUCENT, https://github.com/Lucent-Mods/NFSU2_ForceLOD2, commit 75e991ec9f4421dcb00ca52775a01751f32c1dc1
+(MIT License, LICENSE in this folder).
+
+What was taken from it:
+  - the per-region rule tables fullmap_tables.h and fullmap_replace.h (copied unchanged into this folder, compiled into the program);
+  - the places it changes in SPEED2.EXE v1.2, the data layouts it reads and the reasons for each change (its docs/full_map.md,
+    docs/lod_a.md and docs/addresses.md); tools/mods/fullmap.py records those places as patch points of the translated code;
+  - the logic of its src/fullmap.cpp, src/pools.cpp and src/lod.cpp for: the streamer limits (stream heap nodes, wanted and deferred
+    lists, streaming pool, draw list, ePoly buffers, replay buffer), the world slot pools, the section slots, streaming the whole region,
+    BlockUntilLoaded in the loading screen, vertex buffers at load, the DrawVisibleSections replacement (vanilla list, extra sections by
+    the rule tables, panorama replacement, the camera-outside-every-zone fallback, the BooBoo cells) and LOD A everywhere with binding
+    on the spot. mods_fullmap.cpp re-expresses it as handlers of those patch points.
+
+What was NOT taken: the plug-in (.asi) itself, its menu, profiles, static batching, the RTX Remix parts (capture, guard radius), the
+world flares hook, the despawn and flare distances, the LAA and memory fixes, the reflection and car patches. Nothing of the mod is
+loaded at run time and the game is never patched in memory.

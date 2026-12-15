@@ -19,16 +19,27 @@
 // Everywhere else (menus, dialogs, loading screens) nothing is scaled; a backdrop that is as tall as the screen and as wide as the
 // 4:3 area is stretched to the full width, so the picture has no black bars at the sides.
 #include "mods_internal.hpp"
+#include "mods_hud_lab_hook.hpp"
+#include "mods_interface_math.hpp"
 #include "x87_hooks.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
+#include <utility>
 
 namespace nfsu2raw::mods {
+HudLabHook& hud_lab_hook() {
+    static HudLabHook hook;
+    return hook;
+}
 float current_fe_scale();      // mods_frontend.cpp: the scale the interface is drawn with now (1 outside races)
 bool fe_in_race();
 bool fe_movie_active();        // a video is playing (its own scale applies)
+std::pair<float, float> drawn_fe_scale();                               // mods_frontend.cpp: the scale the projection was last set with (x, y)
+bool hud_table_offset(float x, float y, float& dx, float& dy);          // mods_rendering.cpp: an element of the mod's HUD table at (x, y) is drawn moved by (dx, dy)
 
 namespace {
 WidescreenSettings g_settings;
@@ -43,25 +54,41 @@ bool screen_size(Screen& screen) {
     return true;
 }
 
-// What happens to the element being drawn.
-struct Decision {
-    float dx = 0.0f, dy = 0.0f;                 // translation
-    bool unscale_x = false, unscale_y = false;  // keeps filling the screen: undoes the scale about the centre
-    float stretch_x = 1.0f;                     // backdrop: widened about the centre
-    float scale = 1.0f;
-};
-struct Extent { float min_x, max_x, min_y, max_y; };
+using interface_math::Decision;
+using interface_math::Extent;
 
 struct Group {
     Extent extent;
     Decision decision;
+    uint16_t lab_key = 0;
 };
 constexpr size_t kMaxGroups = 32;
 std::array<Group, kMaxGroups> g_groups;
 size_t g_group_count = 0;
 uint32_t g_group_frame = 0;
 
-Decision decide(const Extent& box, bool allow_fill) {
+float apply(const Decision& d, float value, bool y);
+
+// The lab sees every object of a group: where the game places it and where it is drawn.
+void lab_observe(const Group& g, const Extent& box) {
+    const HudLabHook& hook = hud_lab_hook();
+    if (!hook.active || !hook.observe || !g.lab_key) return;
+    // Where it ends up on screen: apply() gives the coordinate the game is handed; the race projection then scales it by the HUD scale about the centre
+    // (see the comment at the top), so the outline does the same.
+    Screen screen;
+    const bool have_screen = screen_size(screen);
+    const auto on_screen = [&](float value, bool y) {
+        const float moved = apply(g.decision, value, y);
+        if (!have_screen || g.decision.scale == 1.0f) return moved;
+        const float center = (y ? screen.height : screen.width) * 0.5f;
+        return center + (moved - center) * g.decision.scale;
+    };
+    const float xs[2] = {on_screen(box.min_x, false), on_screen(box.max_x, false)};
+    const float ys[2] = {on_screen(box.min_y, true), on_screen(box.max_y, true)};
+    hook.observe(g.lab_key, {box.min_x, box.max_x, box.min_y, box.max_y}, {std::min(xs[0], xs[1]), std::max(xs[0], xs[1]), std::min(ys[0], ys[1]), std::max(ys[0], ys[1])});
+}
+
+Decision decide_layout(const Extent& box, bool allow_fill) {
     Decision d;
     Screen screen;
     if (!screen_size(screen) || fe_movie_active()) return d;
@@ -75,9 +102,10 @@ Decision decide(const Extent& box, bool allow_fill) {
     }
 
     const float s = current_fe_scale();
-    if (std::fabs(s - 1.0f) < 0.001f || !(s > 0.05f)) return d;
+    const bool lab = hud_lab_hook().active;    // the lab groups the HUD even when nothing is scaled
+    if (!(s > 0.05f) || (!lab && std::fabs(s - 1.0f) < 0.001f)) return d;
     d.scale = s;
-    if (g_settings.fe_anchor == false) return d;
+    if (g_settings.fe_anchor == false && !lab) return d;
     if (allow_fill && (width >= 0.85f * screen.width || height >= 0.85f * screen.height)) {   // fills the screen: stays full
         d.unscale_x = width >= 0.85f * screen.width;
         d.unscale_y = height >= 0.85f * screen.height;
@@ -92,29 +120,71 @@ Decision decide(const Extent& box, bool allow_fill) {
         const float union_w = std::max(e.max_x, box.max_x) - std::min(e.min_x, box.min_x), union_h = std::max(e.max_y, box.max_y) - std::min(e.min_y, box.min_y);
         if (touches && union_w <= 0.60f * screen.width && union_h <= 0.60f * screen.height) {
             e = {std::min(e.min_x, box.min_x), std::max(e.max_x, box.max_x), std::min(e.min_y, box.min_y), std::max(e.max_y, box.max_y)};
+            lab_observe(g_groups[i], box);
             return g_groups[i].decision;
         }
     }
-    const float k = 1.0f / s - 1.0f, zone = std::clamp(g_settings.fe_anchor_zone, 0.05f, 0.5f);
-    const float mid_x = 0.5f * (box.min_x + box.max_x), mid_y = 0.5f * (box.min_y + box.max_y);
-    float pivot_x = 0.5f * screen.width, pivot_y = 0.5f * screen.height;
-    if (mid_x < zone * screen.width) pivot_x = 0.0f;
-    else if (mid_x > (1.0f - zone) * screen.width) pivot_x = screen.width;
-    if (mid_y < zone * screen.height) pivot_y = 0.0f;
-    else if (mid_y > (1.0f - zone) * screen.height) pivot_y = screen.height;
-    d.dx = (pivot_x - 0.5f * screen.width) * k;
-    d.dy = (pivot_y - 0.5f * screen.height) * k;
-    if (g_group_count < kMaxGroups) g_groups[g_group_count++] = {box, d};
+    interface_math::anchor_translation(box, screen.width, screen.height, s, std::clamp(g_settings.fe_anchor_zone, 0.05f, 0.5f), d.dx, d.dy);
+    Group made{box, d, 0};
+    if (lab && hud_lab_hook().lookup) {
+        HudLabTransform t;
+        hud_lab_hook().lookup({box.min_x, box.max_x, box.min_y, box.max_y}, made.lab_key, t);
+        made.decision.lab_pivot_x = apply(d, t.pivot_x, false);    // `d` has no lab part yet: the pivot as the game places it, with the scale and anchoring
+        made.decision.lab_pivot_y = apply(d, t.pivot_y, true);
+        made.decision.lab = true;
+        made.decision.lab_dx = t.dx;
+        made.decision.lab_dy = t.dy;
+        made.decision.lab_scale = t.scale;
+        made.decision.lab_hidden = t.hidden;
+        d = made.decision;
+    }
+    if (g_group_count < kMaxGroups) g_groups[g_group_count++] = made;
+    lab_observe(made, box);
+    return d;
+}
+
+// ---- what was drawn where: the hit test (below) maps a button's rectangle like the element drawn there -------------------------------------------
+// Every decision for an element that is drawn as quads (an object's list, a lone quad) is kept with the box the game placed it at, for the frame being
+// drawn and the one before it (the game may test the mouse before it draws).
+struct Drawn { Extent box; Decision decision; };
+constexpr size_t kMaxDrawn = 512;
+std::array<std::array<Drawn, kMaxDrawn>, 2> g_drawn;
+std::array<size_t, 2> g_drawn_count{0, 0};
+size_t g_drawn_current = 0;
+uint32_t g_drawn_frame = 0;
+
+void record_drawn(const Extent& box, const Decision& d) {
+    if (g_drawn_frame != g_frame) {
+        g_drawn_frame = g_frame;
+        g_drawn_current ^= 1;
+        g_drawn_count[g_drawn_current] = 0;
+    }
+    size_t& count = g_drawn_count[g_drawn_current];
+    if (count < kMaxDrawn) g_drawn[g_drawn_current][count++] = {box, d};
+}
+
+// The decision of the drawn element that best matches a rectangle of the layout (none: the element is drawn as the game places it).
+Decision drawn_decision(const Extent& rect) {
+    float best = 0.0f;
+    Decision found;
+    for (size_t list = 0; list < 2; ++list)
+        for (size_t i = 0; i < g_drawn_count[list]; ++i) {
+            const float score = interface_math::overlap_score(rect, g_drawn[list][i].box);
+            if (score > best) { best = score; found = g_drawn[list][i].decision; }
+        }
+    return found;
+}
+
+Decision decide(const Extent& box, bool allow_fill) {
+    const Decision d = decide_layout(box, allow_fill);
+    if (allow_fill) record_drawn(box, d);
     return d;
 }
 
 float apply(const Decision& d, float value, bool y) {
     Screen screen;
     if (!screen_size(screen)) return value;
-    const float center = (y ? screen.height : screen.width) * 0.5f;
-    if (!y && d.stretch_x != 1.0f) return center + (value - center) * d.stretch_x;
-    if (d.scale != 1.0f && (y ? d.unscale_y : d.unscale_x)) return center + (value - center) / d.scale;
-    return value + (y ? d.dy : d.dx);
+    return interface_math::apply_decision(d, value, (y ? screen.height : screen.width) * 0.5f, y);
 }
 
 Decision g_quad, g_line, g_batch;
@@ -167,13 +237,91 @@ void line_load(Cpu& c) {
     }
     x87_push_f32(c, apply(g_line, f32_at((B ? b : a) + (Y ? 4 : 0)), Y));
 }
+
+// ---- the hit test follows the layout --------------------------------------------------------------------------------------------------------------
+// 0x52d020 (x, y, object): is the point inside the object's rectangle (0x51d9f0, the layout's coordinates relative to the interface origin)? The game
+// asks it with the mouse (x and y: the mouse object's position minus the origin) to find the button under the pointer. The mouse position itself is
+// already in the virtual space (the mod sets the factor 0x797d58 to its width and the origin 0x797d50 to its centre), so in the front end and the pause
+// menu the pointer and the layout agree. What the game cannot know is where this module and the HUD offsets move an element after the layout:
+//  - in races the interface scale (FEScale) shrinks the projection about the centre, and the anchoring moves each group to keep its zone;
+//  - HUD elements of the mod's table (mods_rendering.cpp) are drawn moved towards the sides;
+//  - the HUD lab moves and scales groups.
+// For the mouse, the object's rectangle is mapped like the element drawn there, and the pointer tested against that. Backdrops widened in the front
+// end are left as the game has them (they are not buttons). Whatever is not moved (4:3 menus, FEScale 1 outside the lab) gives the game's own answer.
+bool g_pointer_trace = false;
+uint32_t g_rect_buffer = 0;   // guest memory for the rectangle 0x51d9f0 writes
+struct TraceKey { uint32_t object = 0; bool game = false, drawn = false; } g_last_trace;
+
+bool point_is_mouse(float x, float y) {
+    const float mouse_x = float(i32_at(address_of("mouse_x"))) - f32_at(address_of("hud_pos_x_global"));
+    const float mouse_y = float(i32_at(address_of("mouse_y"))) - f32_at(address_of("fe_origin_y"));
+    return std::fabs(x - mouse_x) < 0.01f && std::fabs(y - mouse_y) < 0.01f;
+}
+
+void hit_test(Cpu& c) {
+    const uint32_t x_bits = argument(c, 0), y_bits = argument(c, 1), object = argument(c, 2);
+    const float x = as_float(x_bits), y = as_float(y_bits);
+    Screen screen;
+    if (!object || !g_rect_buffer || !point_is_mouse(x, y) || !screen_size(screen)) {
+        set_reg(c, EAX, call_original("fe_hit_test", 0, 0, {x_bits, y_bits, object}));
+        return;
+    }
+    if (!(call_function("fn_fe_object_rect", 0, 0, {object, g_rect_buffer}) & 0xff)) { set_reg(c, EAX, 0); return; }
+    const Extent layout{f32_at(g_rect_buffer), f32_at(g_rect_buffer + 8), f32_at(g_rect_buffer + 4), f32_at(g_rect_buffer + 12)};
+    const bool game_answer = interface_math::contains(layout, x, y);
+    if (fe_movie_active()) { set_reg(c, EAX, game_answer ? 1u : 0u); return; }   // a video has its own scale and no buttons
+    // An object at a position of the mod's HUD table is drawn moved by its offset (its own position is the centre of its rectangle).
+    Extent rect = layout;
+    if (const uint32_t data = u32_at(object + 0x2c)) {
+        const float px = f32_at(data + 0x1c), py = f32_at(data + 0x20);
+        float dx = 0.0f, dy = 0.0f;
+        if (std::fabs(0.5f * (rect.min_x + rect.max_x) - px) < 0.5f && std::fabs(0.5f * (rect.min_y + rect.max_y) - py) < 0.5f && hud_table_offset(px, py, dx, dy))
+            rect = {rect.min_x + dx, rect.max_x + dx, rect.min_y + dy, rect.max_y + dy};
+    }
+    // In the virtual space (the origin is its centre in x, 240 in y), as the drawn elements are recorded.
+    const float origin_x = f32_at(address_of("hud_pos_x_global")), origin_y = f32_at(address_of("fe_origin_y"));
+    const Extent placed{rect.min_x + origin_x, rect.max_x + origin_x, rect.min_y + origin_y, rect.max_y + origin_y};
+    Decision d = drawn_decision(placed);
+    d.stretch_x = 1.0f;   // a widened backdrop is not a button
+    const auto [scale_x, scale_y] = drawn_fe_scale();
+    const bool moved = rect.min_x != layout.min_x || rect.min_y != layout.min_y || scale_x != 1.0f || scale_y != 1.0f ||
+                       !interface_math::decision_axis(d, 0.5f * screen.width, false).identity() || !interface_math::decision_axis(d, 0.5f * screen.height, true).identity();
+    // Drawn where the game placed it: its own answer, to the last bit.
+    const Extent drawn = moved ? interface_math::drawn_rect(placed, interface_math::drawn_axis(d, scale_x, 0.5f * screen.width, false),
+                                                            interface_math::drawn_axis(d, scale_y, 0.5f * screen.height, true))
+                               : placed;
+    const bool answer = moved ? interface_math::contains(drawn, x + origin_x, y + origin_y) : game_answer;
+    set_reg(c, EAX, answer ? 1u : 0u);
+    // NFSU2_POINTER_TRACE=1: every object the mouse is on (by the game's layout or by what is drawn), once until the pointer is on another.
+    if (g_pointer_trace && (game_answer || answer) && (g_last_trace.object != object || g_last_trace.game != game_answer || g_last_trace.drawn != answer)) {
+        g_last_trace = {object, game_answer, answer};
+        char line[384];
+        std::snprintf(line, sizeof line, "pointer: mouse (%d, %d) = (%.1f, %.1f) in the %.1fx%.1f interface; object %08x placed [%.1f..%.1f]x[%.1f..%.1f], drawn [%.1f..%.1f]x[%.1f..%.1f] (scale %.3f%s): game %s, now %s",
+                      i32_at(address_of("mouse_x")), i32_at(address_of("mouse_y")), x + origin_x, y + origin_y, screen.width, screen.height, object, placed.min_x, placed.max_x,
+                      placed.min_y, placed.max_y, drawn.min_x, drawn.max_x, drawn.min_y, drawn.max_y, scale_x, rect.min_x != layout.min_x ? ", HUD table offset" : "",
+                      game_answer ? "hit" : "miss", answer ? "hit" : "miss");
+        GuestPlatform::active()->log_line(line);
+    }
+}
 }  // namespace
 
 void install_interface_anchoring(const WidescreenSettings& settings) {
     g_settings = settings;
+    // The hit test follows what is drawn (see hit_test): always on with the fix, it gives the game's own answer wherever nothing is moved.
+    if (!g_rect_buffer) g_rect_buffer = nfsu2::guest::to_guest(guest_storage(16));
+    if (const char* trace = std::getenv("NFSU2_POINTER_TRACE"); trace && *trace && *trace != '0') g_pointer_trace = true;
+    install_hook("fe_hit_test", hit_test);
     const bool scaled = settings.fe_scale != 1.0f || settings.auto_fit_fe;
-    if (!(settings.fe_anchor && scaled) && !settings.fe_stretch_backdrops) return;
-    events().process.push_back([] { ++g_frame; });
+    if (!(settings.fe_anchor && scaled) && !settings.fe_stretch_backdrops && !hud_lab_hook().active) return;
+    events().process.push_back([] {
+        ++g_frame;
+        const HudLabHook& hook = hud_lab_hook();
+        Screen screen{0.0f, 0.0f};
+        if (hook.active && hook.begin_frame) {
+            screen_size(screen);
+            hook.begin_frame(g_frame, screen.width, screen.height);
+        }
+    });
     install_hook("fe_batch_begin", batch_begin);
     install_hook("fe_batch_end", batch_end);
     install_hook("fe_quad_x0", quad_load<0, false>);

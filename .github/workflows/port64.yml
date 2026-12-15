@@ -68,6 +68,12 @@ jobs:
         run: |
           set -o pipefail
           cmake --build build --target nfsu2_fast64 nfsu2_launcher64 -- -k 0 2>&1 | tee build.log
+      - name: What the activity needs from libmain.so
+        run: |
+          nm="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          ls -l build/libmain.so
+          "$nm" -D --defined-only build/libmain.so | grep -E " SDL_main$| Java_org_libsdl_app_SDLActivity_nativeRunMain$| JNI_OnLoad$"
+          test "$("$nm" -D --defined-only build/libmain.so | grep -cE " SDL_main$| Java_org_libsdl_app_SDLActivity_nativeRunMain$| JNI_OnLoad$")" = 3
       - name: Build log
         if: always()
         uses: actions/upload-artifact@v4
@@ -75,3 +81,8 @@ jobs:
           name: android-arm64-build-log
           path: build.log
           if-no-files-found: ignore
+      - name: libmain.so
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-libmain
+          path: build/libmain.so

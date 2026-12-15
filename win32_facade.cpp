@@ -1,4 +1,5 @@
 #include "win32_facade_internal.hpp"
+#include "host_os.hpp"
 #include "guest_memory.hpp"
 #include <chrono>
 #include <thread>
@@ -42,8 +43,36 @@ Win32LayerOptions parse_win32_layer(const std::string& spec, std::string& error)
 
 // ------------------------------------------------------------------------------------------------------------------------------ time
 void Win32Facade::Impl::install_time() {
+    if (options.timer_resolution) time.set_timer_resolution_listener([callback = options.timer_resolution](uint32_t ms) { callback(ms * 1000u); });
     on("QueryPerformanceFrequency", 1, [this](Cpu& c) { *ptr<uint64_t>(arg(c, 0)) = time.query_performance_frequency(); return 1u; });
-    on("QueryPerformanceCounter", 1, [this](Cpu& c) { *ptr<uint64_t>(arg(c, 0)) = time.query_performance_counter(); return 1u; });
+    // NFSU2_QPC_CALLERS=1: who spins on the counter. The guest return address of every call is counted (the import's own: [esp]); the game reads the counter from small
+    // wrappers, so the word 20 bytes above it, where such a wrapper's own caller sits in the layout of the one at 0x43e5c0, is counted as well. Every 2^20 calls the
+    // busiest return addresses are written to the log (frames of the game are ~30,000 calls each in the menus: it is the limiter).
+    static const bool trace_callers = host_os::environment_set("NFSU2_QPC_CALLERS");
+    on("QueryPerformanceCounter", 1, [this](Cpu& c) {
+        *ptr<uint64_t>(arg(c, 0)) = time.query_performance_counter();
+        if (trace_callers) {
+            static std::mutex m;
+            static std::unordered_map<uint32_t, uint64_t> direct, wrapped, wrapped16;
+            static uint64_t calls = 0;
+            const uint32_t sp_value = sp(c);
+            std::lock_guard lock(m);
+            ++direct[*ptr<uint32_t>(sp_value)];
+            ++wrapped[*ptr<uint32_t>(sp_value + 20)];
+            ++wrapped16[*ptr<uint32_t>(sp_value + 16)];
+            if ((++calls & 0xFFFFF) == 0) {
+                for (auto* table : {&direct, &wrapped, &wrapped16}) {
+                    std::vector<std::pair<uint32_t, uint64_t>> top(table->begin(), table->end());
+                    std::sort(top.begin(), top.end(), [](const auto& l, const auto& r) { return l.second > r.second; });
+                    std::string line = table == &direct ? "QPC return addresses:" : table == &wrapped ? "QPC word at esp+20 (the caller of a wrapper like 0x43e5c0):" : "QPC word at esp+16 (the caller of a wrapper like 0x43bdf0):";
+                    for (size_t i = 0; i < top.size() && i < 6; ++i) { char t[48]; std::snprintf(t, sizeof t, " %08x x%llu", top[i].first, (unsigned long long)top[i].second); line += t; }
+                    platform.log_line(line);
+                }
+                direct.clear(); wrapped.clear(); wrapped16.clear();
+            }
+        }
+        return 1u;
+    });
     on("GetTickCount", 0, [this](Cpu&) { return time.get_tick_count(); });
     on("timeGetTime", 0, [this](Cpu&) { return time.time_get_time(); });
     on("GetSystemTimeAsFileTime", 1, [this](Cpu& c) { *ptr<uint64_t>(arg(c, 0)) = time.system_time_as_file_time(); return 0u; });

@@ -331,17 +331,30 @@ void Win32Facade::Impl::install_dinput() {
         auto d = device_of(arg(c, 0));
         if (!d) return ldi::hr::invalid_param;
         const uint32_t r = d->get_device_state(lw::MutableBytes(ptr<std::byte>(arg(c, 2)), arg(c, 1)));
-        if (trace) {   // a line whenever the result or the number of non-zero bytes changes (a key pressed shows as a change)
-            static std::map<uint32_t, std::pair<uint32_t, uint32_t>> last;
-            uint32_t nonzero = 0;
+        if (trace) {   // a line whenever the result or the data changes (a key pressed, a stick moved), with the number of calls so far; a joystick shows its axes and buttons
+            struct Seen { uint32_t result = 0xFFFFFFFFu; uint64_t hash = 0; uint64_t calls = 0; };
+            static std::map<uint32_t, Seen> last;
             const uint8_t* bytes = ptr<const uint8_t>(arg(c, 2));
-            for (uint32_t i = 0; r == ldi::hr::ok && i < arg(c, 1); ++i) nonzero += bytes[i] != 0;
+            uint64_t hash = 1469598103934665603ull;
+            uint32_t nonzero = 0;
+            for (uint32_t i = 0; r == ldi::hr::ok && i < arg(c, 1); ++i) { hash = (hash ^ bytes[i]) * 1099511628211ull; nonzero += bytes[i] != 0; }
             auto& seen = last[arg(c, 0)];
-            if (seen != std::make_pair(r, nonzero)) {
-                seen = {r, nonzero};
-                char t[96]; std::snprintf(t, sizeof t, "GetDeviceState %08x size %u -> 0x%08x, %u bytes not zero", arg(c, 0), arg(c, 1), r, nonzero);
+            ++seen.calls;
+            if (seen.result != r || seen.hash != hash) {
+                seen.result = r; seen.hash = hash;
+                char t[220];
+                if (r == ldi::hr::ok && (arg(c, 1) == 272 || arg(c, 1) == 80)) {       // DIJOYSTATE2 / DIJOYSTATE: lX lY lZ lRx lRy lRz, 4 POV, 32 buttons
+                    int32_t axes[6]; std::memcpy(axes, bytes, sizeof axes);
+                    uint32_t pov0; std::memcpy(&pov0, bytes + 32, 4);
+                    uint32_t down = 0;
+                    for (uint32_t b = 0; b < 32; ++b) down |= uint32_t((bytes[48 + b] & 0x80) != 0) << b;
+                    std::snprintf(t, sizeof t, "GetDeviceState %08x joystick (call %llu): X %d Y %d Z %d Rx %d Ry %d Rz %d pov0 0x%x buttons 0x%08x", arg(c, 0), (unsigned long long)seen.calls, axes[0], axes[1], axes[2], axes[3], axes[4], axes[5], pov0, down);
+                } else {
+                    std::snprintf(t, sizeof t, "GetDeviceState %08x size %u -> 0x%08x, %u bytes not zero (call %llu)", arg(c, 0), arg(c, 1), r, nonzero, (unsigned long long)seen.calls);
+                }
                 note(t);
             }
+            if (seen.calls % 1000 == 0) { char t[96]; std::snprintf(t, sizeof t, "GetDeviceState %08x: %llu calls so far", arg(c, 0), (unsigned long long)seen.calls); note(t); }
         }
         return r;
     }));

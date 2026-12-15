@@ -201,6 +201,14 @@
    "default": 0
   },
   {
+   "name": "hook_fe_hit_test",
+   "default": 0
+  },
+  {
+   "name": "hook_mouse_window_origin",
+   "default": 0
+  },
+  {
    "name": "hook_fov",
    "default": 0
   },
@@ -903,6 +911,20 @@
    "pop": 0
   },
   {
+   "name": "fe_hit_test",
+   "begin": 5427232,
+   "end": null,
+   "mode": "function",
+   "pop": 0
+  },
+  {
+   "name": "mouse_window_origin",
+   "begin": 6027201,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
    "name": "fov",
    "begin": 6061907,
    "end": 6061913,
@@ -1122,6 +1144,31 @@
    "name": "fe_scale_y",
    "address": 7973908,
    "byte": 6049935
+  },
+  {
+   "name": "fn_fe_hit_test",
+   "address": 5427232,
+   "byte": 5427232
+  },
+  {
+   "name": "fn_fe_object_rect",
+   "address": 5364208,
+   "byte": 5364208
+  },
+  {
+   "name": "mouse_x",
+   "address": 8872916,
+   "byte": 5295474
+  },
+  {
+   "name": "mouse_y",
+   "address": 8872920,
+   "byte": 5295496
+  },
+  {
+   "name": "fe_origin_y",
+   "address": 7920176,
+   "byte": 5295502
   },
   {
    "name": "hud_scale_x",

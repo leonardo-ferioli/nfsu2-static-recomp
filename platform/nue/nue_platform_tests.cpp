@@ -4,6 +4,8 @@
 #include "nue/nue.h"
 #include "nue/null_backend.h"
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <cstdio>
 #include <filesystem>
@@ -59,10 +61,24 @@ int main() {
         check(window.client_rect().right == 640 && window.client_rect().bottom == 480 && window.client_rect().left == 0, "client rectangle in pixels, origin zero");
         window.place_client_centered(800, 600, 1920, 1080, true);
         const Rect outer = window.outer_rect();
-        check(outer.left == 560 && outer.top == 240 && outer.right == 1360 && outer.bottom == 840, "centred on the display");
+        check(outer.left == 558 && outer.top == 218 && outer.right == 1362 && outer.bottom == 842, "centred on the display by its client area (the frame is added around it)");
         check(window.client_rect().right == 800 && window.client_rect().bottom == 600, "client size after placing");
         window.place_outer(10, 20, 320, 200);
         check(window.outer_rect().left == 10 && window.outer_rect().top == 20 && window.outer_rect().right == 330 && window.outer_rect().bottom == 220, "place_outer");
+        // The outer rectangle is the Win32 layer's: for a framed window the client area is that less the classic frame (2 px sides and bottom, 22 px top), so that
+        // a game that asked for a 1280x720 client and got 1284x744 back shows its picture in 1280x720 pixels, not stretched over 1284x744.
+        check(window.client_rect().right == 316 && window.client_rect().bottom == 176, "a framed window's client area is the outer rectangle less the frame");
+        window.place_outer(0, 0, 1284, 744);
+        check(window.client_rect().right == 1280 && window.client_rect().bottom == 720, "1284x744 outer = 1280x720 client");
+        check(window.outer_rect().left == 0 && window.outer_rect().top == 0 && window.outer_rect().right == 1284 && window.outer_rect().bottom == 744, "and its outer rectangle reads back");
+        window.set_frame({false, true});
+        window.place_outer(0, 0, 1290, 750);
+        check(window.client_rect().right == 1280 && window.client_rect().bottom == 720, "a resizable frame is 5 px: 1290x750 outer = 1280x720 client");
+        window.set_frame({true, false});
+        window.place_outer(0, 0, 1280, 720);
+        check(window.client_rect().right == 1280 && window.client_rect().bottom == 720, "a borderless window's client area is its outer rectangle");
+        window.set_frame({false, false});
+        window.place_outer(10, 20, 320, 200);
         check(window.set_mode(WindowMode::borderless) == Status::ok, "set_mode borderless");
         check(window.set_mode(WindowMode::borderless) == Status::ok, "the same mode again is not an error");
         check(window.set_mode(WindowMode::windowed) == Status::ok, "set_mode windowed");
@@ -129,6 +145,45 @@ int main() {
         input.pump();
         check(wheel.size() == 1 && wheel[0].value == 240, "wheel notches are 120 per unit");
         input.remove_listener(wheel_listener);
+
+        // ---- fingers: down, motion and up with their window position (the touch HUD reads these; two fingers at once)
+        std::vector<InputEvent> fingers;
+        const uint32_t finger_listener = input.add_listener([&](const InputEvent& event) {
+            if (event.kind == InputEventKind::finger_down || event.kind == InputEventKind::finger_motion || event.kind == InputEventKind::finger_up) fingers.push_back(event);
+        });
+        nue_null_touch(7, 0.25f, 0.75f, 0);
+        nue_null_touch(9, 0.90f, 0.50f, 0);
+        nue_null_touch(7, 0.30f, 0.75f, 1);
+        nue_null_touch(7, 0.30f, 0.75f, 2);
+        input.pump();
+        const auto near_unit = [](int32_t value, float expected) { return std::abs(value - int32_t(std::lround(expected * float(kFingerUnit)))) <= 1; };
+        check(fingers.size() == 4, "four finger events");
+        if (fingers.size() == 4) {
+            check(fingers[0].kind == InputEventKind::finger_down && fingers[0].code == 7 && near_unit(fingers[0].value, 0.25f) && near_unit(fingers[0].value2, 0.75f), "finger 7 down at 0.25,0.75");
+            check(fingers[1].kind == InputEventKind::finger_down && fingers[1].code == 9 && near_unit(fingers[1].value, 0.90f), "finger 9 down while 7 is held");
+            check(fingers[2].kind == InputEventKind::finger_motion && fingers[2].code == 7 && near_unit(fingers[2].value, 0.30f), "finger 7 moves");
+            check(fingers[3].kind == InputEventKind::finger_up && fingers[3].code == 7, "finger 7 up");
+        }
+        nue_null_touch(9, 0.90f, 0.50f, 2);
+        input.pump();
+        input.remove_listener(finger_listener);
+
+        // ---- hardware keyboards: the count and the connect / disconnect events (the HUD choice follows them)
+        std::vector<InputEvent> keyboard_events;
+        const uint32_t keyboard_listener = input.add_listener([&](const InputEvent& event) {
+            if (event.kind == InputEventKind::keyboard_added || event.kind == InputEventKind::keyboard_removed) keyboard_events.push_back(event);
+        });
+        input.pump();
+        keyboard_events.clear();
+        check(input.keyboards() == 1, "the null backend starts with one keyboard");
+        nue_null_set_keyboard_present(NUE_FALSE);
+        input.pump();
+        check(input.keyboards() == 0 && keyboard_events.size() == 1 && keyboard_events[0].kind == InputEventKind::keyboard_removed, "keyboard disconnected: count 0, one removed event");
+        nue_null_set_keyboard_present(NUE_TRUE);
+        input.pump();
+        check(input.keyboards() == 1 && keyboard_events.size() == 2 && keyboard_events[1].kind == InputEventKind::keyboard_added
+              && keyboard_events[1].code == keyboard_events[0].code, "keyboard connected again: count 1, one added event with the same id");
+        input.remove_listener(keyboard_listener);
 
         // ---- a gamepad: added, listed with its raw layout, removed
         std::vector<InputEvent> pad_events;
