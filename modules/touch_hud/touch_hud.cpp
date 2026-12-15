@@ -49,6 +49,10 @@ public:
     void place_client_centered(int32_t cw, int32_t ch, int32_t dw, int32_t dh, bool show) override { base_.place_client_centered(cw, ch, dw, dh, show); }
     platform::Rect outer_rect() override { return base_.outer_rect(); }
     platform::Rect client_rect() override { return base_.client_rect(); }
+    // The two the Win32 layer also uses: where it puts the client area, and the client area in the units of the mouse position (GetCursorPos scales the
+    // pointer by it: in pixels, a scaled display would put every click elsewhere).
+    void place_client(int32_t x, int32_t y, int32_t width, int32_t height) override { base_.place_client(x, y, width, height); }
+    platform::Rect client_logical_rect() override { return base_.client_logical_rect(); }
     bool cursor_inside_client() override { return base_.cursor_inside_client(); }
     void show_cursor(bool show) override { base_.show_cursor(show && !touch()); }
     void show_cursor_forced() override {
@@ -85,7 +89,7 @@ public:
     }
     ~GameMouseInput() override { base_.remove_listener(forwarder_); }
 
-    // A finger in a menu (window pixels): the click the game sees.
+    // A finger in a menu (in the units of the mouse position, the window's logical coordinates): the click the game sees.
     void tap(bool down, float x, float y, int64_t time_ns) {
         if (down && muted()) return;                     // a release always goes through: a tap that ended the pause lifts in the race
         if (!down) {
@@ -216,7 +220,7 @@ struct TouchHud::Impl {
     std::unique_ptr<GameTrace> trace;          // NFSU2_TOUCH_TRACE=1: the game's state in the log, once a frame
     std::unique_ptr<PointerGuardWindow> window;   // game_window()
     std::unique_ptr<GameMouseInput> game_mouse;   // game_input(): no mouse in races, a finger is a click in menus
-    platform::Window* real_window = nullptr;      // game_window()'s base: its client size turns finger positions into pixels
+    platform::Window* real_window = nullptr;      // game_window()'s base: its client size turns finger positions into the mouse position's units
 
     // The system's mouse pointer: hidden while the HUD is touch (menus included: a touch is still a click there, the pointer is not wanted),
     // given back when the HUD becomes classic. The game shows it again with ShowCursor at times, so it is hidden again twice a second.
@@ -257,7 +261,7 @@ struct TouchHud::Impl {
     void menu_finger(const platform::InputEvent& e) {
         using platform::InputEventKind;
         if (!game_mouse || !real_window || hud::current_hud_mode() != hud::HudMode::touch) return;
-        const platform::Rect r = real_window->client_rect();
+        const platform::Rect r = real_window->client_logical_rect();   // the units of the mouse position the tap stands for
         const float w = float(r.right - r.left), h = float(r.bottom - r.top);
         if (w <= 0 || h <= 0) return;
         const float x = float(e.value) / float(platform::kFingerUnit) * w, y = float(e.value2) / float(platform::kFingerUnit) * h;
