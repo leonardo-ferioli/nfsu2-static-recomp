@@ -63,9 +63,10 @@ swaps 3 and 4 (the loose file before the packages). A package NUE cannot rebuild
   is cut short (the phone locked, the app closed) continues with the files that are left; a changed source or another variant set converts that file again; a package that was
   deleted is made again. Workers: `pack_jobs=` (default 2) files at the same time, biggest first.
 * **Progress.** The launcher log (`nfsu2_launcher64.log`): every two seconds "N / M files, P% of the bytes (file)". A screen is the NUE UI's job when there is one.
-* **Cost** (Windows x64 measured with `nue_pack`: 768 files, 18.9 minutes of CPU in total at 2 jobs x 4 threads before; here one thread per file) and **memory**: the builder
-  holds a whole container and its packages in memory; the two streaming tracks (118 and 120 MB) are the peak (about 3x their size).
-* The packages made hold the `source` variant too (a pack that the game can be rebuilt from, `PackStorage`), so `packs/main` is about 60% of the size of the PC copy (1.2 GB for 1.9 GB, ASTC only).
+* **Cost, measured** (Windows x64, Release, `nue_pack_real_tests --convert-to`, the user's PC copy, ASTC variant, 2 jobs, quality fast): 768 packages written and 6 non-containers skipped in
+  **98.5 s**, 788 MB of source files -> 1187 MB of packages (source variant + ASTC), peak memory of the process **674 MB** working set (the two streaming tracks of 118 and 120 MB
+  are the peak: the builder holds a container and its package), a second run finds all 768 done in 1.3 s, and 721 of them rebuild the original files byte for byte (the other 47
+  are the exporter problem of `docs/NUEPACK_STORAGE.md`; they are read from the user's copy). A phone will take several times longer: not measured.
 
 Quick tests on a device, skipping the conversion (Android, `<package>` is the app's):
 
