@@ -31,7 +31,10 @@
 #include "platform/display.hpp"
 #include "platform/null/null_platform.hpp"
 #include <array>
+#include <algorithm>
 #include <bit>
+#include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <map>
 #include <tuple>
@@ -51,7 +54,7 @@ constexpr uint32_t kOk = 0, kInvalidCall = 0x8876086Cu, kNotAvailable = 0x887608
 constexpr uint32_t kFmtA8R8G8B8 = 21, kFmtX8R8G8B8 = 22, kFmtR5G6B5 = 23, kFmtX1R5G5B5 = 24, kFmtA1R5G5B5 = 25, kFmtA2R10G10B10 = 35, kFmtVertexData = 100;
 constexpr uint32_t kUsageRenderTarget = 1, kUsageDepthStencil = 2, kUsageQueryVertexTexture = 0x00100000;
 constexpr uint32_t kPoolSystemMem = 2, kPoolScratch = 3;
-constexpr uint32_t kLockReadOnly = 0x10;
+constexpr uint32_t kLockReadOnly = 0x10, kLockDiscard = 0x2000;
 constexpr uint32_t kCreateFpuPreserve = 0x2;
 constexpr uint32_t kCreateMultithreaded = 0x4;   // D3DCREATE_MULTITHREADED: the application asks the runtime to serialise its calls
 constexpr uint32_t kTypeSurface = 1, kTypeTexture = 3, kTypeCubeTexture = 5, kTypeVertexBuffer = 6, kTypeIndexBuffer = 7;
@@ -118,6 +121,10 @@ struct Object {
     std::vector<BufferLock> buffer_locks;                  // Lock calls not unlocked yet (the newest last)
     struct TextureLock { uint32_t bounce = 0, bytes = 0; std::byte* staging = nullptr; bool read_only = false; };
     std::map<uint32_t, TextureLock> texture_locks;         // by face * levels + level
+    // What the layer can hold for a Lock (it keeps a copy of a level only from an Unlock that wrote, or from UpdateTexture): bit face * levels + level is set once a
+    // level was unlocked for writing; other_writes once UpdateTexture or StretchRect wrote to the texture. A level with neither shows zeros to a Lock.
+    uint64_t written_mask = 0;
+    bool other_writes = false;
     bool surface_locked = false;
     std::vector<uint8_t> blob;                             // a declaration's elements, a shader's tokens
     std::map<std::array<uint8_t, 16>, std::vector<uint8_t>> private_data;
@@ -222,6 +229,26 @@ struct D3D9Group {
     std::map<std::string, int> unsupported_seen;
     std::set<std::string> traced;
     bool trace = false;
+    // Locks of textures: what the guest was handed and what had to be copied for it (win32_facade_d3d9.cpp, lock_texture), kept for the log.
+    struct LockClass { uint32_t pool, format, width, height; bool operator<(const LockClass& o) const { return std::tie(pool, format, width, height) < std::tie(o.pool, o.format, o.width, o.height); } };
+    struct LockTotals { uint64_t locks = 0, discard = 0, read_only = 0, no_data = 0, with_data = 0, with_data_write = 0, bytes_copied = 0, bytes_skipped = 0; };
+    LockTotals lock_totals;
+    std::map<LockClass, uint64_t> relock_classes;          // locks that had to show contents, written again without DISCARD: the textures that need a kept copy
+    // NFSU2_D3D9_STARTUP_TRACE=<seconds> (NFSU2_D3D9_TRACE: 10): after CreateDevice, once a second, what the layer did in that second (the deltas of its counters and
+    // its audit), and every Present that took more than 100 ms. It tells whether a black screen at the start comes from the layer (textures sampled before they had
+    // data, render targets sampled before rendered, skipped draws, programs made at a draw) or from the game.
+    struct StartupTrace {
+        using Clock = std::chrono::steady_clock;
+        double seconds = 0;
+        Clock::time_point start, last_second, last_present;
+        uint32_t second = 0;
+        uint64_t presents = 0, presents_at_last = 0;
+        double longest_ms = 0;
+        bool first_present_seen = false, first_draw_seen = false;
+        d9::LayerStats before;
+        LockTotals locks_before;
+    };
+    StartupTrace startup;
     std::unique_ptr<plat::Display> display_owned;
     struct Mode { uint32_t width, height, refresh; };
     std::vector<Mode> modes;                               // the primary display's modes (D3DFMT_X8R8G8B8)
@@ -321,7 +348,8 @@ struct D3D9Group {
         for (auto& r : d.render_targets) bind(r, 0);
         bind(d.indices, 0); bind(d.depth_stencil, 0); bind(d.declaration, 0); bind(d.vertex_shader, 0); bind(d.pixel_shader, 0);
         bind(d.back_buffer, 0); bind(d.auto_depth, 0);
-        if (d.core) { impl.platform.log_line("d3d9: device released; what the translator could not do:\n" + d.core->report()); d.core->flush(); }
+        if (d.core) { log_lock_summary(); impl.platform.log_line("d3d9: device released; what the translator could not do:\n" + d.core->report()); d.core->flush(); }
+        startup.seconds = 0;
         const uint32_t d3d = d.d3d;
         std::unique_ptr<DeviceState> gone = std::move(dev);   // objects the game still holds lose their layer from here on
         gone->release_layer();
@@ -484,7 +512,84 @@ struct D3D9Group {
             result = present();
         }
         frame_trace::end_frame(c.instructions);
+        if (startup.seconds > 0) startup_trace_present();
         return result;
+    }
+
+    static std::string startup_seconds(double ms) { char b[32]; std::snprintf(b, sizeof b, "%.0f", ms); return b; }
+    void startup_trace_begin() {
+        double seconds = 0;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        if (const char* v = std::getenv("NFSU2_D3D9_STARTUP_TRACE")) seconds = std::atof(v);
+#pragma clang diagnostic pop
+        if (seconds <= 0 && trace) seconds = 10;
+        startup = StartupTrace{};
+        startup.seconds = seconds;
+        if (seconds <= 0) return;
+        startup.start = startup.last_second = startup.last_present = StartupTrace::Clock::now();
+        if (dev && dev->core) startup.before = dev->core->stats();
+        startup.locks_before = lock_totals;
+        impl.platform.log_line("d3d9 startup: tracing the first " + std::to_string(int(seconds)) + " s after CreateDevice (NFSU2_D3D9_STARTUP_TRACE)");
+    }
+    // After every Present of the first seconds: the first Present and the first draw, slow Presents, and once a second the layer's counters (this second) and audit.
+    void startup_trace_present() {
+        using Clock = StartupTrace::Clock;
+        StartupTrace& st = startup;
+        if (!dev || !dev->core) return;
+        const Clock::time_point now = Clock::now();
+        auto ms = [](Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
+        const double since_start = ms(now - st.start);
+        const double gap = ms(now - st.last_present);
+        st.last_present = now;
+        ++st.presents;
+        st.longest_ms = std::max(st.longest_ms, gap);
+        const d9::LayerStats& s = dev->core->stats();
+        auto line = [&](const std::string& text) { impl.platform.log_line("d3d9 startup +" + startup_seconds(since_start) + " ms: " + text); };
+        if (!st.first_present_seen) { st.first_present_seen = true; line("first Present (the game's frame " + std::to_string(st.presents) + ")"); }
+        else if (gap > 100) line("Present " + startup_seconds(gap) + " ms after the one before (frame " + std::to_string(st.presents) + ")");
+        if (!st.first_draw_seen && s.draws > 0) { st.first_draw_seen = true; line("first draw reached the layer (draws " + std::to_string(s.draws) + ", frame " + std::to_string(st.presents) + ")"); }
+        if (ms(now - st.last_second) < 1000) return;
+        st.last_second = now;
+        ++st.second;
+        const d9::LayerStats& b = st.before;
+        const LockTotals& l = lock_totals;
+        const LockTotals& lb = st.locks_before;
+        auto d = [](uint64_t a, uint64_t c) { return std::to_string(a - std::min(a, c)); };
+        char mb[64];
+        std::snprintf(mb, sizeof mb, "%.1f", double(s.texture_upload_bytes - std::min(s.texture_upload_bytes, b.texture_upload_bytes)) / 1048576.0);
+        std::string text = "second " + std::to_string(st.second) + ": " + std::to_string(st.presents - st.presents_at_last) + " Presents (longest gap " + startup_seconds(st.longest_ms) + " ms), draws +" + d(s.draws, b.draws) +
+                           " (skipped +" + d(s.draws_skipped, b.draws_skipped) + "), passes +" + d(s.passes, b.passes) + ", clears +" + d(s.clears, b.clears) + ", layer frames +" + d(s.frames, b.frames) +
+                           "; programs +" + d(s.programs, b.programs) + " (shader failures +" + d(s.shader_failures, b.shader_failures) + "), texture uploads +" + d(s.texture_uploads, b.texture_uploads) + " (" + mb +
+                           " MB), textures created +" + d(s.textures_created, b.textures_created) + ", sampled before upload +" + d(s.sampled_before_upload, b.sampled_before_upload) +
+                           ", render targets sampled before rendered +" + d(s.rt_sampled_stale, b.rt_sampled_stale) + ", draws with a missing texture +" + d(s.missing_texture_draws, b.missing_texture_draws) +
+                           ", create failures +" + d(s.texture_create_failures + s.buffer_create_failures, b.texture_create_failures + b.buffer_create_failures) +
+                           "; texture locks +" + d(l.locks, lb.locks) + " (DISCARD +" + d(l.discard, lb.discard) + ", with contents +" + d(l.with_data, lb.with_data) + ", bytes copied to the game +" +
+                           d(l.bytes_copied, lb.bytes_copied) + ", skipped +" + d(l.bytes_skipped, lb.bytes_skipped) + ")";
+        line(text);
+        std::string audit;
+        audit = dev->core->audit();   // on the threaded layer this waits for the worker to finish what was queued
+        line("layer audit: " + audit);
+        st.before = s;
+        st.locks_before = l;
+        st.presents_at_last = st.presents;
+        st.longest_ms = 0;
+        if (double(st.second) >= st.seconds) { st.seconds = 0; line("trace over"); }
+    }
+    void log_lock_summary() {
+        const LockTotals& l = lock_totals;
+        if (!l.locks) return;
+        std::string text = "d3d9: texture locks: " + std::to_string(l.locks) + " (" + std::to_string(l.discard) + " DISCARD, " + std::to_string(l.read_only) + " read-only, " + std::to_string(l.no_data) +
+                           " of levels that held nothing yet, " + std::to_string(l.with_data) + " of levels that held contents, " + std::to_string(l.with_data_write) +
+                           " of those for writing without DISCARD: they need the layer's kept copy); the guest was handed " + std::to_string(l.bytes_copied >> 20) + " MB copied from the layer and " +
+                           std::to_string(l.bytes_skipped >> 20) + " MB not copied (DISCARD or empty levels)";
+        std::vector<std::pair<uint64_t, LockClass>> top;
+        for (const auto& [k, n] : relock_classes) top.push_back({n, k});
+        std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        for (size_t i = 0; i < top.size() && i < 6; ++i)
+            text += (i ? "; " : "\n  written again without DISCARD: ") + std::to_string(top[i].first) + " x pool " + std::to_string(top[i].second.pool) + " format " + std::to_string(top[i].second.format) + " " +
+                    std::to_string(top[i].second.width) + "x" + std::to_string(top[i].second.height);
+        impl.platform.log_line(text);
     }
 
     // ---- locks
@@ -510,11 +615,27 @@ struct D3D9Group {
         }
         const uint32_t bytes = d9::level_bytes(info, w, h);
         Object::TextureLock record;
-        record.bounce = guest_alloc(bytes);
+        record.bounce = guest_alloc(bytes);   // zero filled
         record.bytes = bytes;
         record.staging = lock.value.data;
         record.read_only = (flags & kLockReadOnly) != 0;
-        if (bytes) std::memcpy(ptr<void>(record.bounce), lock.value.data, bytes);   // what the texture holds (or zeros)
+        // The layer's staging holds the level's kept copy unless the lock is DISCARD, and a kept copy comes only from an Unlock that wrote or from UpdateTexture: for a
+        // DISCARD lock, or a level nothing was written to, the staging is zeros, which the guest's block already is, so the copy is skipped.
+        const bool discard = (flags & kLockDiscard) != 0;
+        const bool written = t.other_writes || key >= 64 || ((t.written_mask >> key) & 1) != 0;
+        LockTotals& totals = lock_totals;
+        ++totals.locks;
+        if (discard) ++totals.discard;
+        if (record.read_only) ++totals.read_only;
+        if (!discard) {
+            if (!written) ++totals.no_data;
+            else {
+                ++totals.with_data;
+                if (!record.read_only) { ++totals.with_data_write; ++relock_classes[LockClass{t.pool, t.format, t.width, t.height}]; }
+            }
+        }
+        if (bytes && !discard && written) { std::memcpy(ptr<void>(record.bounce), lock.value.data, bytes); totals.bytes_copied += bytes; }   // what the texture holds
+        else totals.bytes_skipped += bytes;
         t.texture_locks[key] = record;
         put_words(locked_out, {lock.value.pitch, record.bounce});
         return kOk;
@@ -527,6 +648,7 @@ struct D3D9Group {
         const Object::TextureLock record = it->second;
         t.texture_locks.erase(it);
         if (!record.read_only && record.bytes) std::memcpy(record.staging, ptr<const void>(record.bounce), record.bytes);
+        if (!record.read_only && key < 64) t.written_mask |= uint64_t(1) << key;
         guest_free(record.bounce);
         return to_hresult(L->unlock_texture(t.texture, level, face));
     }
@@ -816,6 +938,12 @@ void D3D9Group::install() {
         std::string error;
         d9::LayerOptions options;
         options.log = layer_log;
+        // the budget of the copies of texture contents the layer keeps for a later Lock (layer default 160 MB): NFSU2_D3D9_TEXTURE_COPY_MB. The game writes some levels again
+        // without DISCARD (log_lock_summary), so a level over the budget would come back empty; the copies have peaked at about 68 MB in the logs, so the default stays.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        if (const char* v = std::getenv("NFSU2_D3D9_TEXTURE_COPY_MB")) if (*v) options.texture_copy_mb = uint32_t(std::atoi(v));
+#pragma clang diagnostic pop
 #if NFSU2_HAVE_NUE
         if (g->impl.options.d3d9_device) {   // the host's device: NUE's layer on its nue_gfx (the game draws into the NUE window)
             state->host_device = g->impl.options.d3d9_device(window, ww ? ww : 640, wh ? wh : 480, options, error);
@@ -855,6 +983,9 @@ void D3D9Group::install() {
         apply_fpu_mode(c, arg(c, 4));
         std::memcpy(ptr<void>(pp_address), pp, sizeof pp);   // what the runtime filled in (sizes, format, count)
         put(out, device.address);
+        g->lock_totals = LockTotals{};
+        g->relock_classes.clear();
+        g->startup_trace_begin();
         g->impl.platform.log_line("d3d9: CreateDevice: behaviour 0x" + [](uint32_t v) { char b[16]; std::snprintf(b, sizeof b, "%x", v); return std::string(b); }(arg(c, 4)) +
                                   ", " + std::to_string(pp[0]) + "x" + std::to_string(pp[1]) + ", format " + std::to_string(pp[2]) + ", depth " + std::to_string(pp[9] ? pp[10] : 0) +
                                   (pp[8] ? ", windowed" : ", full screen") + ", interval " + std::to_string(pp[13]) + ", window " + std::to_string(ww) + "x" + std::to_string(wh));
@@ -984,6 +1115,7 @@ void D3D9Group::install() {
         Object* from = g->texture_of(arg(c, 1));
         Object* to = g->texture_of(arg(c, 2));
         if (!L() || !from || !to) return kInvalidCall;
+        to->other_writes = true;
         const nue::Status s = L()->update_texture(from->texture, to->texture);
         if (s == nue::Status::unsupported) return g->unsupported("UpdateTexture");
         return s == nue::Status::ok ? kOk : kInvalidCall;
@@ -1011,6 +1143,7 @@ void D3D9Group::install() {
         int32_t a[4] = {}, b[4] = {};
         if (arg(c, 2)) std::memcpy(a, ptr<const void>(arg(c, 2)), 16);
         if (arg(c, 4)) std::memcpy(b, ptr<const void>(arg(c, 4)), 16);
+        if (to->surface_kind == SurfaceKind::texture_level) if (Object* tex = g->find(to->container)) tex->other_writes = true;
         return to_hresult(L()->stretch_rect(from->surface, arg(c, 2) ? a : nullptr, to->surface, arg(c, 4) ? b : nullptr, arg(c, 5)));
     });
     method(dv, "Device::ColorFill", 4, [g](Cpu&) -> uint32_t { return g->unsupported("ColorFill"); });
