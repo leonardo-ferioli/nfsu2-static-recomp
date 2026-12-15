@@ -88,7 +88,7 @@ const char* usage_text =
     "  --hud auto|classic|touch          HUD de carrera: auto = clasico con teclado o mando conectado, tactil sin ninguno\n"
     "  --touch-assets CARPETA            imagenes de los controles tactiles (arrows/, pedals/...; por defecto touch junto al programa)\n"
     "  --console-hub pc|ps2|xbox         menus y HUD de carrera de PlayStation 2 o Xbox, de la carpeta [console_hub] folder (console hubs)\n"
-    "  -xbox, -playstation (-ps2), -pc   lo mismo, abreviado: fuerza el frontend de Xbox, de PlayStation 2 o el del PC\n"
+    "  --xbox, --playstation (--ps2), --pc  lo mismo, abreviado: fuerza el frontend de Xbox, de PlayStation 2 o el del PC\n"
     "  --hud-lab            laboratorio de HUD: edita el HUD de carrera en vivo con comandos de texto (modules/touch_hud/tools/hudlab.py); ver modules/touch_hud/HUD_LAB.md\n"
     "  --hud-lab-dir CARPETA  carpeta del laboratorio (disposiciones .ini, cmd.txt/reply.txt, capturas; por defecto hud_lab)\n"
     "  --hud-lab-layout NOMBRE disposicion que se carga al empezar (por defecto: original = el HUD del juego tal cual)\n"
@@ -237,10 +237,10 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--hud-lab-dir") config.touch.lab_dir = value();
         else if (arg == "--hud-lab-layout") config.touch.lab_layout = value();
         else if (arg == "--console-hub") console_hub_profile = value();
-        // Short forms that force a console's front end: -xbox, -playstation (or -ps2), and -pc for the PC's own.
-        else if (arg == "-xbox" || arg == "--xbox") console_hub_profile = "xbox";
-        else if (arg == "-playstation" || arg == "--playstation" || arg == "-ps2" || arg == "--ps2") console_hub_profile = "ps2";
-        else if (arg == "-pc" || arg == "--pc") console_hub_profile = "pc";
+        // Short forms that force a console's front end: --xbox, --playstation (or --ps2), and --pc for the PC's own.
+        else if (arg == "--xbox") console_hub_profile = "xbox";
+        else if (arg == "--playstation" || arg == "--ps2") console_hub_profile = "ps2";
+        else if (arg == "--pc") console_hub_profile = "pc";
         else throw std::runtime_error("opcion desconocida: " + arg);
     }
     if (windowed_requested) {
