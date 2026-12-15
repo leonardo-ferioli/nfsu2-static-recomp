@@ -76,12 +76,34 @@ The region check, `0x2dbbf8`, is true when the region index at gp-0x1864 (0x567d
 table at 0x517140 (20-byte entries: name, code, PAL flag, suffix, boot ELF): 0 AMERICA (SLUS_21065), 1 EUROPE (SLES_52725), 2 KOREA,
 3 JAPAN, 4 TAIWAN, 5–9 UK/FRANCE/GERMANY/ITALY/SPAIN, 10 ROA, 11 CHINA, 12 THAILAND, 13 SOUTH AMERICA. So the Sony-logo drawing is the
 Asian discs'. On `SLES_527.25` the index is a constant: it is 1 in `.sdata` and nothing in the code writes it (no store through `$gp` or
-an absolute address). **For this disc the value is `0x42226734`, or `0xF00C0AE5` when the settings word +0xc0 is set**, unless a wheel is
+an absolute address). **For this disc the value is `0x42226734`, or `0xF00C0AE5` when the settings word +0xc0 is set**, unless a Logitech wheel is
 plugged in.
 
-Deduced, not read: which wheel each of `0x3304d0` / `0x3304f0` / `0x3304b0` detects (Logitech USB wheel, Driving Force Pro, GT Force)
-comes from the textures' names, not from reading those functions. Which option sets the word at +0xc0 was not followed either. The Xbox
-notes call it "a byte of the player's settings"; on PS2 it is read as a word.
+Which wheel each check detects, read from the code (game) and from Logitech's IOP module `LGDEV.IRX` (in `NFSUNDER\IRX281B.BUN` on the
+disc, the third ELF of the bundle, at file 0x11f80; its addresses are file offsets in the bundle). The game talks to it through
+`liblgdev` 1.11.036 (strings at 0x4955b8):
+
+- `0x32ec70` (the game) enumerates the Logitech devices (`0x435c00`, which loops to the end of the list, and `0x435ce8`, which opens each one). It
+  keeps each wheel's description type in the device table at `devices + 0x840 + n*4`. When the description's capabilities have bit 2 (value 4)
+  set, it also writes 1 at `+0x8b0 + n*4`. Types 0x21 and 0x22 are closed again (`0x435da8`).
+- `0x3304b0` → `0x32f028`: type == 0x11. `0x3304d0` → `0x32f040`: type == 0x12. `0x3304f0` → `0x32f058`: the `+0x8b0` flag.
+- `LGDEV.IRX` sets the type and capabilities by USB id at 0x14ff4 (vendor 0x046D, Logitech; product names are the USB ids' usual ones):
+
+| USB id | device | type | capabilities |
+| --- | --- | --- | --- |
+| 046D:C294 | Driving Force / "Logitech wheel" (only firmware 0x1xxx below 0x1102, checked at 0x14404) | 0x12 | 3 |
+| 046D:C298 | Driving Force Pro | 0x12 | **7** (bit 2: the only model with it) |
+| 046D:C293 | GT Force / WingMan Formula Force GP | 0x11 | 3 |
+| 046D:C295 | MOMO Force | 0x11 | 3 |
+| 046D:CA03 | MOMO Racing | 0x11 | 3 |
+| 046D:C283, C285 | WingMan Force 3D / Strike Force 3D (joysticks) | 0x21 | 3 |
+| 046D:CA00–CA7F | other Logitech devices, by a byte of their descriptor (0x1512c): bit 1 → 0x12, bit 0 → 0x11, bit 3 → 0x22, bit 2 → 0x21 | | |
+
+So the drawings are: **Driving Force Pro → `02_WHEEL_DRIVEFORCEPRO_`** (type 0x12 with the bit); **Driving Force → `05_WHEEL_LOGITECH_DRIVI`**
+(type 0x12 without it); **GT Force, MOMO Force and MOMO Racing → `06_GTFORCE_WHEEL_JAPAN`** (type 0x11). Before any of that, `0x32e2f0` asks
+whether the player's port holds a wheel at all: the game's own controller kind for the port (`0x568470[port]`, read by `0x2e4328`) is
+0x15, 0x16 or 0x23. Not followed: which option sets the word at +0xc0. The Xbox notes call it "a byte of the player's settings"; on the PS2 it
+is read as a word.
 
 ## 3. The help bars' button glyphs
 
