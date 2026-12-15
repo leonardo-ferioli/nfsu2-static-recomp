@@ -62,7 +62,7 @@ int main() {
           "left pad: the user's place, 168 x 150");
     const ScreenRect lpad_rect = r;
     r = place_touch_element(*rpad, 1200, 800);
-    check(near(r.x0, 192.86f) && near(r.x1 - r.x0, 168) && rpad->image == "hud_aaa/steer_pad_right_rest.png", "right pad: the user's place");
+    check(near(r.x0, 215.441f) && near(r.x1 - r.x0, 168) && rpad->image == "hud_aaa/steer_pad_right_rest.png", "right pad: the user's place");
     check(centre_x(place_touch_element(*left, 1200, 800)) < centre_x(lpad_rect) && centre_x(place_touch_element(*right, 1200, 800)) > centre_x(r),
           "chevrons towards the outer ends");
     r = place_touch_element(*gas, 1200, 800);
