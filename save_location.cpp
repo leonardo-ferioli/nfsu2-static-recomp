@@ -21,7 +21,12 @@ const char* origin_name(Origin o) {
     case Origin::command_line: return "--save-dir";
     case Origin::launcher_ini: return "launcher.ini save_dir";
     case Origin::mod_setting: return "launcher.ini CustomUserFilesDirectoryInGameDir";
-    case Origin::windows_local_app_data: return "the user's Local AppData, as the original game";
+    case Origin::app_saves: return "the app's saves folder";
+#ifdef _WIN32
+    case Origin::system_folder: return "the user's Local AppData, as the original game";
+#else
+    case Origin::system_folder: return "the user's XDG data folder";
+#endif
     case Origin::nue_user_root: return "NUE's user folder";
     case Origin::none: break;
     }
@@ -49,8 +54,15 @@ Location choose(const Candidates& c) {
     if (!c.command_line.empty()) return {app_data_from_save_dir(c.command_line), Origin::command_line};
     if (!c.launcher_ini.empty()) return {app_data_from_save_dir(c.launcher_ini), Origin::launcher_ini};
     if (!c.mod_setting.empty()) return {c.mod_setting, Origin::mod_setting};
-    if (!c.windows_local_app_data.empty()) return {c.windows_local_app_data, Origin::windows_local_app_data};
+    if (!c.app_saves.empty()) return {c.app_saves, Origin::app_saves};
+    if (!c.system_folder.empty()) return {c.system_folder, Origin::system_folder};
     if (!c.nue_user_root.empty()) return {c.nue_user_root, Origin::nue_user_root};
+    return {};
+}
+
+fs::path xdg_data_home(const char* xdg, const char* home) {
+    if (xdg && *xdg && from_utf8(xdg).is_absolute()) return from_utf8(xdg);   // XDG: a relative value is invalid and ignored
+    if (home && *home) return from_utf8(home) / ".local" / "share";
     return {};
 }
 

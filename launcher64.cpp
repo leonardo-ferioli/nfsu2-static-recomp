@@ -309,49 +309,62 @@ fs::path nue_root(const char* root) {
     return utf8_path(std::string(buffer, strnlen(buffer, sizeof buffer)));
 }
 
+// The app layout (Android, iOS, macOS, Linux aarch64): the app's own <app data>/<game>/saves and the user's <documents>/NUE Recomp/<game>
+// (platform/app_folders.hpp, nuepack-vfs, which also owns the switch between the two layouts). Until those folders are part of this program
+// every host takes the system layout; app == false.
+struct AppSaves {
+    bool app = false;
+    fs::path saves, documents;
+};
+AppSaves app_saves() { return {}; }
+
+// The system layout's folder: where the system keeps an application's local data, as the original game asks for it.
+fs::path system_app_data() {
 #ifdef _WIN32
-// The user's Local AppData (FOLDERID_LocalAppData, what SHGetFolderPathA(CSIDL_LOCAL_APPDATA) gives the original game): its profiles are there.
-fs::path windows_local_app_data() {
-    PWSTR path = nullptr;
+    PWSTR path = nullptr;   // FOLDERID_LocalAppData, what SHGetFolderPathA(CSIDL_LOCAL_APPDATA) gives the original game: its profiles are there
     fs::path result;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &path)) && path) result = fs::path(path);
     CoTaskMemFree(path);
     return result;
-}
+#elif defined(__linux__) && !defined(__ANDROID__) && !defined(__aarch64__)
+    return saves::xdg_data_home(std::getenv("XDG_DATA_HOME"), std::getenv("HOME"));   // Linux x86_64: the XDG data folder (~/.local/share)
+#else
+    return {};   // Android, iOS, macOS, Linux aarch64: the app layout's folders
 #endif
+}
 
-saves::Location save_location(const Config& config, const fs::path& game) {
+saves::Location save_location(const Config& config, const fs::path& game, const AppSaves& app) {
     saves::Candidates c;
     c.command_line = config.save_dir;
     c.launcher_ini = config.save_dir_from_ini;
     const std::string& mod = config.widescreen.custom_user_directory;   // the widescreen mod's CustomUserFilesDirectoryInGameDir
     if (!mod.empty() && mod != "0") c.mod_setting = game / utf8_path(mod);
-#ifdef _WIN32
-    c.windows_local_app_data = windows_local_app_data();
-#endif
-    c.nue_user_root = nue_root("user");   // Android: the files dir; iOS: Application Support (backed up); macOS: ~/Library/Application Support; Linux: XDG
+    if (app.app) c.app_saves = app.saves;
+    else c.system_folder = system_app_data();
+    c.nue_user_root = nue_root("user");
     return saves::choose(c);
 }
 
-// The port's registry file: the game's settings (the original keeps them in the registry, not with the saves). On Windows next to the game, in
-// <game>\UserFiles, as before. Elsewhere in NUE's settings root (the game folder may be read-only, and on iOS it is left out of the backups); a file
-// an earlier build kept in the game folder is copied there once.
-fs::path settings_file(const fs::path& game) {
+// The port's registry file: the game's settings (the original keeps them in the registry, not with the saves).
+//   Windows (system layout): next to the game, <game>\UserFiles\registry64.txt, as before.
+//   app layout: in the folder of the saves (saves/ holds the profiles and the settings).
+//   Linux x86_64 (system layout): NUE's settings root (XDG config).
+// A file an earlier build kept in the game folder is copied to the new place once (the original stays).
+fs::path settings_file(const fs::path& game, const saves::Location& at, const AppSaves& app) {
     const fs::path legacy = game / "UserFiles" / "registry64.txt";
 #ifdef _WIN32
-    return legacy;
-#else
-    const fs::path root = nue_root("settings");
-    if (root.empty()) return legacy;
-    const fs::path file = root / "registry64.txt";
+    if (!app.app) return legacy;
+#endif
+    const fs::path folder = app.app && !at.app_data.empty() ? at.app_data : nue_root("settings");
+    if (folder.empty()) return legacy;
+    const fs::path file = folder / "registry64.txt";
     std::error_code ec;
     if (!fs::exists(file, ec) && fs::exists(legacy, ec)) {
-        fs::create_directories(root, ec);
+        fs::create_directories(folder, ec);
         fs::copy_file(legacy, file, ec);
         logger.info("settings: " + (ec ? "could not copy " + saves::utf8(legacy) + ": " + ec.message() : "copied from " + saves::utf8(legacy)));
     }
     return file;
-#endif
 }
 
 bool same_folder(const fs::path& a, const fs::path& b) {
@@ -359,13 +372,16 @@ bool same_folder(const fs::path& a, const fs::path& b) {
     return fs::equivalent(a, b, ec) || fs::weakly_canonical(a, ec) == fs::weakly_canonical(b, ec);
 }
 
-// Before the game can write into the folder of the profiles: a dated copy of it (never overwritten), then the profiles an earlier build of the port
-// left in the game folder (with the mod's UserFiles setting, or below the game folder itself when SHGetFolderPathA failed). False: no copy could be
-// made, and the game must not get the folder.
-bool prepare_saves(const saves::Location& at, const fs::path& game) {
+// Before the game can write into the folder of the profiles: a dated copy of it (never overwritten), then the profiles found elsewhere are
+// copied in: an earlier build of the port's (<game>\UserFiles, or <game> itself when SHGetFolderPathA failed) and, in the app layout, the PC
+// profiles the user put in <documents>\NFS Underground 2. False: no copy could be made, and the game must not get the folder.
+bool prepare_saves(const saves::Location& at, const fs::path& game, const AppSaves& app) {
+    // Backups: the system layout keeps them out of the system's folder, in NUE's user root; the app layout in saves/backups.
     const fs::path user = nue_root("user");
-    if (user.empty()) { logger.error("saves: NUE has no user folder for the backups; the game gets no folder for its saves"); return false; }
-    const auto backup = saves::back_up(at.profiles(), user / saves::kBackupsFolder, saves::timestamp_now());
+    const fs::path backups = app.app ? at.app_data / "backups" : user.empty() ? fs::path() : user / saves::kBackupsFolder;
+    const fs::path record = app.app ? at.app_data / saves::kMigrationRecord : user.empty() ? fs::path() : user / saves::kMigrationRecord;
+    if (backups.empty()) { logger.error("saves: no folder for the backups; the game gets no folder for its saves"); return false; }
+    const auto backup = saves::back_up(at.profiles(), backups, saves::timestamp_now());
     switch (backup.kind) {
     case saves::BackupResult::nothing_to_back_up: logger.info("saves: nothing to back up yet"); break;
     case saves::BackupResult::unchanged: logger.info("saves: unchanged since the backup " + saves::utf8(backup.folder)); break;
@@ -374,10 +390,12 @@ bool prepare_saves(const saves::Location& at, const fs::path& game) {
         logger.error("saves: the backup failed (" + backup.error + "); the game gets no folder for its saves, so nothing in it is changed");
         return false;
     }
-    for (const fs::path& source : {game / "UserFiles" / saves::kGameFolder, game / saves::kGameFolder}) {
+    std::vector<fs::path> sources = {game / "UserFiles" / saves::kGameFolder, game / saves::kGameFolder};
+    if (app.app && !app.documents.empty()) sources.push_back(app.documents / saves::kGameFolder);
+    for (const fs::path& source : sources) {
         if (same_folder(source, at.profiles())) continue;
-        const auto m = saves::migrate(source, at.profiles(), user / saves::kMigrationRecord);
-        if (!m.error.empty()) logger.error("saves: migration from " + saves::utf8(source) + " stopped: " + m.error);
+        const auto m = saves::migrate(source, at.profiles(), record);
+        if (!m.error.empty()) logger.error("saves: copy from " + saves::utf8(source) + " stopped: " + m.error);
         for (const auto& name : m.copied) logger.info("saves: profile " + name + " copied from " + saves::utf8(source) + " (the original stays there)");
         for (const auto& name : m.conflicts)
             logger.info("saves: CONFLICT: profile " + name + " is in " + saves::utf8(source) + " and in " + saves::utf8(at.profiles()) +
@@ -446,7 +464,8 @@ int run(int argc, char** argv) {
         return Exit::game_files;
     }
     logger.info("game directory: " + game.string());
-    const saves::Location saves_at = save_location(config, game);
+    const AppSaves app_folders = app_saves();
+    const saves::Location saves_at = save_location(config, game, app_folders);
     if (saves_at.app_data.empty()) logger.info("saves: none (no folder for them on this host)");
     else logger.info("saves: " + saves::utf8(saves_at.profiles()) + " (" + saves::origin_name(saves_at.origin) + ")");
     std::vector<std::string> missing;
@@ -480,8 +499,8 @@ int run(int argc, char** argv) {
 
     int status = Exit::ok;
     // The saves: their folder backed up and completed before the game can write to it (prepare_saves), and the settings file.
-    const bool saves_ready = !saves_at.app_data.empty() && prepare_saves(saves_at, game);
-    const fs::path registry_file = settings_file(game);
+    const bool saves_ready = !saves_at.app_data.empty() && prepare_saves(saves_at, game, app_folders);
+    const fs::path registry_file = settings_file(game, saves_at, app_folders);
     logger.info("settings: " + saves::utf8(registry_file));
     // What the game asks of the system's power management, through NUE (nue/power.h): before nue_gfx_create, as the GPU choice of a laptop with two
     // takes effect at the next device. Without it Windows may move the game to efficiency cores, throttle it (EcoQoS) and ignore the 1 ms timer the

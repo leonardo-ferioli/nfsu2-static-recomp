@@ -22,16 +22,22 @@ inline constexpr const char* kBackupsFolder = "save-backups";     // below NUE's
 inline constexpr const char* kMigrationRecord = "save-migration.txt";
 
 // Where the app-data folder comes from, in the order they win.
-enum class Origin { command_line, launcher_ini, mod_setting, windows_local_app_data, nue_user_root, none };
+enum class Origin { command_line, launcher_ini, mod_setting, app_saves, system_folder, nue_user_root, none };
 const char* origin_name(Origin);
 
+// Two layouts (the user's rule, docs/SAVES.md): "system" on Windows and Linux x86_64, where the saves are where the system's usual folder for
+// them is; "app" on Android, iOS, macOS and Linux aarch64, where the app owns <app data>/<game>/saves|mods|packs (platform/app_folders.hpp)
+// and the saves are its saves/. The layout itself is decided with the app folders (one switch for both); here it only picks the candidate.
 struct Candidates {
     fs::path command_line;            // --save-dir
     fs::path launcher_ini;            // [launcher] save_dir=
     fs::path mod_setting;             // [MISC] CustomUserFilesDirectoryInGameDir, joined to the game folder
-    fs::path windows_local_app_data;  // the user's Local AppData (FOLDERID_LocalAppData): Windows only, the original game's own folder
-    fs::path nue_user_root;           // NUE's "user" root: Android's files dir, iOS Application Support, macOS ~/Library/Application Support, Linux XDG data
+    fs::path app_saves;               // app layout: <app data>/<game>/saves (empty in the system layout)
+    fs::path system_folder;           // system layout: Windows FOLDERID_LocalAppData (the original game's), Linux $XDG_DATA_HOME or ~/.local/share
+    fs::path nue_user_root;           // last resort: NUE's "user" root
 };
+// The system layout's folder from the environment, for a host that is not Windows (Windows asks the shell): $XDG_DATA_HOME, else $HOME/.local/share.
+fs::path xdg_data_home(const char* xdg_data_home, const char* home);
 
 struct Location {
     fs::path app_data;                // what SHGetFolderPathA(CSIDL_LOCAL_APPDATA) names for the game; empty with Origin::none

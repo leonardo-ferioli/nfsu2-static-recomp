@@ -27,6 +27,20 @@ of the port to migrate.
 
 ## The folder, per host
 
+Two layouts (the user's rule, 2026-12-15):
+
+- **system** (Windows, Linux x86_64): the saves are where the system's usual folder for an application's local data is, as the original game
+  asks for it. Windows: the user's Local AppData (`SHGetKnownFolderPath(FOLDERID_LocalAppData)`), so the port reads and writes the original
+  game's own `%LOCALAPPDATA%\NFS Underground 2`. Linux x86_64: `$XDG_DATA_HOME` (`~/.local/share` without it; a relative value is ignored, as
+  the XDG spec says), so `~/.local/share/NFS Underground 2`.
+- **app** (Android, iOS, macOS, Linux aarch64): the app owns `<app data>/<game>/saves|mods|packs` (`platform/app_folders.hpp`, docs/APP_FOLDERS.md,
+  nuepack-vfs) and the user's PC copy is in `<documents>/NUE Recomp/<game>`. The game's local application data is `saves/`, so its profiles are
+  `saves/NFS Underground 2/<profile>/<profile>`: the game itself adds that folder, and keeping it makes a PC profile a plain copy.
+
+The switch between the two follows the target and can be forced for testing on x64; it is decided with the app folders (one switch for the
+saves, the mods, the packages and the first-start conversion), in `platform/app_folders.hpp`. Until that is merged into this program
+(`app_saves()` in launcher64.cpp returns `app == false`) every host takes the system layout; Android, iOS and macOS then fall back to NUE's `user` root.
+
 The launcher picks the folder the game takes for its local application data (the first that is set):
 
 | order | source | value |
@@ -34,15 +48,9 @@ The launcher picks the folder the game takes for its local application data (the
 | 1 | `--save-dir DIR` | `DIR` (a path ending in `NFS Underground 2` means its parent) |
 | 2 | `[launcher] save_dir = DIR` in launcher.ini | the same |
 | 3 | `[MISC] CustomUserFilesDirectoryInGameDir` (the widescreen mod's key) | `<game folder>\<value>` |
-| 4 | Windows | the user's Local AppData (`SHGetKnownFolderPath(FOLDERID_LocalAppData)`), the original game's folder |
-| 5 | every other host | NUE's `user` root (`nue_vfs_get_root_path("user")`) |
-
-NUE's `user` root (`third_party/nue-engine/src/core/vfs.cpp` and the platform layers; `nue_init` gives org `NUE`, app id `nfsu2-port`):
-
-- Android: the app's files dir (`Context.getFilesDir()`), private to the app.
-- iOS: `Application Support/...`; NUE excludes data, cache and temp from backups but not this root, so the saves go to iCloud / device backups.
-- macOS: `~/Library/Application Support/NUE/nfsu2-port` (NUE's generic rule for `NUE_PLATFORM_MACOS`; storage.h's comment table does not list macOS).
-- Linux: `$XDG_DATA_HOME/NUE/nfsu2-port` (`~/.local/share/...` without it).
+| 4 | app layout | `<app data>/<game>/saves` |
+| 4 | system layout | Windows Local AppData, Linux x86_64 XDG data home |
+| 5 | neither known | NUE's `user` root |
 
 The profiles are in `<that folder>/NFS Underground 2`. The log says which: `saves: <folder of the profiles> (<source>)`.
 
@@ -62,34 +70,29 @@ The Win32 layer mounts the folder as the storage root `appdata` and maps it to t
 `registry64.txt` (the port's registry: options, resolution, language):
 
 - Windows: `<game folder>\UserFiles\registry64.txt`, as before (the original keeps settings in the registry, per installation, not with the saves).
-- Other hosts: NUE's `settings` root (`.../settings/registry64.txt`; Android: the app's config dir; iOS: Application Support, backed up; Linux:
-  `$XDG_CONFIG_HOME/...`). A `UserFiles\registry64.txt` in the game folder is copied there once (the original stays).
+- app layout: in the folder of the saves (`saves/registry64.txt`: saves/ holds the profiles and the settings).
+- Linux x86_64: NUE's `settings` root (XDG config).
 
-The log says which: `settings: <file>`.
+Outside Windows a `UserFiles\registry64.txt` in the game folder is copied to the new place once (the original stays). The log says which: `settings: <file>`.
 
 ## Protecting the saves
 
 Before the game starts (not with `--verify-only`), `prepare_saves`:
 
 1. Backup: if the folder of the profiles has entries and differs from the latest backup, it is copied to
-   `<NUE user root>/save-backups/NFS Underground 2 <YYYY-MM-DD HHMMSS>` (Windows: `%LOCALAPPDATA%\NUE\nfsu2-port\save-backups\...`). A name in use
+   `<NUE user root>/save-backups/NFS Underground 2 <YYYY-MM-DD HHMMSS>` (Windows: `%LOCALAPPDATA%\NUE\nfsu2-port\save-backups\...`) in the
+   system layout, to `saves/backups/...` in the app layout. A name in use
    gets ` (2)`, ` (3)`...; a copy is written as `<name>.partial`, compared and then renamed; no backup is ever overwritten or deleted. If the copy
    fails the game gets no folder for its saves (`SHGetFolderPathA` fails as before), so nothing in the user's folder changes without a copy.
-2. Migration: `<game folder>\UserFiles\NFS Underground 2` and `<game folder>\NFS Underground 2` (where earlier builds of the port could have
-   left profiles). A profile the folder does not have is copied (not moved); an identical one is skipped; one that both have with different
+2. Copy-in: `<game folder>\UserFiles\NFS Underground 2` and `<game folder>\NFS Underground 2` (where earlier builds of the port could have
+   left profiles) and, in the app layout, `<documents>/NUE Recomp/<game>/NFS Underground 2` (the PC profiles the user copied there). A profile the folder does not have is copied (not moved); an identical one is skipped; one that both have with different
    contents is a conflict: neither is touched and the log says so (`saves: CONFLICT: ...`). Nothing is deleted. A source that had entries is
-   written to `<NUE user root>/save-migration.txt` and not looked at again (a profile the player deletes later does not come back).
+   written to `save-migration.txt` (NUE's user root; saves/ in the app layout) and not looked at again (a profile the player deletes later does not come back).
 
-## Bringing PC saves to a phone, a tablet or a Mac (designed, not implemented)
+## Bringing PC saves to a phone, a tablet or a Mac
 
-A profile is a plain folder (`NAME\NAME`) with nothing tied to the machine, so importing it is a copy into `<user root>/NFS Underground 2`:
-
-- API: `nue_import_start` with `dest_root = "user"` would copy into the root itself; the profiles need the `NFS Underground 2` subfolder, so
-  either the launcher mounts a root (`nue_vfs_mount({"saves-import", <user root>/NFS Underground 2})`) and imports into it, or NUE's import gets a
-  destination sub-path. `NUE_IMPORT_SOURCE_PICKER` asks the user for a folder (Android: SAF tree; iOS: document picker), `NUE_IMPORT_SOURCE_PATH`
-  reads a folder (iOS: the app's `Documents`, filled through Files / Finder; macOS, Linux: any folder). Without `NUE_IMPORT_FLATTEN_ROOT` the picked
-  `NFS Underground 2` folder would land one level too deep: flatten, or pick the folder of one profile.
-- Safety: the same `back_up` before the copy; a profile that exists with different contents is a conflict to show, as in the migration.
-- Trigger: a launcher option (`--import-saves DIR|picker`) and, on mobile, a button of the launcher's own UI, which does not exist yet; the
-  game's menus cannot start it.
-- Not done here: it needs the UI entry point and either the extra mount or a NUE change (nue-core owns that API).
+In the app layout the user copies the PC folder `NFS Underground 2` (from `%LOCALAPPDATA%`) into `<documents>/NUE Recomp/<game>/`; at the next
+start its profiles are copied into `saves/` (missing ones only, conflicts logged, the source never changed; see "Protecting the saves").
+Where `<documents>` is and how the app gets to read it (Android: shared storage through SAF since Android 11; iOS: the app's Documents in
+Files) is docs/APP_FOLDERS.md (nuepack-vfs). Not handled here: a picker-only source that has no file path (an Android SAF tree read through
+content URIs); `saves::migrate` reads plain paths.

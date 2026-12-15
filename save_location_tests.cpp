@@ -35,33 +35,42 @@ int main() {
 
     // ---- the choice, per host, with simulated roots
     {
+        // system layout: Windows and Linux x86_64
         Candidates windows;
-        windows.windows_local_app_data = tmp / "Users" / "Player" / "AppData" / "Local";
+        windows.system_folder = tmp / "Users" / "Player" / "AppData" / "Local";
         windows.nue_user_root = tmp / "Users" / "Player" / "AppData" / "Local" / "NUE" / "nfsu2-port";
         Location l = choose(windows);
-        check(l.origin == Origin::windows_local_app_data && l.app_data == windows.windows_local_app_data, "Windows: the user's Local AppData, as the original game");
-        check(l.profiles() == windows.windows_local_app_data / "NFS Underground 2", "the game's folder is below it");
+        check(l.origin == Origin::system_folder && l.app_data == windows.system_folder, "Windows: the user's Local AppData, as the original game");
+        check(l.profiles() == windows.system_folder / "NFS Underground 2", "the game's folder is below it");
 
-        Candidates android;   // the files dir of the app (NUE's user root on Android)
-        android.nue_user_root = "/data/user/0/com.nue.nfsu2/files";
-        l = choose(android);
-        check(l.origin == Origin::nue_user_root && l.profiles() == fs::path("/data/user/0/com.nue.nfsu2/files") / "NFS Underground 2", "Android: the app's files dir");
+        const std::string xdg = utf8(tmp / "xdg_data");   // absolute on this host (a Windows path needs its drive)
+        check(xdg_data_home(xdg.c_str(), "/home/p") == tmp / "xdg_data", "Linux: $XDG_DATA_HOME");
+        check(xdg_data_home("", "/home/p") == fs::path("/home/p") / ".local" / "share" && xdg_data_home(nullptr, "/home/p") == xdg_data_home("", "/home/p"), "unset: ~/.local/share");
+        check(xdg_data_home("relative/dir", "/home/p") == fs::path("/home/p") / ".local" / "share", "a relative XDG_DATA_HOME is ignored, as the spec says");
+        check(xdg_data_home(nullptr, nullptr).empty(), "no HOME: none");
+        Candidates linux_x64;
+        linux_x64.system_folder = xdg_data_home(nullptr, "/home/p");
+        check(choose(linux_x64).profiles() == fs::path("/home/p") / ".local" / "share" / "NFS Underground 2", "Linux x86_64: ~/.local/share/NFS Underground 2");
 
-        Candidates ios;       // Application Support (backed up to iCloud)
-        ios.nue_user_root = "/var/mobile/Containers/Data/Application/X/Library/Application Support/NUE/nfsu2-port";
-        check(choose(ios).app_data == ios.nue_user_root, "iOS: Application Support");
-
-        Candidates mac;
-        mac.nue_user_root = "/Users/player/Library/Application Support/NUE/nfsu2-port";
-        check(choose(mac).app_data == mac.nue_user_root, "macOS: ~/Library/Application Support");
-
-        Candidates linux_;
-        linux_.nue_user_root = "/home/player/.local/share/NUE/nfsu2-port";
-        check(choose(linux_).app_data == linux_.nue_user_root, "Linux: XDG data home");
+        // app layout: Android, iOS, macOS, Linux aarch64: <app data>/<game>/saves (platform/app_folders.hpp)
+        for (const fs::path& saves : {fs::path("/storage/emulated/0/Android/data/com.nue.nfsu2/files/nfsu2/saves"),
+                                     fs::path("/var/mobile/Containers/Data/Application/X/Library/Application Support/nfsu2/saves"),
+                                     fs::path("/Users/p/Library/Application Support/NUE Recomp/nfsu2/saves"), fs::path("/home/p/.local/share/NUE Recomp/nfsu2/saves")}) {
+            Candidates app;
+            app.app_saves = saves;
+            app.nue_user_root = "/somewhere/else";
+            l = choose(app);
+            check(l.origin == Origin::app_saves && l.profiles() == saves / "NFS Underground 2", "app layout: the game's folder inside saves/ (" + utf8(saves) + ")");
+        }
+        Candidates bare;
+        bare.nue_user_root = "/data/user/0/com.nue.nfsu2/files";
+        check(choose(bare).origin == Origin::nue_user_root, "neither folder known: NUE's user root");
 
         check(choose(Candidates{}).origin == Origin::none && choose(Candidates{}).app_data.empty(), "nothing known: no folder");
 
         Candidates all = windows;
+        all.app_saves = tmp / "app" / "saves";
+        check(choose(all).origin == Origin::app_saves, "the app's saves win over the system's folder (the layout gives only one of them)");
         all.mod_setting = tmp / "game" / "UserFiles";
         check(choose(all).origin == Origin::mod_setting && choose(all).app_data == all.mod_setting, "the mod's CustomUserFilesDirectoryInGameDir wins over the system's folder");
         all.launcher_ini = tmp / "ini_saves";
