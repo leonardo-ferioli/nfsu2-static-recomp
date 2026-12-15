@@ -41,13 +41,20 @@ LAUNCHER_SECTION = """; NFS Underground 2 - NUE (64-bit) - launcher configuratio
 
 [detail]
 ; How far away the game keeps its detailed models. original = the game as it is; high = detailed models twice as far and smaller objects
-; drawn; max = the detailed model whenever it is loaded. high cost about 10 fps in a race and did not change when the map loads (that is the
-; game's own streamer), so this file keeps original.
+; drawn; max = the detailed model whenever it is loaded, objects down to 4 px; ultra = as max, objects down to 2 px (twice as far). The game
+; counts pixels on a 512-wide virtual screen at any resolution: at 2496 wide its own 17 px limit is about 83 real pixels. high cost about
+; 10 fps in a race and did not change when the map loads (that is the game's own streamer), so this file keeps original.
 world_detail=original
 ; Cars and tyres (traffic included): original = the game's own choice, max = always the detailed model.
 car_detail=max
 ; Experimental: the track streamer also loads the map sections that many seconds ahead of the car (0 = off, at most 10).
 ;streamer_lookahead=0
+; The game's own picture treatments, which soften the image on purpose (they are also in the game's options menu). game = what the game has
+; saved; on / off = forced at every start. motion_blur: the blur of speed. depth_of_field: the blurred distance of the races. fog: the fog and
+; the horizon fog (off shows everything the streamer has loaded, pop-in included).
+;motion_blur=game
+;depth_of_field=game
+;fog=game
 
 [touch]
 ; The race HUD. auto = the classic HUD (the game's own) while a keyboard or a gamepad is connected, the touch HUD while neither is; it
@@ -131,7 +138,8 @@ Tu configuracion
 Opciones utiles
   --windowed                 ventana con borde de 1280x720 (o --width/--height)
   --fps-limit N              limite de fotogramas (0 = sin limite; por defecto 60)
-  --world-detail original|high|max, --car-detail original|max
+  --world-detail original|high|max, --car-detail original|max   (high/max = mayor distancia de dibujo del escenario)
+  --motion-blur game|on|off, --depth-of-field game|on|off, --fog game|on|off   los efectos del propio juego que suavizan la imagen
   --streamer-lookahead S     experimental: el cargador de la pista carga lo que hay S segundos por delante del coche
   --help                     todas las opciones
 

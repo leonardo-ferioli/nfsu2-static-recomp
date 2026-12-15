@@ -78,9 +78,13 @@ const char* usage_text =
     "  --hud-lab            laboratorio de HUD: edita el HUD de carrera en vivo con comandos de texto (modules/touch_hud/tools/hudlab.py); ver modules/touch_hud/HUD_LAB.md\n"
     "  --hud-lab-dir CARPETA  carpeta del laboratorio (disposiciones .ini, cmd.txt/reply.txt, capturas; por defecto hud_lab)\n"
     "  --hud-lab-layout NOMBRE disposicion que se carga al empezar (por defecto: original = el HUD del juego tal cual)\n"
-    "  --world-detail original|high|max   distancia de los modelos detallados del escenario ([detail] world_detail)\n"
+    "  --world-detail original|high|max|ultra   distancia de dibujo del escenario: high ve los modelos detallados al doble de distancia y objetos desde 8 px, max siempre que esten cargados y desde 4 px, ultra desde 2 px (el doble de lejos que max); px de una pantalla virtual de 512 de ancho ([detail] world_detail)\n"
+    "  --motion-blur game|on|off          desenfoque de movimiento del propio juego (game = lo que tenga guardado; [detail] motion_blur)\n"
+    "  --depth-of-field game|on|off       profundidad de campo del propio juego, que desenfoca la distancia ([detail] depth_of_field)\n"
+    "  --fog game|on|off                  niebla y niebla del horizonte del propio juego ([detail] fog)\n"
     "  --car-detail original|max          coches y ruedas siempre con su modelo detallado ([detail] car_detail)\n"
     "  --streamer-lookahead SEGUNDOS      el cargador de la pista carga tambien lo que hay SEGUNDOS por delante del coche (0 = no; experimental)\n"
+    "  --vsync              fuerza la sincronizacion vertical (sin desgarro de imagen); sin ella se sigue la opcion VSync del juego ([launcher] vsync)\n"
     "  --no-trace           no escribe native_trace.log\n"
     "  --max-instructions N detiene la ejecucion tras N instrucciones traducidas (diagnostico)\n"
     "  --version, --help\n"
@@ -91,6 +95,7 @@ struct Config {
     unsigned log_max_kb = 1024, log_keep = 3;
     uint64_t max_instructions = 0;   // 0: unlimited
     bool trace = true, verify_only = false, info = false, help = false, version = false;
+    bool vsync = false;               // vertical sync forced on; off: the game's own choice (its options menu, g_VSyncOn)
     WidescreenSettings widescreen;
     DetailSettings detail;
     nfsu2::touchhud::TouchHudSettings touch;                          // [touch], --hud, --touch-assets, --hud-lab* (the touch HUD module)
@@ -118,13 +123,14 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
     else if (key == "log_keep") config.log_keep = unsigned(number(20));
     else if (key == "max_instructions") config.max_instructions = number(~0ull);
     else if (key == "trace") config.trace = parse_bool(value, true);
+    else if (key == "vsync") config.vsync = parse_bool(value, false);   // as the 32-bit launcher's: on forces it, off follows the game
     else if (key == "fps_limit") {
         try { config.widescreen.fps_limit = std::stoi(value); } catch (const std::exception&) { throw std::runtime_error(origin + ": invalid number for " + key); }
         if (config.widescreen.fps_limit < -2 || config.widescreen.fps_limit > 1000) throw std::runtime_error(origin + ": invalid number for " + key);
     }
     // The 32-bit launcher's own switches (its Direct3D bridge, recorder, profiler, watchdog, SLEIGH, Windows' DirectSound): one launcher.ini serves both.
     else if (key == "sleigh_spec" || key == "record_d3d9" || key == "win32_layer" || key == "record_frames" || key == "record_capture_every" ||
-             key == "record_start_frame" || key == "record_max_mb" || key == "watchdog_seconds" || key == "state_cache" || key == "vsync" || key == "profile" ||
+             key == "record_start_frame" || key == "record_max_mb" || key == "watchdog_seconds" || key == "state_cache" || key == "profile" ||
              key == "fps_log" || key == "audio" || key == "audio_latency_ms" || key == "audio_sample_rate" || key == "audio_spatial")
         config.notes.push_back(origin + ": " + key + " is a setting of the 32-bit launcher; not used here");
     else throw std::runtime_error(origin + ": unknown key " + key);
@@ -164,6 +170,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--verify-only") config.verify_only = true;
         else if (arg == "--info") config.info = true;
         else if (arg == "--no-trace") overrides["trace"] = "off";
+        else if (arg == "--vsync") overrides["vsync"] = "on";
         else if (arg == "--config") ini_override = utf8_path(value());
         else if (arg == "--game-dir") overrides["game_dir"] = value();
         else if (arg == "--log-dir") overrides["log_dir"] = value();
@@ -172,6 +179,9 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--world-detail") detail_overrides.emplace_back("world_detail", value());
         else if (arg == "--car-detail") detail_overrides.emplace_back("car_detail", value());
         else if (arg == "--streamer-lookahead") detail_overrides.emplace_back("streamer_lookahead", value());
+        else if (arg == "--motion-blur") detail_overrides.emplace_back("motion_blur", value());
+        else if (arg == "--depth-of-field") detail_overrides.emplace_back("depth_of_field", value());
+        else if (arg == "--fog") detail_overrides.emplace_back("fog", value());
         else if (arg == "--no-widescreen") widescreen_overrides.emplace_back("enabled", "off");
         else if (arg == "--width") { widescreen_overrides.emplace_back("width", value()); widescreen_overrides.emplace_back("force_resolution", "on"); given_size = true; }
         else if (arg == "--height") { widescreen_overrides.emplace_back("height", value()); widescreen_overrides.emplace_back("force_resolution", "on"); given_size = true; }
@@ -263,13 +273,16 @@ void report_failure(const std::string& text) { logger.error(text); }
 
 // What the settings come to, for the log (and the tests, which read it without opening the window).
 std::string describe(const Config& config) {
-    static const char* const world[] = {"original", "high", "max"};
+    static const char* const world[] = {"original", "high", "max", "ultra"};
     const WidescreenSettings& w = config.widescreen;
+    const auto treatment = [](int choice) { return choice < 0 ? "game" : choice ? "on" : "off"; };
     std::ostringstream text;
-    text << "settings: scenery " << world[config.detail.world < 0 || config.detail.world > 2 ? 0 : config.detail.world]
+    text << "settings: scenery " << world[config.detail.world < 0 || config.detail.world > 3 ? 0 : config.detail.world]
          << ", cars " << (config.detail.cars ? "max" : "original") << ", streamer look-ahead " << config.detail.streamer_lookahead << " s"
          << ", widescreen " << (w.enabled ? "on" : "off") << ", fps limit " << w.fps_limit << ", window mode " << w.windowed_mode
-         << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off") << ", hud " << config.touch.hud;
+         << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off")
+         << ", motion blur " << treatment(config.detail.motion_blur) << ", depth of field " << treatment(config.detail.depth_of_field) << ", fog " << treatment(config.detail.fog)
+         << ", vsync " << (config.vsync ? "on" : "game") << ", hud " << config.touch.hud;
     return text.str();
 }
 
@@ -362,6 +375,14 @@ int run(int argc, char** argv) {
     // MaxAnisotropy 1): far and grazing surfaces (road, map, traffic) blur, and the sharp top mip level only shows close to the camera.
     gd.flags = NUE_GFX_MAXANISOTROPY;
     gd.flags |= touch_hud->gfx_flags();
+    // Vertical sync. The Direct3D 9 layer on nue_gfx does not follow the game's present interval, and without this flag nothing waits for the display:
+    // the picture tears (a horizontal line that moves with the camera). On when forced (--vsync, vsync=on) or when the game's options menu saved it on.
+    {
+        const fs::path registry_file = game / "UserFiles" / "registry64.txt";
+        const bool saved_on = fs::exists(registry_file) && game_vsync(read_file(registry_file));
+        if (config.vsync || saved_on) gd.flags |= NUE_GFX_VSYNC;
+        logger.info(std::string("vertical sync: ") + (config.vsync ? "forced on" : saved_on ? "on (the game's options)" : "off (the game's options; --vsync forces it)"));
+    }
     gd.max_texture_handles = 16384; gd.max_buffer_handles = 16384; gd.max_framebuffer_handles = 1024;
     gd.transient_vertex_mb = 64; gd.transient_index_mb = 16;
     gd.shader_cache_dir = "cache:shaders/d3d9";
@@ -392,6 +413,8 @@ int run(int argc, char** argv) {
         options.d3d9_overlay = touch_hud->overlay();   // the touch controls over the game
         const fs::path settings_dir = game / "UserFiles", registry_file = settings_dir / "registry64.txt";
         if (fs::exists(registry_file)) options.registry_text = read_file(registry_file);
+        const std::string registry_before = options.registry_text;   // the saved resolution, if this run forces another (keep_saved_resolution)
+        options.registry_text = apply_game_settings(std::move(options.registry_text), config.detail);   // motion blur, depth of field, fog: what the command line / launcher.ini ask
         Win32Facade facade(p, options, services.input.get());
 
         // DirectSound on NUE's audio device (NUE is already running: the sink does not start it again); no device -> a silent real-time output.
@@ -425,7 +448,10 @@ int run(int argc, char** argv) {
         }
         std::error_code ec;
         fs::create_directories(settings_dir, ec);
-        std::ofstream(registry_file, std::ios::binary) << facade.registry_text();
+        // A size forced for this run (--windowed, --width/--height) is not saved: the next run starts from the player's own choice again.
+        const bool forced = config.widescreen.enabled && config.widescreen.force_resolution;
+        std::ofstream(registry_file, std::ios::binary)
+            << (forced ? keep_saved_resolution(facade.registry_text(), registry_before, config.widescreen.width, config.widescreen.height) : facade.registry_text());
         pa::shutdown_dsound(say);
     } catch (const std::exception& e) {
         report_failure(std::string("the 64-bit host stopped: ") + e.what());
