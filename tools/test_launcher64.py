@@ -142,6 +142,18 @@ class Launcher64(unittest.TestCase):
         run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
         self.assertIn("motion blur game, depth of field game, fog game", self.log())
 
+    def test_power_request_defaults_to_performance(self):
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", power performance,", self.log())
+        result = run(["--verify-only", "--config", str(self.write_ini("[launcher]\npower=sustained\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", power sustained,", self.log())
+        result = run(["--verify-only", "--config", str(self.write_ini("[launcher]\npower=sustained\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs), "--power", "off"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", power off,", self.log())   # the command line wins over the file
+        self.assertEqual(run(["--power", "turbo"]).returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

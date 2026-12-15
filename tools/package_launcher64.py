@@ -38,6 +38,9 @@ LAUNCHER_SECTION = """; NFS Underground 2 - NUE (64-bit) - launcher configuratio
 ;max_instructions=0
 ; Frame-rate cap in frames per second (0 = none, -1 = the monitor's refresh rate, -2 = twice that). Default 60.
 ;fps_limit=60
+; What the game asks of the system's power management: performance (default: fast cores, no power throttling, 1 ms timer, the fast GPU on a
+; laptop with two), sustained (steady clocks for long sessions on a hot laptop) or off (left to the system).
+;power=performance
 
 [detail]
 ; How far away the game keeps its detailed models. original = the game as it is; high = detailed models twice as far and smaller objects
