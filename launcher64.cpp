@@ -441,6 +441,12 @@ int run(int argc, char** argv) {
         options.window = services.window.get();
         options.display = services.display.get();
         options.d3d9_device = d3d9_device_on_nue_gfx(gfx);
+        // The game's timeBeginPeriod/timeEndPeriod reach the system's timer through NUE. With power on, the launcher's own 1 ms request stays the floor:
+        // a finer period from the game replaces it, and the game releasing its own falls back to it, never to the system's default.
+        options.timer_resolution = [floor_us = config.power != "off" ? 1000u : 0u](uint32_t microseconds) {
+            const uint32_t wanted = microseconds && (!floor_us || microseconds < floor_us) ? microseconds : floor_us;
+            nue_power_set_timer_resolution(wanted);
+        };
         options.d3d9_overlay = touch_hud->overlay();   // the touch controls over the game
         const fs::path settings_dir = game / "UserFiles", registry_file = settings_dir / "registry64.txt";
         if (fs::exists(registry_file)) options.registry_text = read_file(registry_file);
