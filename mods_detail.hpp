@@ -15,9 +15,6 @@ struct DetailSettings {
     // the streamer's second position (the one a second player would use), so the map ahead is loading before the car gets there.
     // Needs the main-loop hook of the widescreen fix (install_widescreen with the fix on).
     float streamer_lookahead = 0.0f;
-    // Sections drawn by a view: false = those the map's visibility data names for the camera (the game), true = also every section the
-    // streamer holds loaded ([detail] world_sections=loaded): what the game already has in memory is drawn instead of popping in later.
-    bool draw_loaded_sections = false;
     // The game's own visual treatments, which soften the picture on purpose: the motion blur of speed, the depth of field (the blurred distance of the
     // races) and the fog (and the horizon fog behind it, which hides what the streamer has not loaded). -1 leaves what the game has saved (its options
     // menu), 0 turns it off, 1 on. The 64-bit launcher writes the choice into the game's saved settings before the game reads them
@@ -26,7 +23,7 @@ struct DetailSettings {
     // Full map ([detail] full_map=on, mods_fullmap.cpp, a port of NFSU2 ForceLOD 2 by LUCENT): the whole region streamed in and activated in
     // the loading screen, the far stand-ins replaced by the real sections (drawn by ForceLOD 2's per-region rule tables), LOD A everywhere
     // (an instance whose LOD A is not in memory is culled, never drawn as LOD B), and the streamer's fixed limits raised. Off: the game as it
-    // is. With it on, world_sections=loaded and extreme's "every loaded section drawn" give way to the rule tables.
+    // is. With it on, extreme's "every loaded section drawn" gives way to the rule tables.
     bool full_map = false;
 };
 // Applies the settings (before the translated entry point runs); returns a description for the log.

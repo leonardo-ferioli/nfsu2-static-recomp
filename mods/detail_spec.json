@@ -21,14 +21,6 @@
    "default": 0
   },
   {
-   "name": "hook_frustum_section",
-   "default": 0
-  },
-  {
-   "name": "hook_frustum_instance",
-   "default": 0
-  },
-  {
    "name": "hook_funnel_entry",
    "default": 0
   },
@@ -87,20 +79,6 @@
   {
    "name": "instance_slot_b",
    "begin": 6121396,
-   "end": null,
-   "mode": "before",
-   "pop": 0
-  },
-  {
-   "name": "frustum_section",
-   "begin": 6122035,
-   "end": null,
-   "mode": "before",
-   "pop": 0
-  },
-  {
-   "name": "frustum_instance",
-   "begin": 6120993,
    "end": null,
    "mode": "before",
    "pop": 0

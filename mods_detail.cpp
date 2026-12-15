@@ -109,10 +109,6 @@ void funnel_big_enough(Cpu& c) {
 void funnel_lod_a(Cpu&) { ++g_funnel[kLodA]; }
 void funnel_model(Cpu& c) { ++g_funnel[reg(c, EBX) ? kModel : kNoModel]; }
 
-// NFSU2_NO_FRUSTUM=1 (diagnostic): the view frustum test's "outside" (EAX = 0 after 0x48ac60) becomes "crossing" (1) for sections and
-// instances, so everything loaded and listed is drawn whatever the camera's frustum says.
-void frustum_off(Cpu& c) { if (reg(c, EAX) == 0) set_reg(c, EAX, 1); }
-
 // ---- streamer trace (NFSU2_STREAM_TRACE=1) ------------------------------------------------------------------------------------------------
 // Once a second on stderr: what held the streamer's state machine (0x5e6a70) in the frames of that second, and whether the car's own section
 // was active. Layout (docs: loader-pipeline-re notes): section records at [0x88eb00], count +0x4, 0x50 bytes each, +0x8 id (word),
@@ -217,14 +213,9 @@ std::string install_detail(const DetailSettings& settings) {
     }
     if (settings.full_map) {
         report += "; " + install_full_map();   // its rule tables decide which loaded sections are drawn (it takes the hook visible_sections)
-    } else if (settings.draw_loaded_sections || level == 4) {
+    } else if (level == 4) {
         install_hook("visible_sections", visible_sections);
         report += ", every loaded section drawn";
-    }
-    if (const char* off = std::getenv("NFSU2_NO_FRUSTUM"); off && *off && *off != '0') {
-        install_hook("frustum_section", frustum_off);
-        install_hook("frustum_instance", frustum_off);
-        report += ", view frustum test off (NFSU2_NO_FRUSTUM)";
     }
     if (const char* trace = std::getenv("NFSU2_STREAM_TRACE"); trace && *trace && *trace != '0') {
         static bool traced = false;
