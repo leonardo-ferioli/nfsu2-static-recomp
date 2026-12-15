@@ -23,4 +23,4 @@ Estados: **hecho** (con commit y prueba), **en curso**, **pendiente**, **esperan
 | H9 | iOS arm64 | integración + nue-ios | esperando (cuenta de Apple) | | IPA firmada probada |
 | H10 | Móvil: modo táctil, controles en pantalla, HUD y menús | integración + platform-api | en curso: el táctil funciona como ratón (`effc848`, NUE `c7c97c8`); HUD táctil en la rama `hud-lab` (módulo `modules/touch_hud`); gráficos de los botones en `claude/touch-ui-assets-d8e97e` | | revisión del usuario en el teléfono |
 
-Decisiones abiertas: x87 por defecto en arm64 (`double` recomendado).
+Decisiones tomadas: x87 en arm64 = `double` por defecto en todas las salidas aarch64 (Android, iOS, macOS ARM, Linux ARM, Windows ARM); `soft80` solo como referencia o validación; x86 = `host` (usuario, 2026-12-15).

@@ -110,6 +110,32 @@ if(NFSU2_WITH_NUE AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SO
     set_property(TARGET nue_platform_tests PROPERTY INCLUDE_DIRECTORIES "")
     target_link_libraries(nue_platform_tests PRIVATE nfsu2_platform_nue)
     add_test(NAME nue_platform COMMAND nue_platform_tests)
+    # The game's files through NUE's virtual file system (platform/nue/nue_storage.hpp) and from .nuepack packages (platform/nue/nue_pack_storage.hpp, docs/NUEPACK_STORAGE.md).
+    # Their tests run on NUE's null backend with synthetic files; nue_pack_real_tests reads the real game folder and a folder of packages (see NFSU2_NUEPACK_DIR below).
+    set(NUE_ASSETS_TOOLS OFF CACHE BOOL "" FORCE)
+    # The manifest of the game's resource files, compiled in: the first-start conversion checks the user's files against it.
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/assets/game_manifest.txt" NFSU2_MANIFEST_TEXT)
+    configure_file(platform/nue/game_manifest_data.cpp.in "${CMAKE_BINARY_DIR}/game_manifest_data.cpp" @ONLY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/game_manifest.txt")
+    add_library(nfsu2_storage_nue STATIC platform/nue/nue_storage.cpp platform/nue/nue_pack_storage.cpp platform/nue/nue_overlay_storage.cpp platform/nue/pack_convert.cpp
+        platform/app_folders.cpp platform/storage_path.cpp "${CMAKE_BINARY_DIR}/game_manifest_data.cpp")
+    set_property(TARGET nfsu2_storage_nue PROPERTY INCLUDE_DIRECTORIES "")   # NUE's headers, not the in-tree copy
+    target_include_directories(nfsu2_storage_nue PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")
+    target_link_libraries(nfsu2_storage_nue PUBLIC nue::nue nue::assets)
+    add_executable(nue_storage_tests platform/nue/nue_storage_tests.cpp platform/std/std_storage.cpp)
+    set_property(TARGET nue_storage_tests PROPERTY INCLUDE_DIRECTORIES "")
+    target_link_libraries(nue_storage_tests PRIVATE nfsu2_storage_nue)
+    add_test(NAME nue_storage COMMAND nue_storage_tests)
+    add_executable(app_folders_tests platform/app_folders_tests.cpp)
+    set_property(TARGET app_folders_tests PROPERTY INCLUDE_DIRECTORIES "")
+    target_link_libraries(app_folders_tests PRIVATE nfsu2_storage_nue)
+    add_test(NAME app_folders COMMAND app_folders_tests)
+    add_executable(nue_pack_real_tests platform/nue/nue_pack_real_tests.cpp)
+    set_property(TARGET nue_pack_real_tests PROPERTY INCLUDE_DIRECTORIES "")
+    target_link_libraries(nue_pack_real_tests PRIVATE nfsu2_storage_nue)
+    # The packages made from the real game (tools/make_nuepack.py; game data, never in the repository): the same files read from the game folder and through the packages
+    # must have the same bytes. Off without a folder of packages.
+    set(NFSU2_NUEPACK_DIR "" CACHE PATH "folder of .nuepack packages made from the game folder (tools/make_nuepack.py): enables the nue_pack_real test")
 else()
     message(STATUS "NUE left out of the 64-bit build: git submodule update --init --recursive third_party/nue-engine")
 endif()
@@ -273,6 +299,9 @@ target_compile_definitions(raw_resource_tests PRIVATE NFSU2_DIFF_TRACE=1)
 target_link_libraries(raw_resource_tests PRIVATE nfsu2_raw)
 # The user's own game files used by the tests (a git worktree is not next to them: pass -DGAME_DIR=...).
 set(GAME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../data game (pc)" CACHE PATH "Folder with the game data (GLOBAL, CARS, TRACKS...) for the tests")
+if(TARGET nue_pack_real_tests AND NFSU2_NUEPACK_DIR)
+    add_test(NAME nue_pack_real COMMAND nue_pack_real_tests "${GAME_DIR}" "${NFSU2_NUEPACK_DIR}")
+endif()
 enable_testing()
 # The Win32 subset and DirectInput as a library with no dependence on the host OS (docs/NUE_HANDOVER_WIN32_DINPUT.md); its tests are legacy_win32_*.
 add_subdirectory(legacy_win32)
@@ -309,8 +338,8 @@ if(NFSU2_HAVE_NUE)
     target_link_libraries(nue_sink_smoke_test PRIVATE nfsu2_audio_nue)
     add_test(NAME nue_sink_smoke COMMAND nue_sink_smoke_test)
     # The runner's --boot64 picks its output with NFSU2_BOOT64_AUDIO (null by default): nue/auto need this library.
-    target_link_libraries(speed_raw PRIVATE nfsu2_audio_nue)
-    target_compile_definitions(speed_raw PRIVATE NFSU2_RUNNER_AUDIO_NUE=1)
+    target_link_libraries(speed_raw PRIVATE nfsu2_audio_nue nfsu2_storage_nue)
+    target_compile_definitions(speed_raw PRIVATE NFSU2_RUNNER_AUDIO_NUE=1 NFSU2_RUNNER_STORAGE_NUE=1)   # --boot64: NFSU2_BOOT64_FILES=nue, NFSU2_BOOT64_PACKS=<folder>
 endif()
 # Fast backend on the 64-bit host (docs/PORTABLE_BACKEND.md): the pages generated with `python tools/generate_fast.py --host x86_64 --no-mods --out generated_fast64`
 # (not tracked: 400 MB of source; the mods still need the platform interface of GuestPlatform), run by Platform64 over the guest arena.
@@ -344,8 +373,8 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
     target_link_libraries(speed_fast64 PRIVATE nfsu2_fast64)
     target_compile_definitions(speed_fast64 PRIVATE NFSU2_HAS_MODS=1)
     if(NFSU2_HAVE_NUE)
-        target_link_libraries(speed_fast64 PRIVATE nfsu2_audio_nue)
-        target_compile_definitions(speed_fast64 PRIVATE NFSU2_RUNNER_AUDIO_NUE=1)
+        target_link_libraries(speed_fast64 PRIVATE nfsu2_audio_nue nfsu2_storage_nue)
+        target_compile_definitions(speed_fast64 PRIVATE NFSU2_RUNNER_AUDIO_NUE=1 NFSU2_RUNNER_STORAGE_NUE=1)
     endif()
     if(NFSU2_HAVE_NUE AND NFSU2_D3D9_GROUP)
         # The touch HUD module (modules/touch_hud/touch_hud.hpp): its own folder, started by the launcher with one object; its tests run without a window.
@@ -365,18 +394,21 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
             DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_image.py" "${CMAKE_CURRENT_SOURCE_DIR}/generated/platform_image.inc" ${IMAGE_BLOCK_FILES64} VERBATIM)
         if(ANDROID)
             # Android: the app's native library, libmain.so, which SDL's activity loads and calls through SDL_main (nue::entry -> nue_main); 16 KB pages.
-            add_library(nfsu2_launcher64 SHARED launcher64.cpp launcher_ini.cpp "${IMAGE_DATA64_CPP}")
+            add_library(nfsu2_launcher64 SHARED launcher64.cpp launcher_ini.cpp save_location.cpp "${IMAGE_DATA64_CPP}")
             set_target_properties(nfsu2_launcher64 PROPERTIES OUTPUT_NAME main)
             # SDL_main (nue::entry's main, renamed by SDL_main.h) is in a static library and nothing in the program calls it: the activity looks it up
             # by name, so the linker is told to keep it.
             target_link_options(nfsu2_launcher64 PRIVATE -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -Wl,--undefined=SDL_main)
             target_link_libraries(nfsu2_launcher64 PRIVATE log android)
         else()
-            add_executable(nfsu2_launcher64 WIN32 launcher64.cpp launcher_ini.cpp "${IMAGE_DATA64_CPP}")
+            add_executable(nfsu2_launcher64 WIN32 launcher64.cpp launcher_ini.cpp save_location.cpp "${IMAGE_DATA64_CPP}")
+            if(WIN32)
+                target_link_libraries(nfsu2_launcher64 PRIVATE shell32 ole32)   # SHGetKnownFolderPath(FOLDERID_LocalAppData): the original game's saves
+            endif()
         endif()
         set_property(TARGET nfsu2_launcher64 PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")
         set_source_files_properties("${IMAGE_DATA64_CPP}" PROPERTIES COMPILE_OPTIONS "-Wno-c23-extensions;-Wno-c++-extensions")
-        target_link_libraries(nfsu2_launcher64 PRIVATE nue::entry nfsu2_platform_nue nfsu2_audio_nue nfsu2_fast64 nfsu2_touch_hud)
+        target_link_libraries(nfsu2_launcher64 PRIVATE nue::entry nfsu2_platform_nue nfsu2_audio_nue nfsu2_storage_nue nfsu2_fast64 nfsu2_touch_hud)
         if(TARGET Python3::Interpreter)
             add_test(NAME launcher64_cli COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_launcher64.py" $<TARGET_FILE:nfsu2_launcher64> "${GAME_DIR}")
         endif()
@@ -397,6 +429,10 @@ add_test(NAME launcher_ini COMMAND launcher_ini_tests)
 add_executable(interface_math_tests interface_math_tests.cpp)
 target_include_directories(interface_math_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME interface_math COMMAND interface_math_tests)
+
+# The folder of the game's saves on every host, its dated backups and the migration from the game folder (save_location.hpp; no game, no window).
+add_executable(save_location_tests save_location_tests.cpp save_location.cpp)
+add_test(NAME save_location COMMAND save_location_tests)
 
 # The guest memory model: identity on the 32-bit host, the arena on a 64-bit host (docs/MEMORY_MODEL_64.md).
 add_executable(guest_arena_tests guest_arena.cpp guest_arena_tests.cpp)

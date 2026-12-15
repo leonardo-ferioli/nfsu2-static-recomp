@@ -16,7 +16,7 @@
 #include <memory>
 #include <string>
 
-namespace nfsu2::platform { class Input; class Window; class Display; }
+namespace nfsu2::platform { class Input; class Window; class Display; class Storage; }
 namespace nue::gpu { class Gpu; }
 namespace nue::d3d9 { class GfxDevice; class Device; struct LayerOptions; }   // NUE's Direct3D 9 layer on a nue_gfx context (nue_legacy/d3d9_gfx.hpp)
 
@@ -55,12 +55,22 @@ struct Win32LayerOptions {
     // Present, Reset) and Present goes through nue_gfx_present. It is called on the thread that runs the guest's main thread, the one that created the nue_gfx context,
     // with the layer options the facade wants; it wins over d3d9_gpu. Empty: d3d9_gpu or the null GPU, as before.
     std::function<std::unique_ptr<nue::d3d9::GfxDevice>(uint32_t hwnd, uint32_t width, uint32_t height, const nue::d3d9::LayerOptions& options, std::string& error)> d3d9_device;
+    // The file storage the files group works on (a host without a real Windows; the 32-bit Windows host's files are the real ones). Empty: the std::filesystem storage. A host
+    // that serves the game's files its own way (NUE's virtual file system, .nuepack packages: platform/nue/nue_storage.hpp, nue_pack_storage.hpp) returns its Storage here,
+    // with nothing mounted: the facade mounts the game's folder on it as the root "data" (and the drive C: and the current directory of the guest are that root).
+    std::function<std::unique_ptr<nfsu2::platform::Storage>()> storage_factory;
     // Drawn over each finished frame, just before Present (the touch HUD): the layer device and the size of the game's back buffer. It may change only the
     // render states listed in kOverlayRenderStates, sampler 0, texture stages 0 and 1, texture 0, the FVF / declaration, the shaders, stream 0 and the
     // viewport; the facade puts all of them back to what the game set afterwards. Called on the game's render thread.
     std::function<void(nue::d3d9::Device& device, uint32_t width, uint32_t height)> d3d9_overlay;
     // The finest timer period the guest asks for through timeBeginPeriod, in microseconds, 0 when it asks for none: the host passes it on (NUE: nue_power_set_timer_resolution).
     std::function<void(uint32_t microseconds)> timer_resolution;
+    // The native folder (UTF-8) that the system group's SHGetFolderPathA names for CSIDL_LOCAL_APPDATA and CSIDL_APPDATA, where the game makes
+    // "NFS Underground 2" and its profiles (save_location.hpp). The guest sees it as the root of drive kAppDataDrive ("U:\"): the storage root
+    // "appdata" mounted on it, so the native path (its separators, its case rules, its encoding) never reaches the game. Empty: SHGetFolderPathA
+    // fails like a machine without shell folders, as before.
+    std::string app_data_path;
+    static constexpr char kAppDataDrive = 'U';
     bool any() const { return time || text || process || sync || memory || files || dinput || loader || registry || traps || resources || user32 || system || d3d9; }
 };
 
