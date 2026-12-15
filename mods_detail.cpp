@@ -95,6 +95,20 @@ void instance_slot(Cpu& c) {
     if (next >= end) ++g_dropped; else ++g_instances;
 }
 
+// Where ScenerySection_AddInstance (0x5d6570) drops instances (hooks funnel_*, tools/mods/detail.py): how many reach each point.
+enum Funnel { kEntry, kVisible, kInView, kBigEnough, kLodA, kModel, kNoModel, kLodAMissing, kFunnel };
+uint64_t g_funnel[kFunnel] = {};
+void funnel_entry(Cpu&) { ++g_funnel[kEntry]; }
+void funnel_visible(Cpu&) { ++g_funnel[kVisible]; }
+void funnel_in_view(Cpu&) { ++g_funnel[kInView]; }
+void funnel_big_enough(Cpu& c) {
+    ++g_funnel[kBigEnough];
+    const uint32_t model = u32_at(reg(c, EDI) + 0x30);           // the detailed model (LOD A): absent or not loaded scores 0
+    if (!model || !u32_at(model + 0xc)) ++g_funnel[kLodAMissing];
+}
+void funnel_lod_a(Cpu&) { ++g_funnel[kLodA]; }
+void funnel_model(Cpu& c) { ++g_funnel[reg(c, EBX) ? kModel : kNoModel]; }
+
 // ---- streamer trace (NFSU2_STREAM_TRACE=1) ------------------------------------------------------------------------------------------------
 // Once a second on stderr: what held the streamer's state machine (0x5e6a70) in the frames of that second, and whether the car's own section
 // was active. Layout (docs: loader-pipeline-re notes): section records at [0x88eb00], count +0x4, 0x50 bytes each, +0x8 id (word),
@@ -151,6 +165,14 @@ void stream_trace_frame() {
     std::fprintf(stderr, "stream trace: scenery instances listed %.0f per frame, dropped (view list full) %.0f per frame\n",
                  st.frames ? double(g_instances) / double(st.frames) : 0.0, st.frames ? double(g_dropped) / double(st.frames) : 0.0);
     g_instances = g_dropped = 0;
+    if (st.frames) {
+        const double f = double(st.frames);
+        std::fprintf(stderr, "stream trace: scenery instances per frame: tested %.0f, past the visibility bits %.0f, in a view and over 1 px %.0f, "
+                     "main view over the pixel limit %.0f (detailed model not loaded %.0f), detailed model taken %.0f, a model to draw %.0f, no model %.0f\n",
+                     double(g_funnel[kEntry]) / f, double(g_funnel[kVisible]) / f, double(g_funnel[kInView]) / f, double(g_funnel[kBigEnough]) / f,
+                     double(g_funnel[kLodAMissing]) / f, double(g_funnel[kLodA]) / f, double(g_funnel[kModel]) / f, double(g_funnel[kNoModel]) / f);
+    }
+    for (auto& n : g_funnel) n = 0;
     st = StreamStats{};
 }
 }  // namespace
@@ -165,27 +187,31 @@ std::string install_detail(const DetailSettings& settings) {
     static const struct { uint32_t min_pixels; float ratio; const char* name; } levels[] = {
         {17, 4.0f, "original"}, {8, 2.0f, "high (detailed models twice as far, objects down to 8 px)"},
         {4, 0.01f, "max (detailed models whenever loaded, objects down to 4 px)"},
-        {2, 0.01f, "ultra (detailed models whenever loaded, objects down to 2 px: twice as far as max)"}};
-    const int level = settings.world < 0 ? 0 : settings.world > 3 ? 3 : settings.world;
+        {2, 0.01f, "ultra (detailed models whenever loaded, objects down to 2 px: twice as far as max)"},
+        {2, 0.01f, "extreme (ultra, without the map's precomputed visibility, every loaded section drawn, the streamer 2 s ahead)"}};
+    const int level = settings.world < 0 ? 0 : settings.world > 4 ? 4 : settings.world;
+    // extreme: the instances the map's visibility bits would hide go on to the frustum and size tests (tools/mods/detail.py).
+    set_var("world_ignore_visibility_bits", level == 4 ? 1u : 0u);
     set_var("world_min_pixels", levels[level].min_pixels);
     f32_at(address_of("lod_a_ratio")) = levels[level].ratio;
     // Cars and tyres: the engine's overrides, -1 = automatic, 0 = LOD A.
     i32_at(address_of("force_car_lod")) = settings.cars ? 0 : -1;
     i32_at(address_of("force_tire_lod")) = settings.cars ? 0 : -1;
     std::string report = std::string("detail: scenery ") + levels[level].name + ", cars " + (settings.cars ? "always detailed" : "original");
-    if (settings.streamer_lookahead > 0.0f) {
+    const float lookahead = level == 4 && settings.streamer_lookahead <= 0.0f ? 2.0f : settings.streamer_lookahead;
+    if (lookahead > 0.0f) {
         if (!streamer_layout_matches()) {
             report += ", streamer look-ahead not installed (the streamer code is not the one it was written for)";
         } else {
             static bool registered = false;
-            g_lookahead = std::fmin(settings.streamer_lookahead, 10.0f);
+            g_lookahead = std::fmin(lookahead, 10.0f);
             if (!registered) { events().process.push_back(lookahead_frame); registered = true; }
             char text[96];
             std::snprintf(text, sizeof text, ", streamer look-ahead %.1f s", double(g_lookahead));
             report += text;
         }
     }
-    if (settings.draw_loaded_sections) {
+    if (settings.draw_loaded_sections || level == 4) {
         install_hook("visible_sections", visible_sections);
         report += ", every loaded section drawn";
     }
@@ -195,6 +221,12 @@ std::string install_detail(const DetailSettings& settings) {
             events().process.push_back(stream_trace_frame);
             install_hook("instance_slot_a", instance_slot);
             install_hook("instance_slot_b", instance_slot);
+            install_hook("funnel_entry", funnel_entry);
+            install_hook("funnel_visible", funnel_visible);
+            install_hook("funnel_in_view", funnel_in_view);
+            install_hook("funnel_big_enough", funnel_big_enough);
+            install_hook("funnel_lod_a", funnel_lod_a);
+            install_hook("funnel_model", funnel_model);
             traced = true;
         }
         report += ", streamer trace on (NFSU2_STREAM_TRACE)";

@@ -53,6 +53,18 @@ def build():
     # 5d67b1  mov eax,[ecx+4Ch] ; cmp eax,[ecx+50h] ; mov [esp+0Ch],eax ; jnc exit
     slot_b = P.get("8B 41 4C 3B 41 50 89 44 24 0C 0F 83", count=1)
     s.hook("instance_slot_b", slot_b + 3, mode="before")
+    # ---- where ScenerySection_AddInstance drops an instance (NFSU2_STREAM_TRACE counts only) -------------------------------------
+    # Offsets from the function's start (0x5d6570, the pixel limit's compare is at +0x124), each a point an instance reaches only if it
+    # passed the tests before it: entry; past the section's visibility bits (+0x4c); past the view's frustum and the 1-pixel limit
+    # (+0xe3); past the main views' pixel limit (+0x12d, EAX = [EDI+0x30] the detailed model about to be read); LOD A taken (+0x1a5);
+    # a model chosen (+0x1ca, EBX = the model or 0).
+    entry = cull - 0x124
+    # 5d65b0  test byte [edx+edi],bl ; jnz exit   (the section's precomputed visibility bits hide the instance from this view)
+    # The flag world_ignore_visibility_bits skips that jnz: every instance of a drawn section goes on to the frustum and size tests.
+    s.nop(entry + 0x43, "world_ignore_visibility_bits")
+    for name, offset in (("funnel_entry", 0), ("funnel_visible", 0x4c), ("funnel_in_view", 0xe3), ("funnel_big_enough", 0x12d),
+                         ("funnel_lod_a", 0x1a5), ("funnel_model", 0x1ca)):
+        s.hook(name, entry + offset, mode="before")
     return s
 
 

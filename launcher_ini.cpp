@@ -156,7 +156,8 @@ void apply_detail_setting(DetailSettings& detail, const std::string& key, const 
         else if (value == "high") detail.world = 1;
         else if (value == "max") detail.world = 2;
         else if (value == "ultra") detail.world = 3;
-        else throw std::runtime_error(origin + ": world_detail is original, high, max or ultra");
+        else if (value == "extreme") detail.world = 4;
+        else throw std::runtime_error(origin + ": world_detail is original, high, max, ultra or extreme");
     } else if (key == "world_sections") {   // sections a view draws: visible (the map's visibility data) or loaded (every section in memory)
         if (value == "visible") detail.draw_loaded_sections = false;
         else if (value == "loaded") detail.draw_loaded_sections = true;

@@ -32,7 +32,8 @@ int main() {
     check(d.world == 3, "world_detail ultra is level 3");
     apply_detail_setting(d, "world_detail", "max", "test");
     check(d.world == 2, "world_detail max is level 2");
-    check(throws(d, "world_detail", "extreme"), "an unknown level is an error");
+    check(throws(d, "world_detail", "insane"), "an unknown level is an error");
+    check(!throws(d, "world_detail", "extreme") && d.world == 4, "extreme is level 4");
     apply_detail_setting(d, "fog", "game", "test");
     check(d.fog == -1, "game puts it back");
     check(throws(d, "fog", "maybe") && throws(d, "motion_blur", "1"), "anything else is an error");

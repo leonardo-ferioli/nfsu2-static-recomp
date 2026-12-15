@@ -7,7 +7,7 @@
 namespace nfsu2raw {
 struct DetailSettings {
     // Scenery: 0 original (detailed model from pixels/size >= 4, nothing under 17 px), 1 high (2x farther, 8 px), 2 max (the detailed
-    // model whenever it is loaded, 4 px), 3 ultra (as max, 2 px). The pixels are those of a 512-wide virtual screen at any resolution. The detailed model still has to be loaded by the game's streamer.
+    // model whenever it is loaded, 4 px), 3 ultra (as max, 2 px), 4 extreme (ultra without the map's visibility bits, every loaded section drawn, the streamer 2 s ahead). The pixels are those of a 512-wide virtual screen at any resolution. The detailed model still has to be loaded by the game's streamer.
     int world = 0;
     bool cars = false;   // cars and tyres always use their detailed model (the engine's own LOD override)
     // Track streamer look-ahead in seconds (0 = off, the game as it is). The streamer loads the sections listed for the drivable section

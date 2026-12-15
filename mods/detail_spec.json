@@ -15,6 +15,34 @@
   {
    "name": "hook_instance_slot_b",
    "default": 0
+  },
+  {
+   "name": "world_ignore_visibility_bits",
+   "default": 0
+  },
+  {
+   "name": "hook_funnel_entry",
+   "default": 0
+  },
+  {
+   "name": "hook_funnel_visible",
+   "default": 0
+  },
+  {
+   "name": "hook_funnel_in_view",
+   "default": 0
+  },
+  {
+   "name": "hook_funnel_big_enough",
+   "default": 0
+  },
+  {
+   "name": "hook_funnel_lod_a",
+   "default": 0
+  },
+  {
+   "name": "hook_funnel_model",
+   "default": 0
   }
  ],
  "immediates": [
@@ -27,7 +55,12 @@
   }
  ],
  "addresses": [],
- "nops": [],
+ "nops": [
+  {
+   "insn": 6120883,
+   "flag": "world_ignore_visibility_bits"
+  }
+ ],
  "hooks": [
   {
    "name": "visible_sections",
@@ -46,6 +79,48 @@
   {
    "name": "instance_slot_b",
    "begin": 6121396,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "funnel_entry",
+   "begin": 6120816,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "funnel_visible",
+   "begin": 6120892,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "funnel_in_view",
+   "begin": 6121043,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "funnel_big_enough",
+   "begin": 6121117,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "funnel_lod_a",
+   "begin": 6121237,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "funnel_model",
+   "begin": 6121274,
    "end": null,
    "mode": "before",
    "pop": 0
