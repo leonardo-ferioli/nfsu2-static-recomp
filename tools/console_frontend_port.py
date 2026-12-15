@@ -28,6 +28,7 @@ import re
 import struct
 import sys
 from dataclasses import dataclass, field
+from typing import Callable
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -35,8 +36,13 @@ from ea_huff import decompress as huff_decompress, is_huff  # noqa: E402
 from jdlz import compress_stored, decompress, is_jdlz, unpack_if_needed  # noqa: E402
 
 SCREEN_CHUNKS = (0x00030210, 0x00030203)
+TEXTURE_PACK = 0xB3300000
 PADDING = 0x00000000
 ALIGN = 0x80
+
+# Files that are one streamed texture pack each (0x33310003): rebuilt whole by tools/console_tpk_pc.py when it is there.
+# DYNTEX holds the pad drawings of the Controls screen; LanguageTextures the art with words in it.
+STREAMED = ["GLOBAL/DYNTEX.BIN", "LANGUAGES/LanguageTextures.bin"]
 
 # The PC files that hold screens, as the PC install names them. Both the .bun and the .lzc of a bundle are built: which one the game reads
 # is the game's business.
@@ -65,6 +71,9 @@ class Report:
     replaced: int = 0
     kept_pc_only: list[str] = field(default_factory=list)
     left_out: list[str] = field(default_factory=list)
+    packs_rebuilt: list[str] = field(default_factory=list)   # texture packs with the console's textures in the PC's format
+    packs_kept: list[str] = field(default_factory=list)      # PC packs the console has no pack of the same path for
+    packs_added: list[str] = field(default_factory=list)     # packs only the console has (its button icons), added in the PC's format
     pc_size: int = 0
     out_size: int = 0
 
@@ -104,13 +113,65 @@ def screens_of(data: bytes) -> dict[str, tuple[int, bytes]]:
     return out
 
 
-def build_hybrid(pc: bytes, console: bytes, bundle: str = "") -> tuple[bytes, Report]:
-    """The PC bundle with its screens replaced by the console's. Both are taken unpacked."""
+def pack_path(payload: bytes) -> str | None:
+    """A texture pack's identity: the .tpk path in its header (0x33310001, inside 0xB3310000), from byte 0x20.
+
+    Not its name (from byte 4): one bundle holds several packs with the same name, e.g. GLOBALB's "GLOBAL" is both
+    Global\\GlobalTextures.tpk, which every platform has, and the platform's own Global\\GlobalTexturesPC.tpk,
+    ...XBOX.tpk or ...PSX2.tpk, where the button icons are.
+    """
+    try:
+        for chunk_id, _position, inner in chunks(payload):
+            if chunk_id != 0xB3310000:
+                continue
+            for sub_id, _sub_position, header in chunks(inner):
+                if sub_id == 0x33310001:
+                    return header[0x20:0x60].split(b"\x00")[0].decode("latin1").upper() or None
+    except PortError:
+        pass   # not a pack this reader understands: it has no path, and is copied as it is
+    return None
+
+
+def packs_of(data: bytes) -> dict[str, bytes]:
+    out: dict[str, bytes] = {}
+    for chunk_id, _position, payload in chunks(data):
+        if chunk_id == TEXTURE_PACK:
+            path = pack_path(payload)
+            if path:
+                out[path] = payload
+    return out
+
+
+# Builds a texture pack in the PC's format (tools/console_tpk_pc.py): (pc_pack, console_pack, platform, base_mod) -> pack, where
+# base_mod is where the new pack's payload will sit, modulo 128. pc_pack is None for a pack only the console has (its button icons).
+PackBuilder = Callable[[bytes | None, bytes, str, int], bytes]
+
+
+def build_hybrid(pc: bytes, console: bytes, bundle: str = "", pack_builder: PackBuilder | None = None,
+                 platform: str = "") -> tuple[bytes, Report]:
+    """The PC bundle with its screens replaced by the console's and, given a pack builder, its texture packs by the console's
+    textures in the PC's format. Both bundles are taken unpacked."""
     report = Report(bundle, pc_size=len(pc))
     console_screens = screens_of(console)
+    console_packs = packs_of(console) if pack_builder else {}
+    pc_chunks = list(chunks(pc))
+    pc_paths = [pack_path(p) for cid, _, p in pc_chunks if cid == TEXTURE_PACK]
+    # Packs only the console has (its own Global\GlobalTextures<PLATFORM>.tpk, the button icons) go in whole, after the PC's own platform
+    # pack (...PC.tpk), which stays for the PC-only screens; with no such pack, after the PC's last pack.
+    console_only = [path for path in console_packs if path not in pc_paths]
+    insert_after = next((p for p in pc_paths if p and p.endswith("PC.TPK")), pc_paths[-1] if pc_paths else None)
     used: set[str] = set()
     out = bytearray()
-    for chunk_id, position, payload in chunks(pc):
+
+    def append(chunk_id: int, payload: bytes, want: int) -> None:
+        pad = (want - (len(out) + 8)) % ALIGN
+        if pad:
+            if pad < 8:
+                pad += ALIGN
+            out.extend(struct.pack("<II", PADDING, pad - 8) + bytes(pad - 8))
+        out.extend(struct.pack("<II", chunk_id, len(payload)) + payload)
+
+    for chunk_id, position, payload in pc_chunks:
         if chunk_id == PADDING:
             continue   # padding is recomputed below
         if chunk_id in SCREEN_CHUNKS:
@@ -123,12 +184,18 @@ def build_hybrid(pc: bytes, console: bytes, bundle: str = "") -> tuple[bytes, Re
                 report.kept_pc_only.append(name or "?")
         # Keep the chunk's payload where it was modulo ALIGN: the texture packs' inner padding counts on it.
         want = (position + 8) % ALIGN
-        pad = (want - (len(out) + 8)) % ALIGN
-        if pad:
-            if pad < 8:
-                pad += ALIGN
-            out += struct.pack("<II", PADDING, pad - 8) + bytes(pad - 8)
-        out += struct.pack("<II", chunk_id, len(payload)) + payload
+        path = pack_path(payload) if chunk_id == TEXTURE_PACK else None
+        if chunk_id == TEXTURE_PACK and pack_builder is not None:
+            if path and path in console_packs:
+                payload = pack_builder(payload, console_packs[path], platform, want)
+                report.packs_rebuilt.append(path)
+            else:
+                report.packs_kept.append(path or "?")
+        append(chunk_id, payload, want)
+        if chunk_id == TEXTURE_PACK and pack_builder is not None and path == insert_after:
+            for only in console_only:
+                append(TEXTURE_PACK, pack_builder(None, console_packs[only], platform, 0), 0)   # a new chunk: its payload starts 128-aligned
+                report.packs_added.append(only)
     report.left_out = sorted(set(console_screens) - used)
     report.out_size = len(out)
     return bytes(out), report
@@ -152,9 +219,40 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("pc", help="carpeta del juego de PC")
     parser.add_argument("console", help="carpeta con los ficheros extraidos del disco de consola (assets console/<plataforma>)")
     parser.add_argument("out", help="carpeta de salida, que el launcher monta delante de la del juego")
+    parser.add_argument("--platform", choices=("ps2", "xbox"), help="la consola del disco (por defecto, se deduce del nombre de la carpeta)")
+    parser.add_argument("--solo-pantallas", action="store_true", help="no convertir texturas aunque tools/console_tpk_pc.py este disponible")
     args = parser.parse_args(argv)
 
+    platform = args.platform or next((p for p in ("ps2", "xbox") if p in os.path.basename(os.path.normpath(args.console)).lower()), "")
+    pack_builder = streamed_builder = None
+    if not args.solo_pantallas:
+        try:
+            from console_tpk_pc import pc_pack_from_console, pc_streamed_from_console   # the textures in the PC's format
+            pack_builder, streamed_builder = pc_pack_from_console, pc_streamed_from_console
+        except ImportError:
+            print("  tools/console_tpk_pc.py no esta: solo las pantallas, con las texturas del PC")
+    if pack_builder is not None and not platform:
+        parser.error("hace falta --platform ps2 o xbox para convertir las texturas")
+
     written = 0
+    if streamed_builder is not None:
+        for relative in STREAMED:
+            pc_path, console_path = find(args.pc, relative), find(args.console, relative)
+            if pc_path is None or console_path is None:
+                print(f"  {relative}: falta en {'el PC' if pc_path is None else 'la consola'}, se omite")
+                continue
+            with open(pc_path, "rb") as handle:
+                pc_file = handle.read()
+            with open(console_path, "rb") as handle:
+                console_file = handle.read()
+            rebuilt = streamed_builder(pc_file, console_file, platform)
+            target = os.path.join(args.out, *os.path.relpath(pc_path, args.pc).split(os.sep))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "wb") as handle:
+                handle.write(rebuilt)
+            written += 1
+            print(f"  {relative}: texturas de consola en formato PC, {len(rebuilt):,} B ({len(rebuilt) - len(pc_file):+,} frente al PC)")
+
     for relative in BUNDLES:
         pc_path = find(args.pc, relative)
         console_path = find(args.console, relative)
@@ -166,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
         with open(console_path, "rb") as handle:
             console_packed = handle.read()
         try:
-            hybrid, report = build_hybrid(unpack_if_needed(pc_packed), unpack_if_needed(console_packed), relative)
+            hybrid, report = build_hybrid(unpack_if_needed(pc_packed), unpack_if_needed(console_packed), relative, pack_builder, platform)
         except PortError as exc:
             print(f"  {relative}: no se puede construir: {exc}", file=sys.stderr)
             return 2
@@ -183,7 +281,11 @@ def main(argv: list[str] | None = None) -> int:
         growth = report.out_size - report.pc_size
         print(f"  {relative}: {report.replaced} pantallas de consola, {len(report.kept_pc_only)} solo de PC conservadas"
               f" ({', '.join(report.kept_pc_only[:4])}{'...' if len(report.kept_pc_only) > 4 else ''}),"
-              f" {len(report.left_out)} solo de consola fuera; {report.out_size:,} B ({growth:+,} frente al PC)")
+              f" {len(report.left_out)} solo de consola fuera"
+              + (f"; packs de texturas de consola: {', '.join(report.packs_rebuilt) or 'ninguno'}" if pack_builder else "")
+              + (f", anadidos: {', '.join(report.packs_added)}" if report.packs_added else "")
+              + (f", del PC sin pareja: {', '.join(report.packs_kept)}" if report.packs_kept else "")
+              + f"; {report.out_size:,} B ({growth:+,} frente al PC)")
     print(f"{written} bundles escritos en {args.out}")
     return 0
 

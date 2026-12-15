@@ -79,6 +79,43 @@ def main() -> int:
     check("la geometria conserva su posicion modulo 128", (others[0][1] + 8) % ALIGN, geometry_at % ALIGN)
     check("las texturas conservan su posicion modulo 128", (others[1][1] + 8) % ALIGN, textures_at % ALIGN)
 
+    # ---- texture packs: matched by their .tpk path, the console's own pack added after the PC's own
+    def pack(name: str, path: str, body: bytes) -> bytes:
+        header = struct.pack("<I", 0) + name.encode().ljust(0x1C, b"\x00") + path.encode().ljust(0x40, b"\x00") + bytes(4)
+        return chunk(0xB3310000, chunk(0x33310001, header)) + body
+
+    pc_bundle = b""
+    pc_bundle += screen("UI_Main.fng", b"PC")
+    pc_bundle = pad_to(pc_bundle, ALIGN)
+    pc_bundle += chunk(0xB3300000, pack("GLOBAL", "Global\\GlobalTextures.tpk", b"comun PC"))
+    pc_bundle = pad_to(pc_bundle, ALIGN)
+    pc_bundle += chunk(0xB3300000, pack("GLOBAL", "Global\\GlobalTexturesPC.tpk", b"teclas PC"))
+    pc_bundle += screen("UI_Other.fng", b"PC")
+    console_bundle = screen("UI_Main.fng", b"consola")
+    console_bundle += chunk(0xB3300000, pack("GLOBAL", "Global\\GlobalTextures.tpk", b"comun consola"))
+    console_bundle += chunk(0xB3300000, pack("GLOBAL", "Global\\GlobalTexturesXBOX.tpk", b"glifos Xbox"))
+
+    calls = []
+
+    def fake_builder(pc_pack, console_pack, platform, base_mod):
+        calls.append((pc_pack is not None, console_pack.endswith(b"glifos Xbox"), platform, base_mod))
+        return (b"convertido:" + console_pack[-14:]).ljust(64, b"\x00")
+
+    original_common = next(pos for cid, pos, pl in chunks(pc_bundle) if cid == 0xB3300000 and b"comun PC" in pl)
+    hybrid, report = build_hybrid(pc_bundle, console_bundle, "packs", fake_builder, "xbox")
+    check("el comun se reconstruye y el de consola se anade", (report.packs_rebuilt, report.packs_added),
+          (["GLOBAL\\GLOBALTEXTURES.TPK"], ["GLOBAL\\GLOBALTEXTURESXBOX.TPK"]))
+    check("el pack propio del PC se conserva", report.packs_kept, ["GLOBAL\\GLOBALTEXTURESPC.TPK"])
+    check("el constructor recibe la plataforma", {c[2] for c in calls}, {"xbox"})
+    check("el comun recibe su base_mod original", calls[0], (True, False, "xbox", (original_common + 8) % ALIGN))
+    check("el anadido no tiene pareja de PC y va alineado a 128", calls[1], (False, True, "xbox", 0))
+    packs_out = [(pos, pl) for cid, pos, pl in chunks(hybrid) if cid == 0xB3300000]
+    check("tres packs: comun, el del PC y el de consola, en ese orden",
+          [pl.startswith(b"convertido") or b"teclas PC" in pl for _, pl in packs_out], [True, True, True])
+    check("el anadido va justo detras del del PC", b"teclas PC" in packs_out[1][1] and packs_out[2][1].startswith(b"convertido"), True)
+    check("el anadido empieza alineado a 128", (packs_out[2][0] + 8) % ALIGN, 0)
+    check("las pantallas siguen despues", "UI_OTHER.FNG" in screens_of(hybrid), True)
+
     if FAILURES:
         print("FALLOS:")
         for failure in FAILURES:
