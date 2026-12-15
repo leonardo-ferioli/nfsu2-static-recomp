@@ -393,6 +393,11 @@ add_executable(launcher_ini_tests launcher_ini_tests.cpp launcher_ini.cpp)
 target_include_directories(launcher_ini_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME launcher_ini COMMAND launcher_ini_tests)
 
+# The interface layout's arithmetic and the hit test that follows it (mods_interface_math.hpp; no game, no window).
+add_executable(interface_math_tests interface_math_tests.cpp)
+target_include_directories(interface_math_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME interface_math COMMAND interface_math_tests)
+
 # The guest memory model: identity on the 32-bit host, the arena on a 64-bit host (docs/MEMORY_MODEL_64.md).
 add_executable(guest_arena_tests guest_arena.cpp guest_arena_tests.cpp)
 add_test(NAME guest_arena COMMAND guest_arena_tests)
