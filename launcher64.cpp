@@ -429,10 +429,12 @@ fs::path resolve_game_dir(const Config& config, const fs::path& program_dir, std
     std::vector<fs::path> candidates;
     if (!config.game_dir.empty()) candidates.push_back(config.game_dir);
     else {
+        // The app layout looks in the folders the user owns first (the program's folder can be inside a read-only bundle: macOS .app, Android); the system layout in the
+        // program's folder and the working directory, as always.
+        if (g_layout.enabled && !g_layout.folders.documents.empty()) candidates.push_back(g_layout.folders.documents);
+        if (g_layout.enabled && g_layout.folders.valid()) candidates.push_back(g_layout.folders.app_data);
         candidates.push_back(program_dir);
         candidates.push_back(fs::current_path());
-        if (!g_layout.folders.documents.empty()) candidates.push_back(g_layout.folders.documents);
-        if (g_layout.folders.valid()) candidates.push_back(g_layout.folders.app_data);
     }
     for (const auto& c : candidates) {
         tried.push_back(c.string());
