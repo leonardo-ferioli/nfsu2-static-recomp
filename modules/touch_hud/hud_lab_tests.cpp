@@ -174,6 +174,15 @@ int main(int argc, char** argv) {
         const auto targets = r.follow_targets();
         check(targets.size() == 1 && targets[0].key == 0x8960 && targets[0].region.min_x == 600 && targets[0].change.dy == -150,
               "the changed group's region is remembered when it is no longer drawn; unchanged groups have none");
+        // The game's HUD on screen (the player can drive): the speedometer, or a piece in its region, drawn in the last frames.
+        check(!r.known_hud_drawn(10), "nothing drawn lately: the game's HUD is not on screen");
+        r.execute("name 8960 velocimetro");
+        r.observe(0x00cd, {10, 60, 20, 40}, {10, 60, 20, 40});
+        check(!r.known_hud_drawn(10), "with a named speedometer, another piece does not count");
+        r.observe(0x0aa3, {627, 925, 330, 530}, {627, 925, 180, 380});   // the speedometer drawn with a new key, inside its region
+        check(r.known_hud_drawn(10), "the speedometer under a new key, inside its region, counts");
+        r.begin_frame(520);
+        check(!r.known_hud_drawn(10), "and stops counting when it is not drawn any more");
     }
 
     std::error_code ec;

@@ -228,6 +228,34 @@ std::vector<GroupSeen> Lab::groups(uint32_t frames) const {
     return out;
 }
 
+bool Lab::known_hud_drawn(uint32_t frames) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    uint16_t speedometer = 0;
+    for (const auto& [key, name] : layout_.names)
+        if (name == "velocimetro" || name == "speedometer") speedometer = key;
+    const auto inside = [](const Box& g, const Box& r) {
+        const float cx = g.center_x(), cy = g.center_y();
+        return cx >= r.min_x && cx <= r.max_x && cy >= r.min_y && cy <= r.max_y;
+    };
+    if (speedometer) {
+        const auto region = layout_.regions.find(speedometer);
+        for (const auto& [key, g] : seen_) {
+            if (frame_ - g.last_frame > frames) continue;
+            if (key == speedometer || (region != layout_.regions.end() && inside(g.original, region->second))) return true;
+        }
+        return false;
+    }
+    for (const auto& [key, g] : seen_) {
+        if (frame_ - g.last_frame > frames) continue;
+        if (layout_.names.count(key)) return true;
+        if (auto o = layout_.overrides.find(key); o != layout_.overrides.end() && !o->second.is_default()) return true;
+        const float cx = g.original.center_x(), cy = g.original.center_y();
+        for (const auto& [k, r] : layout_.regions)
+            if (cx >= r.min_x && cx <= r.max_x && cy >= r.min_y && cy <= r.max_y) return true;
+    }
+    return false;
+}
+
 std::string Lab::name_of(uint16_t key) const {
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = layout_.names.find(key);

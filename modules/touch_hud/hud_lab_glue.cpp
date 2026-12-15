@@ -393,6 +393,12 @@ void observe(uint16_t key, const HudLabBox& original, const HudLabBox& shown) { 
 
 bool hud_lab_scene_busy() { return g_scene_busy.load(); }
 
+bool hud_lab_game_hud_drawn(bool& known) {
+    known = g_session && g_session->lab;
+    if (!known) return false;
+    return g_session->lab->known_hud_drawn(10);   // a few frames: a piece the game draws every other frame does not blink the controls
+}
+
 std::string install_hud_lab(const std::string& directory, const std::string& layout, nue_gfx gfx) {
     if (g_session) return "the HUD lab is already installed";
     if (!gfx) return "no graphics device";

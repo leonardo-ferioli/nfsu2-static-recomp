@@ -19,4 +19,8 @@ std::string install_hud_lab(const std::string& directory, const std::string& lay
 // True while the "scene" command is capturing (the touch controls must not be drawn into its frames).
 bool hud_lab_scene_busy();
 
+// True while the lab runs and the game draws its race HUD (a piece the layout knows, in the last few frames); false during the race intro and
+// the talking, when the game hides it. `known` is false when the lab is not running (nothing can be said).
+bool hud_lab_game_hud_drawn(bool& known);
+
 }  // namespace nfsu2::hudlab

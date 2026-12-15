@@ -99,6 +99,11 @@ public:
     SnapRequest take_snap_request();
     // Groups seen in the last `frames` frames, sorted top to bottom, left to right.
     std::vector<GroupSeen> groups(uint32_t frames = 90) const;
+    // True when the game drew one of the pieces of its race HUD the layout knows (named, changed, or inside a changed piece's region) in the
+    // last `frames` frames. The race intro, the talking before a race and the map hide the game's HUD: then this is false. When the layout
+    // names a piece "velocimetro" (the speedometer: the game lets the player drive when it shows it), only that piece, or a piece inside its
+    // region, counts.
+    bool known_hud_drawn(uint32_t frames) const;
     std::string name_of(uint16_t key) const;
     const Layout& layout() const { return layout_; }
     const std::string& layout_name() const { return layout_name_; }

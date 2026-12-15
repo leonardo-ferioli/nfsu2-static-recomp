@@ -150,6 +150,10 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
         if (hud::current_hud_mode() != hud::HudMode::touch || !nfsu2raw::mods::fe_in_race()) return false;
 #ifndef __ANDROID__
         if (hudlab::hud_lab_scene_busy()) return false;   // the lab's "scene" frames show the game alone
+        // The race intro, the talking before a race: the game hides its own HUD, and the player cannot drive yet. While the lab runs it sees
+        // the game's HUD pieces, so the controls show only with them. (Without the lab nothing tells; the controls show with the race.)
+        bool known = false;
+        if (const bool drawn = hudlab::hud_lab_game_hud_drawn(known); known && !drawn) return false;
 #endif
         return true;
     }, m.say);
