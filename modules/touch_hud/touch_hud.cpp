@@ -86,8 +86,10 @@ public:
     ~GameMouseInput() override { base_.remove_listener(forwarder_); }
 
     // A finger in a menu (window pixels): the click the game sees.
-    void tap(bool down, float x, float y, int64_t time_ns) {
-        if (down && muted()) return;                     // a release always goes through: a tap that ended the pause lifts in the race
+    // `race`: a tap in a race, on no touch control: a click for the game's own buttons, with no pointer motion (the mouse look would turn the
+    // camera); the game still gets the position (GetCursorPos) and the left button.
+    void tap(bool down, float x, float y, int64_t time_ns, bool race = false) {
+        if (down && muted() && !race) return;            // a release always goes through: a tap that ended the pause lifts in the race
         if (!down) {
             std::lock_guard<std::mutex> lock(m_);
             if (!tap_down_) return;
@@ -101,8 +103,9 @@ public:
             tap_down_ = down;
             if (down) { tap_x_ = x; tap_y_ = y; }
             tap_owns_pointer_ = true;
+            if (down) race_tap_ = race;
         }
-        if (dx != 0 || dy != 0) {                        // the pointer moves to the finger first (the menus light the item under it)
+        if (!race && (dx != 0 || dy != 0)) {                        // the pointer moves to the finger first (the menus light the item under it)
             platform::InputEvent m;
             m.kind = platform::InputEventKind::mouse_motion;
             m.time_ns = time_ns;
@@ -128,8 +131,8 @@ public:
     const uint8_t* key_state() override { return base_.key_state(); }
     uint32_t mouse_state(float* x, float* y) override {
         const uint32_t buttons = base_.mouse_state(x, y);
-        if (muted()) return 0u;
         std::lock_guard<std::mutex> lock(m_);
+        if (muted() && !(tap_owns_pointer_ && race_tap_)) return 0u;   // in a race only a tap on the game's buttons is seen
         if (!tap_owns_pointer_) return buttons;
         if (x) *x = tap_x_;
         if (y) *y = tap_y_;
@@ -179,7 +182,7 @@ private:
     uint32_t forwarder_ = 0;
     std::function<void()> after_pump_;
     std::mutex m_;
-    bool tap_down_ = false, tap_owns_pointer_ = false;
+    bool tap_down_ = false, tap_owns_pointer_ = false, race_tap_ = false;
     float tap_x_ = 0, tap_y_ = 0;
     std::mutex listeners_m_;
     std::vector<std::pair<uint32_t, Listener>> listeners_;
@@ -252,9 +255,11 @@ struct TouchHud::Impl {
         held_actions_now = held_actions(now);
         if (pad_sink) pad_sink(now);
     }
-    // A finger in a menu (the controls not on screen, the HUD touch): a click for the game alone, by the first finger down.
+    // A finger in a menu (the controls not on screen, the HUD touch): a click for the game alone, by the first finger down. In a race, a finger
+    // that goes down on no touch control is the same click for the game's own buttons (race = true: no pointer motion, no camera turn).
     uint32_t tap_finger = UINT32_MAX;
-    void menu_finger(const platform::InputEvent& e) {
+    bool tap_in_race = false;
+    void menu_finger(const platform::InputEvent& e, bool race = false) {
         using platform::InputEventKind;
         if (!game_mouse || !real_window || hud::current_hud_mode() != hud::HudMode::touch) return;
         const platform::Rect r = real_window->client_rect();
@@ -263,12 +268,13 @@ struct TouchHud::Impl {
         const float x = float(e.value) / float(platform::kFingerUnit) * w, y = float(e.value2) / float(platform::kFingerUnit) * h;
         if (e.kind == InputEventKind::finger_down && tap_finger == UINT32_MAX) {
             tap_finger = e.code;
-            game_mouse->tap(true, x, y, e.time_ns);
+            tap_in_race = race;
+            game_mouse->tap(true, x, y, e.time_ns, race);
         } else if (e.code == tap_finger && e.kind == InputEventKind::finger_motion) {
-            game_mouse->tap(true, x, y, e.time_ns);
+            if (!tap_in_race) game_mouse->tap(true, x, y, e.time_ns);   // in a race the click stays where it went down
         } else if (e.code == tap_finger && e.kind == InputEventKind::finger_up) {
             tap_finger = UINT32_MAX;
-            game_mouse->tap(false, x, y, e.time_ns);
+            game_mouse->tap(false, x, y, e.time_ns, tap_in_race);
         }
     }
 
@@ -278,18 +284,27 @@ struct TouchHud::Impl {
             menu_finger(e);
             return;
         }
-        if (tap_finger != UINT32_MAX && game_mouse) {   // the controls came up with a finger still on a menu: let the click go
+        if (tap_finger != UINT32_MAX && !tap_in_race && game_mouse) {   // the controls came up with a finger still on a menu: let the click go
             tap_finger = UINT32_MAX;
             game_mouse->tap(false, 0, 0, e.time_ns);
         }
-        std::lock_guard<std::mutex> lock(touch_mutex);
-        if (screen_w <= 0) return;
-        const float x = float(e.value) / float(platform::kFingerUnit) * screen_w, y = float(e.value2) / float(platform::kFingerUnit) * screen_h;
-        bool changed = false;
-        if (e.kind == InputEventKind::finger_down) changed = controls.finger_down(e.code, x, y);
-        else if (e.kind == InputEventKind::finger_motion) changed = controls.finger_motion(e.code, x, y);
-        else if (e.kind == InputEventKind::finger_up) changed = controls.finger_up(e.code);
-        if (changed) publish();
+        if (tap_in_race && e.code == tap_finger) {    // the finger clicking the game's own button
+            menu_finger(e, true);
+            return;
+        }
+        bool on_control = false;
+        {
+            std::lock_guard<std::mutex> lock(touch_mutex);
+            if (screen_w <= 0) return;
+            const float x = float(e.value) / float(platform::kFingerUnit) * screen_w, y = float(e.value2) / float(platform::kFingerUnit) * screen_h;
+            bool changed = false;
+            if (e.kind == InputEventKind::finger_down) on_control = changed = controls.finger_down(e.code, x, y);
+            else if (e.kind == InputEventKind::finger_motion) changed = controls.finger_motion(e.code, x, y);
+            else if (e.kind == InputEventKind::finger_up) changed = controls.finger_up(e.code);
+            if (changed) publish();
+        }
+        // A finger down on no touch control: a click for whatever button of the game is there (out of the lock: the game's input gets it).
+        if (e.kind == InputEventKind::finger_down && !on_control) menu_finger(e, true);
     }
 
     static hud::HudSetting setting_of(const std::string& text) {
