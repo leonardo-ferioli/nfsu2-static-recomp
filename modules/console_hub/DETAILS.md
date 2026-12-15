@@ -69,6 +69,37 @@ Xbox `FUN_000dc8b0` sets the texture of object 0x922A39C4 of `Loading_Controller
 The PC's executable does not name object 0x922A39C4 at all, so its loading screens do not show the pad; reproducing this one means showing
 `Loading_Controller.fng` where the console does, not just changing a value. `FUN_000d0450` does the same choice for the Controls screen.
 
+### The help bars' button icons
+
+What the user sees: "Ⓐ Select Car  Ⓨ Help" on the Xbox, "✕ Install  □ Test N2O Purge  ○ Help" on the PlayStation 2.
+
+Both consoles keep a table of 32-byte records mapping an input event to a physical button and its icon (layout read by the
+console-ps2-details work, the same on both): `+0x00` u8[8] contexts (0xFF = all, 0 ends the list), `+0x08` JOY_EVENT id, `+0x0C` handler,
+`+0x10` physical input, `+0x14` flags, `+0x18` the icon's texture hash, `+0x1C` 0. Xbox: from VA 0x3a5fd0, 145 records with an icon.
+PlayStation 2: VA 0x51e8c0, 335 records, looked up by event at 0x2e52e8. The JOY_EVENT ids are the PC's too (FENG_SELECT 37,
+FENG_HELP 41...; the names are `{id, char*}` pairs in each executable).
+
+| front-end event | Xbox | PlayStation 2 |
+| --- | --- | --- |
+| FENG_SELECT (37) | XBOX_A | PS2_CROSS |
+| FENG_CANCEL (39) | XBOX_B | PS2_TRIANGLE |
+| FENG_HELP (41) | XBOX_Y | PS2_CIRCLE |
+| FENG_BUTTON0 (31) | XBOX_BLACK_BUTTON | PS2_SELECT |
+| FENG_BUTTON1 (32) | XBOX_X | PS2_SQUARE |
+| FENG_BUTTON2 (33) | XBOX_WHITE_BUTTON | PS2_L2 |
+| FENG_BUTTON3 (34) | XBOX_BLACK_BUTTON | PS2_R2 |
+| FENG_LTRIGGER (35) / FENG_RTRIGGER (36) | XBOX_LEFT_TRIGGER / XBOX_RIGHT_TRIGGER | PS2_L1 / PS2_R1 |
+| FENG_START (30) | XBOX_START | PS2_START |
+| FENG_PAD_UP / DOWN / LEFT / RIGHT (42-45) | XBOX_DPAD_UP_DOWN / XBOX_DPAD_LEFT_RIGHT | PS2_DPADU / D / L / R |
+| FENG_CANCEL_ALTERNATE | XBOX_BACK | -- |
+
+The user's captures agree: "Ⓐ Select Car / Ⓨ Help" is FENG_SELECT / FENG_HELP on the Xbox, "✕ Install / □ Test N2O Purge / ○ Help" is
+FENG_SELECT / FENG_BUTTON1 / FENG_HELP on the PlayStation 2.
+
+The PC has no such records (a search with this layout finds nothing but chance matches): its help bar is its own, with clickable PC
+buttons and key icons. So the hook goes where the PC fills a help bar item for an event, and sets the console's icon for that event; which
+function that is, and which object of a console screen takes the icon, comes from the console code that calls the lookup.
+
 ## How they will be applied
 
 Each detail becomes a hook at its PC site, the way the mods' hooks are (mods/*_spec.json, consumed by tools/generate_fast.py): the
