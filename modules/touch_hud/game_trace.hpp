@@ -3,6 +3,7 @@
 // for: it logs, when they change, the game's flow state and step, the front-end flag, the FEng packages loaded and the first words of the race
 // HUD package. Called once a frame from the overlay (the render thread, the game's thread).
 #pragma once
+#include "game_actions.hpp"
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -14,6 +15,8 @@ namespace nfsu2::touchhud {
 
 // A reader of the game's memory as it runs: only non-null, aligned addresses inside the guest's arena are read.
 GuestReader live_guest_reader();
+// The live game's memory to read and write (game_actions.hpp), within the guest arena.
+GuestMemory live_guest_memory();
 
 class GameTrace {
 public:

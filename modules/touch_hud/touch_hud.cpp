@@ -11,7 +11,6 @@
 #include "hud_mode.hpp"
 #include "hud_mode_input.hpp"
 #include "platform/input.hpp"
-#include "platform/virtual_gamepad.hpp"
 #include "platform/window.hpp"
 #include "nue/input.h"
 #include "nue/window.h"
@@ -25,7 +24,7 @@
 
 namespace nfsu2raw::mods {
 bool fe_in_race();                 // mods_frontend.cpp: a race or free roam is on screen (the race HUD is drawn)
-void set_touch_mode(bool on);      // mods_input.cpp: no menu cursor drawn by the game, and no gamepad texts for the touch controls' pad
+void set_touch_mode(bool on);      // mods_input.cpp: no menu cursor drawn by the game, and no gamepad texts in the menus
 }
 
 namespace nfsu2::touchhud {
@@ -120,7 +119,12 @@ public:
         deliver(e);
     }
 
-    void pump() override { base_.pump(); }
+    // Run after every pump: the game polls its input right after (the touch controls' actions go in then, on the game's thread).
+    void set_after_pump(std::function<void()> f) { after_pump_ = std::move(f); }
+    void pump() override {
+        base_.pump();
+        if (after_pump_) after_pump_();
+    }
     const uint8_t* key_state() override { return base_.key_state(); }
     uint32_t mouse_state(float* x, float* y) override {
         const uint32_t buttons = base_.mouse_state(x, y);
@@ -173,6 +177,7 @@ private:
     platform::Input& base_;
     const std::atomic<bool>& shown_;
     uint32_t forwarder_ = 0;
+    std::function<void()> after_pump_;
     std::mutex m_;
     bool tap_down_ = false, tap_owns_pointer_ = false;
     float tap_x_ = 0, tap_y_ = 0;
@@ -195,10 +200,19 @@ struct TouchHud::Impl {
     hud::HudInputFeed feed;
     uint32_t listener = 0;
     std::unique_ptr<hud::TouchOverlay> overlay;
-    // The touch controls' gamepad, with the touch HUD on at start (the game lists its devices once; a pad on a PC without a touch screen would
-    // turn the menus' button pictures into a gamepad's).
-    std::unique_ptr<platform::VirtualGamepad> pad;
-    std::unique_ptr<platform::VirtualPadInput> pad_input;
+    // The touch controls as the game's own actions (game_actions.hpp), applied on every poll of the game's input.
+    GameActions game_actions;
+    std::atomic<uint64_t> held_actions_now{0};
+    bool actions_reported = false;
+    void apply_actions() {
+        const uint64_t held = hud::current_hud_mode() == hud::HudMode::touch ? held_actions_now.load() : 0;
+        if (held == 0 && game_actions.applied() == 0) return;
+        const bool ok = game_actions.apply(live_guest_memory(), held);
+        if (ok && !actions_reported) {
+            actions_reported = true;
+            say("touch HUD: the touch controls hold the game's own actions (its keyboard device's action mask)");
+        }
+    }
     std::unique_ptr<GameTrace> trace;          // NFSU2_TOUCH_TRACE=1: the game's state in the log, once a frame
     std::unique_ptr<PointerGuardWindow> window;   // game_window()
     std::unique_ptr<GameMouseInput> game_mouse;   // game_input(): no mouse in races, a finger is a click in menus
@@ -223,21 +237,6 @@ struct TouchHud::Impl {
         nue_cursor_set_visible(hide ? NUE_FALSE : NUE_TRUE);
     }
 
-    // The agreed layout (platform-api): axes[0] steering, axes[5] gas (right trigger), axes[4] brake (left trigger; DirectInput puts the
-    // triggers together on Z, right minus left, as Xbox pads do); buttons 0 handbrake, 1 nitro, 7 pause (Start). 2/3 (gears) and 6 (look back)
-    // are kept for controls not on screen yet; the phone slid is the d-pad (up / right), the map tapped is button 6 (Back). Which ones NFSU2 reads has to be seen in the game (NFSU2_DINPUT_TRACE=1).
-    static void to_pad(platform::VirtualGamepad& p, const PadOutput& o) {
-        const auto axis = [](float v) { return int16_t(v < -1 ? -32768 : v > 1 ? 32767 : v < 0 ? v * 32768.0f : v * 32767.0f); };
-        p.set_axis(0, axis(o.steer));
-        p.set_axis(5, axis(o.gas));
-        p.set_axis(4, axis(o.brake));
-        p.set_button(0, o.handbrake);
-        p.set_button(1, o.nitro);
-        p.set_button(7, o.pause);
-        p.set_hat(0, o.phone);                // the phone slid up / right: the d-pad's up / right (events / text messages)
-        p.set_button(6, o.map);               // the map tapped: Back (provisional, like the rest: NFSU2_DINPUT_TRACE will tell)
-    }
-
     // The touch side: the fingers on the controls (input thread) and the overlay's view of them (render thread).
     std::mutex touch_mutex;
     TouchControls controls;
@@ -250,6 +249,7 @@ struct TouchHud::Impl {
         const PadOutput now = controls.output();
         if (now == last_output) return;
         last_output = now;
+        held_actions_now = held_actions(now);
         if (pad_sink) pad_sink(now);
     }
     // A finger in a menu (the controls not on screen, the HUD touch): a click for the game alone, by the first finger down.
@@ -327,15 +327,6 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
         m.report("");
     });
 
-    if (m.selector.mode() == hud::HudMode::touch) {
-        m.pad = std::make_unique<platform::VirtualGamepad>("Touch controls");
-        m.pad->set_connected(true);
-        m.pad_input = std::make_unique<platform::VirtualPadInput>(input, *m.pad);
-        platform::VirtualGamepad* p = m.pad.get();
-        m.pad_sink = [p](const PadOutput& o) { Impl::to_pad(*p, o); };
-        m.say("touch HUD: the touch controls' gamepad is connected (the game sees it as a joystick)");
-    }
-
     // The touch controls over the game: the user's images, drawn while the HUD is touch and a race or free roam is on screen; the layout from
     // touch_layout.ini in the assets folder (modules/touch_hud/tools/touch_hud_editor.html, the lab's touch commands), else the built-in one.
     const fs::path assets = settings.assets.empty() ? program_dir / "touch" : settings.assets;
@@ -403,8 +394,9 @@ platform::Window& TouchHud::game_window(platform::Window& base) {
 
 platform::Input& TouchHud::game_input() {
     if (!impl_->game_mouse) {
-        platform::Input& inner = impl_->pad_input ? static_cast<platform::Input&>(*impl_->pad_input) : impl_->input;
-        impl_->game_mouse = std::make_unique<GameMouseInput>(inner, impl_->controls_shown);
+        impl_->game_mouse = std::make_unique<GameMouseInput>(impl_->input, impl_->controls_shown);
+        Impl* m = impl_.get();
+        impl_->game_mouse->set_after_pump([m] { m->apply_actions(); });
     }
     return *impl_->game_mouse;
 }

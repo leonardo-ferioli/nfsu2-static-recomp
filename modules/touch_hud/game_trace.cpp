@@ -45,6 +45,24 @@ GuestReader live_guest_reader() {
     return r;
 }
 
+GuestMemory live_guest_memory() {
+    GuestMemory m;
+    const GuestReader r = live_guest_reader();
+    m.read32 = r.u32;
+    m.read8 = r.u8;
+    m.write32 = [](uint32_t a, uint32_t v) {
+        if (a % 4 || !readable(a, 4)) return false;
+        std::memcpy(nfsu2::guest::ptr<void>(a), &v, 4);
+        return true;
+    };
+    m.write8 = [](uint32_t a, uint8_t v) {
+        if (!readable(a, 1)) return false;
+        *nfsu2::guest::ptr<uint8_t>(a) = v;
+        return true;
+    };
+    return m;
+}
+
 bool touch_trace_requested() {
     const char* v = std::getenv("NFSU2_TOUCH_TRACE");
     return v && *v && std::strcmp(v, "0") != 0;
