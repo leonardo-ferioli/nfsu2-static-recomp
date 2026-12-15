@@ -24,6 +24,9 @@ public:
     virtual uint32_t protect(uint32_t address, uint32_t bytes, uint32_t page_protection) = 0;   // old protection of the first page, 0 on failure
     virtual bool commit(uint32_t address, uint32_t bytes, uint32_t page_protection) = 0;  // VirtualAlloc(MEM_COMMIT) inside the address space
     virtual bool decommit(uint32_t address, uint32_t bytes) = 0;                          // VirtualFree(MEM_DECOMMIT)
+    // Takes [address, address + bytes) out of the allocator without committing anything: a range a layer manages itself (the Win32 layer's window) that commit() fills
+    // piece by piece. False when this address space cannot (the caller then commits the whole range up front).
+    virtual bool reserve(uint32_t address, uint32_t bytes) { (void)address; (void)bytes; return false; }
     virtual bool identity() const = 0;                                                    // true when host(a) == a
     uint32_t alloc(uint32_t bytes) override { return alloc_aligned(bytes, 16); }
     virtual uint32_t alloc_aligned(uint32_t bytes, uint32_t alignment) = 0;               // zero filled, power-of-two alignment, 0 on failure
