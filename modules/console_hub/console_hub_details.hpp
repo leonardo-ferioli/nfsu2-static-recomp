@@ -21,9 +21,9 @@ constexpr uint32_t kDpadXboxLeft = 0xEA84017E;   // 3RDPERSON_DPAD_XBOX_LEF...
 constexpr uint32_t kDpadPs2 = 0x58C5E9CB;        // 3rdperson_DPAD_PS2
 constexpr uint32_t kDpadPs2Left = 0x5A759CD2;    // 3RDPERSON_DPAD_PS2_LEFT...
 
-// The engage widget's d-pad for a profile and a configuration type: read in the Xbox code (FUN_000e09c0 and its twins: the _LEFT one from
-// configuration type 5 up); for the PlayStation 2 the same rule with its own textures, inferred from their names until its MIPS code is
-// read. 0 for the PC, which keeps its own.
+// The engage widget's d-pad for a profile and a configuration type, read in each console's code: the Xbox's FUN_000e09c0 and its twins, the
+// PlayStation 2's state machine at 0x249148 with its helper 0x248d30 (slti / movn on the player's configuration type). Both: the _LEFT
+// texture from configuration type 5 up. 0 for the PC, which keeps its own.
 uint32_t engage_dpad_texture(ConsolePlatform, int configuration);
 
 // The state the hooks read: set it when the profile or the configuration type changes.
