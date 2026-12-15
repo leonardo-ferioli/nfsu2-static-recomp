@@ -59,7 +59,7 @@ struct OpenFile {
 class StdStorage final : public Storage {
 public:
     Status mount(const MountDesc& desc) override {
-        const fs::path native = fs::path(desc.native_path);
+        const fs::path native = fs::path(std::u8string(desc.native_path.begin(), desc.native_path.end()));   // UTF-8 (MountDesc)
         std::error_code ec;
         if (desc.create_directory) fs::create_directories(native, ec);
         if (!fs::is_directory(native, ec)) return Status::not_found;

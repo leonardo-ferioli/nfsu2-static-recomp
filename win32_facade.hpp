@@ -61,6 +61,12 @@ struct Win32LayerOptions {
     std::function<void(nue::d3d9::Device& device, uint32_t width, uint32_t height)> d3d9_overlay;
     // The finest timer period the guest asks for through timeBeginPeriod, in microseconds, 0 when it asks for none: the host passes it on (NUE: nue_power_set_timer_resolution).
     std::function<void(uint32_t microseconds)> timer_resolution;
+    // The native folder (UTF-8) that the system group's SHGetFolderPathA names for CSIDL_LOCAL_APPDATA and CSIDL_APPDATA, where the game makes
+    // "NFS Underground 2" and its profiles (save_location.hpp). The guest sees it as the root of drive kAppDataDrive ("U:\"): the storage root
+    // "appdata" mounted on it, so the native path (its separators, its case rules, its encoding) never reaches the game. Empty: SHGetFolderPathA
+    // fails like a machine without shell folders, as before.
+    std::string app_data_path;
+    static constexpr char kAppDataDrive = 'U';
     bool any() const { return time || text || process || sync || memory || files || dinput || loader || registry || traps || resources || user32 || system || d3d9; }
 };
 
