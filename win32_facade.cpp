@@ -42,6 +42,7 @@ Win32LayerOptions parse_win32_layer(const std::string& spec, std::string& error)
 
 // ------------------------------------------------------------------------------------------------------------------------------ time
 void Win32Facade::Impl::install_time() {
+    if (options.timer_resolution) time.set_timer_resolution_listener([callback = options.timer_resolution](uint32_t ms) { callback(ms * 1000u); });
     on("QueryPerformanceFrequency", 1, [this](Cpu& c) { *ptr<uint64_t>(arg(c, 0)) = time.query_performance_frequency(); return 1u; });
     on("QueryPerformanceCounter", 1, [this](Cpu& c) { *ptr<uint64_t>(arg(c, 0)) = time.query_performance_counter(); return 1u; });
     on("GetTickCount", 0, [this](Cpu&) { return time.get_tick_count(); });
