@@ -154,6 +154,18 @@ class Launcher64(unittest.TestCase):
         self.assertIn(", power off,", self.log())   # the command line wins over the file
         self.assertEqual(run(["--power", "turbo"]).returncode, 2)
 
+    def test_frame_wait_defaults_to_the_games_loop(self):
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", frame wait spin,", self.log())
+        result = run(["--verify-only", "--config", str(self.write_ini("[launcher]\nframe_wait=spin\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", frame wait spin,", self.log())
+        result = run(["--verify-only", "--config", str(self.write_ini("[launcher]\nframe_wait=spin\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs), "--frame-wait", "sleep"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", frame wait sleep,", self.log())
+        self.assertEqual(run(["--frame-wait", "nap"]).returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

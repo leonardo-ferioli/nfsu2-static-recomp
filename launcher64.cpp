@@ -19,6 +19,7 @@
 #include "win32_facade_d3d9_nue.hpp"
 #include "mods_widescreen.hpp"
 #include "mods_detail.hpp"
+#include "mods_pacing.hpp"
 #include "touch_hud.hpp"          // the touch HUD module (modules/touch_hud)
 #include "platform/nue/nue_platform.hpp"
 #include "platform/services.hpp"
@@ -86,6 +87,7 @@ const char* usage_text =
     "  --streamer-lookahead SEGUNDOS      el cargador de la pista carga tambien lo que hay SEGUNDOS por delante del coche (0 = no; experimental)\n"
     "  --vsync              fuerza la sincronizacion vertical (sin desgarro de imagen); sin ella se sigue la opcion VSync del juego ([launcher] vsync)\n"
     "  --power performance|sustained|off  pide al sistema rendimiento (por defecto), rendimiento estable (sesiones largas) o nada ([launcher] power)\n"
+    "  --frame-wait sleep|spin            la espera de fin de fotograma duerme o gira como el juego original (por defecto) ([launcher] frame_wait)\n"
     "  --no-trace           no escribe native_trace.log\n"
     "  --max-instructions N detiene la ejecucion tras N instrucciones traducidas (diagnostico)\n"
     "  --version, --help\n"
@@ -98,6 +100,10 @@ struct Config {
     bool trace = true, verify_only = false, info = false, help = false, version = false;
     bool vsync = false;               // vertical sync forced on; off: the game's own choice (its options menu, g_VSyncOn)
     std::string power = "performance";   // [launcher] power / --power: performance, sustained (long sessions on a hot laptop) or off
+    // [launcher] frame_wait / --frame-wait: sleep (the end-of-frame wait sleeps, mods_pacing.hpp) or spin (the game's own loop on QueryPerformanceCounter).
+    // spin until NUE's precise sleep wakes on time on Windows: measured headless, its OS sleep overshoots ~1.8 ms a frame even with a 1 ms timer (54 fps
+    // instead of 60), while a high-resolution waitable timer keeps 59.9 fps at 29% of a core instead of 112%.
+    bool frame_wait_sleep = false;
     WidescreenSettings widescreen;
     DetailSettings detail;
     nfsu2::touchhud::TouchHudSettings touch;                          // [touch], --hud, --touch-assets, --hud-lab* (the touch HUD module)
@@ -126,6 +132,11 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
     else if (key == "max_instructions") config.max_instructions = number(~0ull);
     else if (key == "trace") config.trace = parse_bool(value, true);
     else if (key == "vsync") config.vsync = parse_bool(value, false);   // as the 32-bit launcher's: on forces it, off follows the game
+    else if (key == "frame_wait") {
+        const std::string v = lower(value_before_comment(value));
+        if (v != "sleep" && v != "spin") throw std::runtime_error(origin + ": frame_wait is sleep or spin");
+        config.frame_wait_sleep = v == "sleep";
+    }
     else if (key == "power") {
         const std::string v = lower(value_before_comment(value));
         if (v != "performance" && v != "sustained" && v != "off") throw std::runtime_error(origin + ": power is performance, sustained or off");
@@ -179,6 +190,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--no-trace") overrides["trace"] = "off";
         else if (arg == "--vsync") overrides["vsync"] = "on";
         else if (arg == "--power") overrides["power"] = value();
+        else if (arg == "--frame-wait") overrides["frame_wait"] = value();
         else if (arg == "--config") ini_override = utf8_path(value());
         else if (arg == "--game-dir") overrides["game_dir"] = value();
         else if (arg == "--log-dir") overrides["log_dir"] = value();
@@ -290,7 +302,7 @@ std::string describe(const Config& config) {
          << ", widescreen " << (w.enabled ? "on" : "off") << ", fps limit " << w.fps_limit << ", window mode " << w.windowed_mode
          << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off")
          << ", motion blur " << treatment(config.detail.motion_blur) << ", depth of field " << treatment(config.detail.depth_of_field) << ", fog " << treatment(config.detail.fog)
-         << ", vsync " << (config.vsync ? "on" : "game") << ", power " << config.power << ", hud " << config.touch.hud;
+         << ", vsync " << (config.vsync ? "on" : "game") << ", power " << config.power << ", frame wait " << (config.frame_wait_sleep ? "sleep" : "spin") << ", hud " << config.touch.hud;
     return text.str();
 }
 
@@ -476,6 +488,9 @@ int run(int argc, char** argv) {
         say(touch_hud->install(gfx));   // before the widescreen layer: the lab rides on the interface hooks it installs
         say(install_widescreen(config.widescreen));
         say(install_detail(config.detail));
+        // The end-of-frame wait (mods_pacing.hpp): NUE's precise sleep (an OS sleep for most of it, then a short spin) instead of the game's loop on
+        // QueryPerformanceCounter, which keeps a core busy for the whole wait.
+        say(install_frame_wait(config.frame_wait_sleep ? +[](int64_t ns) { nue_sleep_ns(ns, NUE_SLEEP_PRECISE); } : nullptr));
 
         const fs::path trace = config.trace ? config.log_dir / "native_trace.log" : fs::path();
         say("Platform64: " + facade.installed_report());
