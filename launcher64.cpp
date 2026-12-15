@@ -368,6 +368,8 @@ int run(int argc, char** argv) {
     auto touch_hud = std::make_unique<nfsu2::touchhud::TouchHud>(config.touch, *services.input, program_dir, [](const std::string& text) { logger.info(text); });
     // The mods and the Win32 layer see the window through the module: while the HUD is touch neither can show the mouse pointer (the widescreen
     // fix forces it visible over the window frame when the mouse is not over the game, which is always the case with a finger).
+    // nue_window_of() (nue_gfx below) needs NUE's own window: always call it with *services.window, never with platform::services().window or
+    // options.window, which are the module's wrapper.
     nfsu2::platform::set_services({services.display.get(), &touch_hud->game_window(*services.window)});
     // nue_gfx on that window: bgfx on the platform's renderer, with the handle counts the Direct3D 9 layer needs for a race of this game.
     nue_gfx_desc gd;
