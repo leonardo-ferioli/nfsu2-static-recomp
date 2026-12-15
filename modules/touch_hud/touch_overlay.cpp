@@ -250,6 +250,7 @@ struct TouchOverlay::Impl {
         for (size_t i = 0; i < elements.size(); ++i) {
             std::string error;
             const std::string& name = elements[i].image;
+            if (name == "@none") continue;   // an invisible touch area (the phone and the map of the game's own HUD): nothing to draw
             const bool read = !name.empty() && name[0] == '@' ? draw_builtin(name, loaded[i].image, error) : load_png(find_image(name), loaded[i].image, error);
             if (read) { loaded[i].ok = true; ++ok; }
             else if (log) log("touch HUD: " + error);

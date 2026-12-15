@@ -38,6 +38,10 @@ std::vector<TouchElement> movement_touch_elements() {
         {"handbrake", "hud_aaa/handbrake_rest.png", 767.722f, 648.69f, 65.646f, 65.646f, 8.206f, 1.0f},
         {"nitro", "hud_aaa/nitro_rest.png", 803.673f, 535.956f, 74.354f, 74.354f, 9.294f, 1.0f},
         {"pause", "hud_aaa/pause_rest.png", 1122.0f, 120.0f, 52.0f, 52.0f, 6.5f, 1.0f},
+        // Invisible touch areas over the game's own HUD, where the HUD lab puts it (the scene of 2026-12-13): the phone (slide up: events,
+        // slide right: messages) and the minimap (a tap opens the map). touch_controls.hpp says what they do.
+        {"phone", "@none", 222.0f, 52.0f, 90.0f, 90.0f, 0.0f, 1.0f},
+        {"map", "@none", 6.0f, 26.0f, 214.0f, 210.0f, 0.0f, 1.0f},
     };
 }
 

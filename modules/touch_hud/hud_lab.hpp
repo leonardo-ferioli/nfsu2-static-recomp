@@ -59,6 +59,9 @@ struct GroupSeen {
 struct Layout {
     std::map<uint16_t, Override> overrides;
     std::map<uint16_t, std::string> names;
+    // Where each changed group was last seen (original coordinates). A piece whose key changes (the game draws the instrument another way,
+    // after a crash for instance) and that sits in that region moves with the group, even when the group itself is no longer drawn.
+    std::map<uint16_t, Box> regions;
 };
 
 std::string format_layout(const std::string& name, const std::string& based_on, const Layout& layout);
@@ -86,6 +89,9 @@ public:
     // A group was seen this frame: its key, the union box in original coordinates and where it ends up (already includes the override).
     void observe(uint16_t key, const Box& original, const Box& shown);
     Override override_for(uint16_t key) const;
+    // The changed groups with a known region: what a piece with no change of its own follows when it sits in one (hud_lab_glue's lookup).
+    struct FollowTarget { uint16_t key; Box region; Override change; };
+    std::vector<FollowTarget> follow_targets() const;
 
     // ---- commands -----------------------------------------------------------------------------------------------------------------------------
     std::string execute(const std::string& line);
@@ -93,6 +99,11 @@ public:
     SnapRequest take_snap_request();
     // Groups seen in the last `frames` frames, sorted top to bottom, left to right.
     std::vector<GroupSeen> groups(uint32_t frames = 90) const;
+    // True when the game drew one of the pieces of its race HUD the layout knows (named, changed, or inside a changed piece's region) in the
+    // last `frames` frames. The race intro, the talking before a race and the map hide the game's HUD: then this is false. When the layout
+    // names a piece "velocimetro" (the speedometer: the game lets the player drive when it shows it), only that piece, or a piece inside its
+    // region, counts.
+    bool known_hud_drawn(uint32_t frames) const;
     std::string name_of(uint16_t key) const;
     const Layout& layout() const { return layout_; }
     const std::string& layout_name() const { return layout_name_; }

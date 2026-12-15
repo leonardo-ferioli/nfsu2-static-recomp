@@ -99,6 +99,8 @@ std::string format_layout(const std::string& name, const std::string& based_on, 
         auto o = layout.overrides.find(k);
         if (o != layout.overrides.end()) {
             out << "dx=" << num(o->second.dx) << "\ndy=" << num(o->second.dy) << "\nscale=" << num(o->second.scale) << "\nhide=" << (o->second.hidden ? 1 : 0) << "\n";
+            if (auto r = layout.regions.find(k); r != layout.regions.end())
+                out << "region=" << num(r->second.min_x) << " " << num(r->second.min_y) << " " << num(r->second.max_x) << " " << num(r->second.max_y) << "\n";
         }
     }
     return out.str();
@@ -156,6 +158,11 @@ bool parse_layout(const std::string& text, Layout& out, std::string& error) {
             }
         } else if (k == "hide") {
             result.overrides[key].hidden = (v == "1" || lower(v) == "true");
+        } else if (k == "region") {   // min_x min_y max_x max_y
+            std::istringstream values(v);
+            Box b;
+            if (!(values >> b.min_x >> b.min_y >> b.max_x >> b.max_y) || b.max_x < b.min_x || b.max_y < b.min_y) return fail("bad region");
+            result.regions[key] = b;
         } else {
             return fail("unknown key '" + k + "'");
         }
@@ -189,6 +196,18 @@ void Lab::observe(uint16_t key, const Box& original, const Box& shown) {
         g.shown = shown;
         g.last_frame = frame_;
     }
+    // A changed group: remember where it is, for the pieces that will follow it when its key changes.
+    if (auto o = layout_.overrides.find(key); o != layout_.overrides.end() && !o->second.is_default()) layout_.regions[key] = g.original;
+}
+
+std::vector<Lab::FollowTarget> Lab::follow_targets() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<FollowTarget> out;
+    for (const auto& [key, change] : layout_.overrides) {
+        if (change.is_default()) continue;
+        if (auto r = layout_.regions.find(key); r != layout_.regions.end()) out.push_back({key, r->second, change});
+    }
+    return out;
 }
 
 Override Lab::override_for(uint16_t key) const {
@@ -207,6 +226,34 @@ std::vector<GroupSeen> Lab::groups(uint32_t frames) const {
         return a.original.min_x < b.original.min_x;
     });
     return out;
+}
+
+bool Lab::known_hud_drawn(uint32_t frames) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    uint16_t speedometer = 0;
+    for (const auto& [key, name] : layout_.names)
+        if (name == "velocimetro" || name == "speedometer") speedometer = key;
+    const auto inside = [](const Box& g, const Box& r) {
+        const float cx = g.center_x(), cy = g.center_y();
+        return cx >= r.min_x && cx <= r.max_x && cy >= r.min_y && cy <= r.max_y;
+    };
+    if (speedometer) {
+        const auto region = layout_.regions.find(speedometer);
+        for (const auto& [key, g] : seen_) {
+            if (frame_ - g.last_frame > frames) continue;
+            if (key == speedometer || (region != layout_.regions.end() && inside(g.original, region->second))) return true;
+        }
+        return false;
+    }
+    for (const auto& [key, g] : seen_) {
+        if (frame_ - g.last_frame > frames) continue;
+        if (layout_.names.count(key)) return true;
+        if (auto o = layout_.overrides.find(key); o != layout_.overrides.end() && !o->second.is_default()) return true;
+        const float cx = g.original.center_x(), cy = g.original.center_y();
+        for (const auto& [k, r] : layout_.regions)
+            if (cx >= r.min_x && cx <= r.max_x && cy >= r.min_y && cy <= r.max_y) return true;
+    }
+    return false;
 }
 
 std::string Lab::name_of(uint16_t key) const {

@@ -141,6 +141,8 @@ const defaults = () => [
   {id: 'handbrake', image: 'hud_aaa/handbrake_rest.png', x: 767.722, y: 648.69, w: 65.646, h: 65.646, pad: 8.206, opacity: 1},
   {id: 'nitro', image: 'hud_aaa/nitro_rest.png', x: 803.673, y: 535.956, w: 74.354, h: 74.354, pad: 9.294, opacity: 1},
   {id: 'pause', image: 'hud_aaa/pause_rest.png', x: 1122, y: 120, w: 52, h: 52, pad: 6.5, opacity: 1},
+  {id: 'phone', image: '@none', x: 222, y: 52, w: 90, h: 90, pad: 0, opacity: 1},
+  {id: 'map', image: '@none', x: 6, y: 26, w: 214, h: 210, pad: 0, opacity: 1},
 ];
 let els = defaults();          // touch controls (reference units)
 let pieces = [];               // the game's HUD from a scene: {key, name, url, x0, y0, x1, y1 (frame px now), dx, dy, scale, hide, start: values when loaded}
@@ -213,7 +215,9 @@ const num = v => +(+v).toFixed(3);
 // ---- built-in images (the game draws the same shapes: touch_overlay.cpp)
 function builtin(name) {
   const c = document.createElement('canvas'), g = c.getContext('2d');
-  if (name.startsWith('@disc')) {
+  if (name === '@none') {          // an invisible touch area (the phone and the map of the game's own HUD): only its outline shows here
+    c.width = c.height = 8;
+  } else if (name.startsWith('@disc')) {
     const pressed = name === '@disc_pressed', s = 256, r = s / 2 - 1;
     c.width = c.height = s;
     const grad = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, r);
@@ -303,7 +307,7 @@ function render() {
 function toIni() {
   let t = '; Touch HUD layout for nfsu2_launcher64 (modules/touch_hud/tools/touch_hud_editor.html). Units: the 1200 x 800 reference screen.\n';
   t += '; Each control: top-left corner x, y and size w, h of the button; pad = transparent border of the image; opacity 0..1.\n';
-  t += '; image: a file in the touch assets folder (a bare name is searched in its subfolders), or @disc, @disc_pressed, @chevron_left, @chevron_right, @chevron_left_double, @chevron_right_double.\n';
+  t += '; image: a file in the touch assets folder (a bare name is searched in its subfolders), or @disc, @disc_pressed, @chevron_left, @chevron_right, @chevron_left_double, @chevron_right_double, @none (an invisible touch area).\n';
   for (const e of els) t += `\n[element ${e.id}]\nimage=${e.image}\nx=${num(e.x)}\ny=${num(e.y)}\nw=${num(e.w)}\nh=${num(e.h)}\npad=${num(e.pad)}\nopacity=${num(e.opacity)}\n`;
   return t;
 }

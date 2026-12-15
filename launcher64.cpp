@@ -397,6 +397,11 @@ int run(int argc, char** argv) {
     nfsu2::platform::set_services({services.display.get(), services.window.get()});
     // The touch HUD module (modules/touch_hud/touch_hud.hpp): the race HUD choice, the touch controls over the game and the HUD lab.
     auto touch_hud = std::make_unique<nfsu2::touchhud::TouchHud>(config.touch, *services.input, program_dir, [](const std::string& text) { logger.info(text); });
+    // The mods and the Win32 layer see the window through the module: while the HUD is touch neither can show the mouse pointer (the widescreen
+    // fix forces it visible over the window frame when the mouse is not over the game, which is always the case with a finger).
+    // nue_window_of() (nue_gfx below) needs NUE's own window: always call it with *services.window, never with platform::services().window or
+    // options.window, which are the module's wrapper.
+    nfsu2::platform::set_services({services.display.get(), &touch_hud->game_window(*services.window)});
     // nue_gfx on that window: bgfx on the platform's renderer, with the handle counts the Direct3D 9 layer needs for a race of this game.
     nue_gfx_desc gd;
     NUE_STRUCT_INIT(&gd);
@@ -438,7 +443,7 @@ int run(int argc, char** argv) {
         logger.info("guest image held in the program: every block verified");
         std::string error;
         auto options = parse_win32_layer("all", error);
-        options.window = services.window.get();
+        options.window = &touch_hud->game_window(*services.window);   // the platform's window; the mouse pointer stays hidden while the HUD is touch
         options.display = services.display.get();
         options.d3d9_device = d3d9_device_on_nue_gfx(gfx);
         // The game's timeBeginPeriod/timeEndPeriod reach the system's timer through NUE. With power on, the launcher's own 1 ms request stays the floor:
@@ -495,6 +500,7 @@ int run(int argc, char** argv) {
         status = Exit::stopped;
     }
     arena.reset();
+    nfsu2::platform::set_services({services.display.get(), services.window.get()});   // the window the module wrapped goes with it
     touch_hud.reset();   // before the platform's services: it listens to their input
     nfsu2::platform::set_services({});
     nue_gfx_destroy(gfx);

@@ -155,6 +155,36 @@ int main(int argc, char** argv) {
     check(rp[0] == px[2] && rp[1] == px[1] && rp[2] == px[0], "pixels survive");
     check(!write_png((dir / "no_such_dir" / "x.png").string(), f, error), "unwritable path reported");
 
+    // ---- remembered regions: a changed group's place is kept, for the pieces that follow it when its key changes (after a crash the game draws
+    //      the speedometer another way: new keys, and the speedometer's own key is not drawn any more)
+    {
+        Layout with_region;
+        with_region.overrides[0x8960].dy = -150;
+        with_region.regions[0x8960] = {588, 951, 214, 577};
+        Layout back;
+        check(parse_layout(format_layout("r", "original", with_region), back, error) && back.regions.count(0x8960) &&
+                  back.regions[0x8960].min_x == 588 && back.regions[0x8960].max_y == 577, "a region survives the layout file");
+        check(!parse_layout("[group 00ab]\nregion=1 2 3\n", back, error) && has(error, "bad region"), "a short region is refused");
+        Lab r(dir.string());
+        r.execute("set 8960 dy=-150");
+        r.begin_frame(1);
+        r.observe(0x8960, {600, 900, 300, 560}, {600, 900, 150, 410});
+        r.observe(0x00cd, {10, 60, 20, 40}, {10, 60, 20, 40});          // unchanged: no region kept
+        r.begin_frame(500);                                              // long after: 8960 is not drawn any more
+        const auto targets = r.follow_targets();
+        check(targets.size() == 1 && targets[0].key == 0x8960 && targets[0].region.min_x == 600 && targets[0].change.dy == -150,
+              "the changed group's region is remembered when it is no longer drawn; unchanged groups have none");
+        // The game's HUD on screen (the player can drive): the speedometer, or a piece in its region, drawn in the last frames.
+        check(!r.known_hud_drawn(10), "nothing drawn lately: the game's HUD is not on screen");
+        r.execute("name 8960 velocimetro");
+        r.observe(0x00cd, {10, 60, 20, 40}, {10, 60, 20, 40});
+        check(!r.known_hud_drawn(10), "with a named speedometer, another piece does not count");
+        r.observe(0x0aa3, {627, 925, 330, 530}, {627, 925, 180, 380});   // the speedometer drawn with a new key, inside its region
+        check(r.known_hud_drawn(10), "the speedometer under a new key, inside its region, counts");
+        r.begin_frame(520);
+        check(!r.known_hud_drawn(10), "and stops counting when it is not drawn any more");
+    }
+
     std::error_code ec;
     fs::remove_all(dir, ec);
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
