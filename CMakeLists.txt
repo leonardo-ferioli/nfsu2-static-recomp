@@ -350,6 +350,8 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
     if(NFSU2_HAVE_NUE AND NFSU2_D3D9_GROUP)
         # The touch HUD module (modules/touch_hud/touch_hud.hpp): its own folder, started by the launcher with one object; its tests run without a window.
         add_subdirectory(modules/touch_hud)
+        # The console hub module (modules/console_hub): the PlayStation 2 and Xbox frontend and their native controls, from the user's own discs.
+        add_subdirectory(modules/console_hub)
         # The game in a NUE window (plan H5): NUE's window, input, audio and nue_gfx with NUE's Direct3D 9 layer. Opens a window: not a ctest.
         add_executable(nfsu2_play64 play64.cpp)
         set_property(TARGET nfsu2_play64 PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")   # NUE's headers, not the in-tree copy
