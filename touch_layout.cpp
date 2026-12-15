@@ -50,9 +50,9 @@ std::vector<TouchElement> movement_touch_elements() {
     return {
         // Steering: two ovals close to circles (168 x 150), each drawn towards its outer end, the chevron towards that end too.
         centred("steer_left_pad", "hud_aaa/steer_pad_left_rest.png", 112, 690, 168, 150, 0.88f),
-        centred("steer_right_pad", "hud_aaa/steer_pad_right_rest.png", 262, 690, 168, 150, 0.88f),
+        centred("steer_right_pad", "hud_aaa/steer_pad_right_rest.png", 240, 690, 168, 150, 0.88f),
         {"steer_left", "hud_aaa/steer_left_rest.png", 88 - 0.5f * chevron_w, 690 - 0.5f * chevron_h, chevron_w, chevron_h, 0, 1},
-        {"steer_right", "hud_aaa/steer_right_rest.png", 286 - 0.5f * chevron_w, 690 - 0.5f * chevron_h, chevron_w, chevron_h, 0, 1},
+        {"steer_right", "hud_aaa/steer_right_rest.png", 264 - 0.5f * chevron_w, 690 - 0.5f * chevron_h, chevron_w, chevron_h, 0, 1},
         // Right-hand controls, as the user arranged them in the editor and then made symmetric: the gas large (170 tall) under the
         // speedometer (which, moved up by the lab, ends 233 above the bottom and 292 from the right), sticking out past its left edge; the
         // others on a circle of radius 150 around it, as the reference video arranges its controls around its main one: the brake and the
