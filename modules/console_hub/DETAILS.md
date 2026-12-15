@@ -73,7 +73,7 @@ The PC's executable does not name object 0x922A39C4 at all, so its loading scree
 
 What the user sees: "Ⓐ Select Car  Ⓨ Help" on the Xbox, "✕ Install  □ Test N2O Purge  ○ Help" on the PlayStation 2.
 
-The icons are not in the screens: they are in the texts. The language files carry inline tokens, the same 1239 in all three builds
+The icons are not images of the screens: they are texts. The language files carry inline tokens, the same 1239 in all three builds
 (`$JOY_EVENT_FENG_SELECT$`, `$JOY_EVENT_FENG_CANCEL$`, `$ICON_SPACER$`... twelve kinds), and the text renderer turns each into the icon of
 the button bound to that event. The token function is the same code in the Xbox (`FUN_001183e0`) and the PC (`FUN_0050bb10`):
 
@@ -82,6 +82,23 @@ the button bound to that event. The token function is the same code in the Xbox 
 3. otherwise the event's input record -> the icon's texture hash at +0x18 (Xbox `FUN_0017bc40` -> `FUN_0017bbc0`, PC `FUN_00572190` ->
    `FUN_00572120`);
 4. draw it inline (Xbox `FUN_000a1580(icon, 1, 0)`, PC `FUN_004901d0`).
+
+Where the tokens are:
+
+- **The screens' button bars** ("Ⓐ Select Car  Ⓨ Help"): each pair is two text objects of the screen's own FNG, an icon object whose
+  default text is the bare token (`St` = `$JOY_EVENT_FENG_SELECT$`) and a label object about 30 units to its right (`St` "Select Car",
+  `SH` its language key). `UI_CareerCarLot.fng` is byte for byte the same on both discs, and the PC's differs only in rounded positions:
+  the three builds have the same bars with the same tokens. Some labels are set by code instead (`Test N2O Purge`, 0xba0e1020, is named
+  by all three executables and by no screen).
+- **The Help screens' legends** (HelpDialog_*): long texts of the language files, set by code, with several tokens each
+  (`$JOY_EVENT_FENG_PAD_LEFT$ $JOY_EVENT_FENG_PAD_LEFT_ALTERNATE$ Switch Cars ...`). 159 such texts, identical in the three builds.
+
+A per-screen table (screen, label, event, PS2 icon, Xbox icon, PC) is built from the discs outside the repository
+(`assets console/BOTONES_POR_PANTALLA.md`, 269 pairs over 111 screens; the label of a pair is found by position and is a guess where a
+screen's labels are placeholders the code fills).
+
+On the PC the bars are there with their tokens, and the tokens draw no icon; the PC adds its own bar (`UI_PC_HELP_BAR.fng`, six generic
+buttons for the mouse whose texts its code sets). Whether the PC also hides the console bars' labels is not read yet.
 
 The input records are 32 bytes: `+0x00` u8[8] contexts (0xFF = any, 0 ends the list), `+0x08` JOY_EVENT id, `+0x0C` handler, `+0x10`
 physical input, `+0x14` flags, `+0x18` the icon, `+0x1C`. The lookup takes the first record of the event whose contexts hold 0xFF or the
@@ -114,8 +131,9 @@ Two details on top:
   French (1), Italian (3) and Swedish (6) versions (`XBOX_LEFT_TRIGGER_FRENCH`...), all in its glyph pack. The PC's language ids are the
   same (its table at 0x7f7020; the id in force at 0x7f70d0, what `FUN_004ff970` returns). The PlayStation 2 has no such names.
 - **The PlayStation 2's stick events depend on the context**: they have no any-context record, only records for given contexts, most of
-  them the left stick (the right stick for `_RIGHT_ALTERNATE`), a few with `ICON_SPACER`. The table takes the first record; which context the
-  front end is in is not read yet.
+  them the left stick (the right stick for `_RIGHT_ALTERNATE`), a few with `ICON_SPACER`. The table takes the first record. The PlayStation 2's lookup
+  (console-ps2-details, DETAILS_PS2.md) uses the first connected pad's context, tries context 0x79 when that has no record, and with no
+  pad takes the context from the bytes at 0x513790; which context the front end's bars are in is not read yet.
 
 The hook (`tools/mods/console_hub.py`): right after `FUN_0050bb10`'s call to the record lookup (`add esp, 8` at 0x50bbea), where `[esp]` is
 the event's name and `eax` the PC's icon (0), the module puts the console's icon in `eax`. It is reached only for a real token. Which
