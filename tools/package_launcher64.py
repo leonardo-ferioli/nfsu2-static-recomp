@@ -41,9 +41,9 @@ LAUNCHER_SECTION = """; NFS Underground 2 - NUE (64-bit) - launcher configuratio
 ; What the game asks of the system's power management: performance (default: fast cores, no power throttling, 1 ms timer, the fast GPU on a
 ; laptop with two), sustained (steady clocks for long sessions on a hot laptop) or off (left to the system).
 ;power=performance
-; The wait at the end of each frame: spin (default: the game's own loop, which keeps one core busy) or sleep (the same wait, sleeping
-; most of it). sleep becomes the default once NUE's precise sleep wakes on time on Windows.
-;frame_wait=spin
+; The wait at the end of each frame: sleep (default: the same wait, sleeping most of it) or spin (the game's own loop, which keeps one
+; core busy).
+;frame_wait=sleep
 
 [detail]
 ; How far away the game keeps its detailed models. original = the game as it is; high = detailed models twice as far and smaller objects

@@ -87,7 +87,7 @@ const char* usage_text =
     "  --streamer-lookahead SEGUNDOS      el cargador de la pista carga tambien lo que hay SEGUNDOS por delante del coche (0 = no; experimental)\n"
     "  --vsync              fuerza la sincronizacion vertical (sin desgarro de imagen); sin ella se sigue la opcion VSync del juego ([launcher] vsync)\n"
     "  --power performance|sustained|off  pide al sistema rendimiento (por defecto), rendimiento estable (sesiones largas) o nada ([launcher] power)\n"
-    "  --frame-wait sleep|spin            la espera de fin de fotograma duerme o gira como el juego original (por defecto) ([launcher] frame_wait)\n"
+    "  --frame-wait sleep|spin            la espera de fin de fotograma duerme (por defecto) o gira como el juego original ([launcher] frame_wait)\n"
     "  --no-trace           no escribe native_trace.log\n"
     "  --max-instructions N detiene la ejecucion tras N instrucciones traducidas (diagnostico)\n"
     "  --version, --help\n"
@@ -101,9 +101,9 @@ struct Config {
     bool vsync = false;               // vertical sync forced on; off: the game's own choice (its options menu, g_VSyncOn)
     std::string power = "performance";   // [launcher] power / --power: performance, sustained (long sessions on a hot laptop) or off
     // [launcher] frame_wait / --frame-wait: sleep (the end-of-frame wait sleeps, mods_pacing.hpp) or spin (the game's own loop on QueryPerformanceCounter).
-    // spin until NUE's precise sleep wakes on time on Windows: measured headless, its OS sleep overshoots ~1.8 ms a frame even with a 1 ms timer (54 fps
-    // instead of 60), while a high-resolution waitable timer keeps 59.9 fps at 29% of a core instead of 112%.
-    bool frame_wait_sleep = false;
+    // [launcher] frame_wait default sleep: with NUE core 5957c91 the precise sleep wakes on time on Windows. Measured headless to the menu: 59.8 fps,
+    // slowest frame 18 ms, 25% of a core, against the game's loop: 59.8 fps, slowest 31 ms, 112% of a core.
+    bool frame_wait_sleep = true;
     WidescreenSettings widescreen;
     DetailSettings detail;
     nfsu2::touchhud::TouchHudSettings touch;                          // [touch], --hud, --touch-assets, --hud-lab* (the touch HUD module)
