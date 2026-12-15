@@ -3,8 +3,9 @@
 //
 // Every finger belongs to the control it first touched; a finger that started on a steering pad steers with whichever steering pad it is on now
 // (sliding from left to right without lifting works), and lets go when it leaves both. Several fingers at once (gas and steering) are the point.
-// A finger on gas, nitro or brake takes whichever of the three it slides onto without lifting (it keeps the last one in the gaps between
-// them); the nitro is gas and nitro at once. A control is pressed while at least one finger holds it.
+// A finger on gas, nitro, brake or handbrake takes whichever of them it slides near without lifting (near: within half the control's smaller
+// side; it keeps the last one away from them); a steering finger likewise between the two pads. The nitro is gas and nitro at once.
+// A control is pressed while at least one finger holds it.
 // The game's own HUD: the phone (an invisible area over it) is slid: up is the phone's "up" (events to take on), right its "right" (the text
 // messages), held while the finger stays down after sliding; the map area is pressed while a finger is on it (a tap opens the map).
 #pragma once
@@ -53,6 +54,7 @@ private:
     struct Area { Control control; hud::ScreenRect rect; };
     struct Finger { Control control; float x0, y0; uint8_t slid = 0; };   // where it went down; the phone's slide once decided
     Control hit(float x, float y) const;                  // the control under the point (the nearest centre when several overlap)
+    Control nearby(float x, float y, bool (*group)(Control)) const;   // for a sliding finger: the control of the group it is near, or none
     void hold(Control c, int delta) { held_[size_t(c)] += delta; }
 
     std::vector<Area> areas_;

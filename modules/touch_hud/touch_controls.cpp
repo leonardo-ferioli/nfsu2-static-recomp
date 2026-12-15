@@ -61,7 +61,28 @@ Control TouchControls::hit(float x, float y) const {
 }
 
 static bool steering(Control c) { return c == Control::steer_left || c == Control::steer_right; }
-static bool pedal(Control c) { return c == Control::gas || c == Control::nitro || c == Control::brake; }
+static bool pedal(Control c) { return c == Control::gas || c == Control::nitro || c == Control::brake || c == Control::handbrake; }
+
+// A sliding finger takes a control of its group as soon as it comes near: within kSlideReach of the control's smaller side around it. Of the
+// controls in reach, the nearest (distance to the rectangle, 0 inside; the centre decides between overlapping ones).
+static constexpr float kSlideReach = 0.5f;
+
+Control TouchControls::nearby(float x, float y, bool (*group)(Control)) const {
+    Control best = Control::none;
+    float best_d = std::numeric_limits<float>::max(), best_c = best_d;
+    for (const Area& a : areas_) {
+        if (!group(a.control)) continue;
+        const hud::ScreenRect& r = a.rect;
+        const float reach = kSlideReach * std::min(r.x1 - r.x0, r.y1 - r.y0);
+        const float dx = std::max({r.x0 - x, 0.0f, x - r.x1}), dy = std::max({r.y0 - y, 0.0f, y - r.y1});
+        const float d = std::sqrt(dx * dx + dy * dy);
+        if (d > reach) continue;
+        const float cx = x - 0.5f * (r.x0 + r.x1), cy = y - 0.5f * (r.y0 + r.y1);
+        const float c = cx * cx + cy * cy;
+        if (d < best_d || (d == best_d && c < best_c)) { best_d = d; best_c = c; best = a.control; }
+    }
+    return best;
+}
 
 bool TouchControls::finger_down(uint32_t finger, float x, float y) {
     if (fingers_.count(finger)) finger_up(finger);        // a down for a finger already held: start it again
@@ -83,8 +104,8 @@ bool TouchControls::finger_motion(uint32_t finger, float x, float y) {
         else if (dx > phone_slide_ && dx > std::fabs(up)) it->second.slid = kPhoneRight;
         return it->second.slid != 0;
     }
-    if (pedal(now)) {                                     // gas, nitro and brake: the finger takes whichever of them it slides onto, and keeps
-        const Control under = hit(x, y);                  // the last one between them (a gap must not cut the gas)
+    if (pedal(now)) {                                     // gas, nitro, brake, handbrake: the finger takes whichever it slides near, and keeps
+        const Control under = nearby(x, y, pedal);          // the last one away from them (a gap must not cut the gas)
         if (!pedal(under) || under == now) return false;
         hold(now, -1);
         it->second.control = under;
@@ -92,7 +113,7 @@ bool TouchControls::finger_motion(uint32_t finger, float x, float y) {
         return true;
     }
     if (!steering(now)) return false;                     // a button stays held where the finger went down
-    const Control under = hit(x, y);
+    const Control under = nearby(x, y, steering);
     const Control next = steering(under) ? under : Control::none;
     if (next == now) return false;
     hold(now, -1);

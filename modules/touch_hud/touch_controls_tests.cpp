@@ -1,6 +1,7 @@
 // Tests for touch_controls.hpp: fingers on the built-in layout of the touch HUD, on the 1200 x 800 reference screen.
 #include "touch_controls.hpp"
 
+#include <algorithm>
 #include <cstdio>
 
 using namespace nfsu2::touchhud;
@@ -46,7 +47,7 @@ int main() {
     t.finger_down(3, bx, by); t.finger_down(4, hx, hy); t.finger_down(5, nx, ny);
     const PadOutput o = t.output();
     check(o.brake == 1.0f && o.handbrake && o.nitro && o.gas == 1.0f, "brake, handbrake and nitro at once (the nitro accelerates)");
-    check(!t.finger_motion(4, gx, gy) && t.pressed(Control::handbrake) && !t.pressed(Control::gas), "a button stays held where the finger went down");
+    check(t.finger_motion(4, gx, gy) && !t.pressed(Control::handbrake) && t.pressed(Control::gas), "the handbrake finger slides to the gas (it is in the pedal group)");
     check(t.release_all() && t.output() == PadOutput{}, "release_all: everything lets go");
 
     check(!t.finger_down(6, 600, 300) && t.output() == PadOutput{}, "a finger on no control is ignored");
@@ -115,6 +116,32 @@ int main() {
         check(p.finger_motion(30, gx, gy) && p.output().gas == 1.0f && p.output().brake == 0.0f, "and back to the gas");
         check(p.finger_up(30) && p.output() == PadOutput{}, "lifted: nothing held");
         check(p.finger_down(31, nx, ny) && p.output().gas == 1.0f && p.output().nitro, "the nitro alone accelerates too");
+    }
+
+    // Sliding counts near a control, not only on it; the handbrake is in the group.
+    {
+        TouchControls p;
+        p.set_layout(elements, 1200, 800);
+        ScreenRect gas{}, brake{}, hb{};
+        for (const auto& e : elements) {
+            if (e.id == "gas") gas = nfsu2::hud::place_touch_element(e, 1200, 800);
+            if (e.id == "brake") brake = nfsu2::hud::place_touch_element(e, 1200, 800);
+            if (e.id == "handbrake") hb = nfsu2::hud::place_touch_element(e, 1200, 800);
+        }
+        const float gx = 0.5f * (gas.x0 + gas.x1), gy = 0.5f * (gas.y0 + gas.y1);
+        const float by = 0.5f * (brake.y0 + brake.y1), reach = 0.5f * std::min(brake.x1 - brake.x0, brake.y1 - brake.y0);
+        const float bside = brake.x0 > gas.x1 ? brake.x0 - 0.6f * reach : brake.x1 + 0.6f * reach;   // beside the brake, outside it, within reach
+        check(p.finger_down(40, gx, gy) && p.output().gas == 1.0f, "gas");
+        if (!(bside > gas.x0 && bside < gas.x1)) {
+            check(p.finger_motion(40, bside, by) && p.output().brake == 1.0f && p.output().gas == 0.0f, "near the brake, not on it: the brake");
+        }
+        check(p.finger_motion(40, 0.5f * (hb.x0 + hb.x1), 0.5f * (hb.y0 + hb.y1)) && p.output().handbrake, "slid onto the handbrake: handbrake");
+        check(p.finger_motion(40, gx, gy) && p.output().gas == 1.0f && !p.output().handbrake, "and back to the gas");
+        check(!p.finger_motion(40, -1000, -1000) && p.output().gas == 1.0f, "far from every pedal: it keeps the last one");
+        p.finger_up(40);
+        check(p.finger_down(41, 0.5f * (hb.x0 + hb.x1), 0.5f * (hb.y0 + hb.y1)) && p.output().handbrake && p.output().gas == 0.0f,
+              "a finger down on the handbrake: handbrake only");
+        check(p.finger_motion(41, gx, gy) && p.output().gas == 1.0f && !p.output().handbrake, "slid from the handbrake to the gas");
     }
 
     if (failures == 0) std::printf("PASS touch_controls\n");
