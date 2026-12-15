@@ -21,6 +21,7 @@
 #include "game_trace.hpp"
 #include "touch_controls.hpp"
 #include "touch_layout.hpp"
+#include "tap_click.hpp"
 #include "touch_overlay.hpp"
 #ifndef __ANDROID__
 #include "hud_lab_glue.hpp"
@@ -93,27 +94,25 @@ public:
     }
     ~GameMouseInput() override { base_.remove_listener(forwarder_); }
 
-    // A finger in a menu (in the units of the mouse position, the window's logical coordinates): the click the game sees.
-    // `race`: a tap in a race, on no touch control: a click for the game's own buttons, with no pointer motion (the mouse look would turn the
-    // camera); the game still gets the position (GetCursorPos) and the left button.
-    void tap(bool down, float x, float y, int64_t time_ns, bool race = false) {
-        if (down && muted() && !race) return;            // a release always goes through: a tap that ended the pause lifts in the race
-        if (!down) {
-            std::lock_guard<std::mutex> lock(m_);
-            if (!tap_down_) return;
-        }
-        bool changed = false;
+    // A finger in a menu (in the units of the mouse position, the window's logical coordinates): the pointer goes there, with no button. The game's
+    // menus light the item under a pointer that moved on a poll with no press, and a press clicks the lit item (tap_click.hpp): the press comes
+    // later, with button(). The same spot as the last finger is still a motion (a few units off), or the item a swipe lit would stay lit.
+    // `race`: a tap in a race, on no touch control: for the game's own buttons, with no pointer motion event (the mouse look would turn the
+    // camera); the game still gets the position (GetCursorPos), and its menus see it move from there.
+    bool point(float x, float y, int64_t time_ns, bool race = false) {
+        if (muted() && !race) return false;
         float dx = 0, dy = 0;
         {
             std::lock_guard<std::mutex> lock(m_);
-            changed = down != tap_down_;
-            if (down) { dx = x - tap_x_; dy = y - tap_y_; }
-            tap_down_ = down;
-            if (down) { tap_x_ = x; tap_y_ = y; }
+            if (std::fabs(x - tap_x_) < 3.0f && std::fabs(y - tap_y_) < 3.0f) x = tap_x_ + (tap_x_ >= 3.0f ? -3.0f : 3.0f);
+            dx = x - tap_x_;
+            dy = y - tap_y_;
+            tap_x_ = x;
+            tap_y_ = y;
             tap_owns_pointer_ = true;
-            if (down) race_tap_ = race;
+            race_tap_ = race;
         }
-        if (!race && (dx != 0 || dy != 0)) {                        // the pointer moves to the finger first (the menus light the item under it)
+        if (!race) {
             platform::InputEvent m;
             m.kind = platform::InputEventKind::mouse_motion;
             m.time_ns = time_ns;
@@ -121,7 +120,16 @@ public:
             m.value2 = int32_t(dy);
             deliver(m);
         }
-        if (!changed) return;                            // the finger moved: the pointer follows, no new click
+        return true;
+    }
+    // The left button where point() put the pointer. A release always goes through (a tap that ended the pause lifts in the race).
+    void button(bool down, int64_t time_ns) {
+        {
+            std::lock_guard<std::mutex> lock(m_);
+            if (down == tap_down_) return;
+            if (down && (!tap_owns_pointer_ || (muted() && !race_tap_))) return;
+            tap_down_ = down;
+        }
         platform::InputEvent e;
         e.kind = platform::InputEventKind::mouse_button;
         e.time_ns = time_ns;
@@ -236,7 +244,25 @@ struct TouchHud::Impl {
                       held ? int(*held) : -1, pressed ? int(*pressed) : -1);
         say(text);
     }
+    // A finger's click on the game's own buttons: the pointer first, the press and the release on later polls (tap_click.hpp).
+    TapClick click;
+    void step_click() {
+        if (!game_mouse) return;
+        switch (click.poll(now_ns())) {
+        case TapClick::Step::press:
+            game_mouse->button(true, now_ns());
+            tap_trace_polls = 8;
+            if (trace) say("touch tap: press");
+            break;
+        case TapClick::Step::release:
+            game_mouse->button(false, now_ns());
+            if (trace) say("touch tap: release");
+            break;
+        case TapClick::Step::none: break;
+        }
+    }
     void apply_actions() {
+        step_click();
         trace_game_mouse();
         uint64_t held = hud::current_hud_mode() == hud::HudMode::touch ? held_actions_now.load() : 0;
         if (pulse_actions.load() && now_ns() < pulse_until_ns.load()) held |= pulse_actions.load();
@@ -311,7 +337,13 @@ struct TouchHud::Impl {
             tap_x0 = swipe_x = x;
             tap_y0 = swipe_y = y;
             swiped = false;
-            if (!tap_on_release) game_mouse->tap(true, x, y, e.time_ns, race);
+            if (click.cancel()) game_mouse->button(false, e.time_ns);   // the last finger's click still down: let it go
+            if (game_mouse->point(x, y, e.time_ns, race)) {      // the pointer first: the game lights the item under it
+                click.pointed(now_ns());
+                if (!tap_on_release) click.want_press();
+            } else {
+                click.cancel();
+            }
             if (trace) say("touch tap: finger down at " + std::to_string(int(x)) + "," + std::to_string(int(y)) + " of " + std::to_string(int(w)) + "x" +
                            std::to_string(int(h)) + (race ? " (in a race: no pointer motion)" : ""));
         } else if (e.code == tap_finger && e.kind == InputEventKind::finger_motion) {
@@ -328,16 +360,8 @@ struct TouchHud::Impl {
             if (trace) say("touch tap: swipe, the game's menu action " + std::to_string(action));
         } else if (e.code == tap_finger && e.kind == InputEventKind::finger_up) {
             tap_finger = UINT32_MAX;
-            if (tap_on_release) {
-                if (!swiped) {
-                    game_mouse->tap(true, tap_x0, tap_y0, e.time_ns, tap_in_race);
-                    game_mouse->tap(false, tap_x0, tap_y0, e.time_ns, tap_in_race);
-                    tap_trace_polls = 6;
-                }
-            } else {
-                game_mouse->tap(false, x, y, e.time_ns, tap_in_race);
-                tap_trace_polls = 6;
-            }
+            if (!tap_on_release || !swiped) click.want_click();   // the press and the release on the game's next polls (step_click)
+            else click.cancel();
         }
     }
 
@@ -352,7 +376,7 @@ struct TouchHud::Impl {
         }
         if (tap_finger != UINT32_MAX && !tap_in_race && game_mouse) {   // the controls came up with a finger still on a menu: let the click go
             tap_finger = UINT32_MAX;
-            game_mouse->tap(false, 0, 0, e.time_ns);
+            if (click.cancel()) game_mouse->button(false, e.time_ns);
         }
         if (tap_in_race && e.code == tap_finger) {    // the finger clicking the game's own button
             menu_finger(e, true);
