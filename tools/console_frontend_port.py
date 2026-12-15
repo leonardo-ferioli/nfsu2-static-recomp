@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Builds the console versions' front end for the PC game: the PC bundles with their screens swapped for the console's.
+
+What the discs show, and why this is enough to see the console hubs as they are (CONTROLS.md and the screen inventory have the details):
+
+  - Every screen of the console versions exists in the PC build under the same name; what makes the console menus and race HUDs look
+    like the console's is the screens themselves (the FNG packages: layout, prompts, which pieces of art they use).
+  - The art is the PC's: of the front end's 464 textures, 463 are byte for byte the same on the Xbox disc, the race HUD packs are the same
+    in full, and every texture a console screen asks for is in the PC build's packs (the 19 it lacks, the PC's own screens ask for too).
+  - What is not the screens is platform-built and stays the PC's: the texture packs (whose per-platform records the PC engine reads) and
+    the front end's 3D geometry (chunk 0x80134000, "Global\\Pipeline\\PC\\eLabFrontEnd.bin").
+
+So a bundle here is the PC bundle, chunk for chunk, with each screen (chunks 0x00030210 and 0x00030203) replaced by the console screen of the
+same name. A screen only the PC has (LAN, PC controller) is kept, since the PC code asks for it; a screen only the console has (Xbox Live)
+is left out, since nothing on the PC asks for it. Every other chunk keeps its position modulo 128, which the texture packs' inner padding is
+computed against, by padding chunks (id 0, which the game skips; its own bundles are full of them). A .lzc comes out JDLZ-packed, a .bun raw.
+
+    python tools/console_frontend_port.py "<PC game folder>" "assets console/xbox" "assets console/xbox/pc_ready"
+
+The output is built from the discs' data: it stays out of the repository.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import struct
+import sys
+from dataclasses import dataclass, field
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from ea_huff import decompress as huff_decompress, is_huff  # noqa: E402
+from jdlz import compress_stored, decompress, is_jdlz, unpack_if_needed  # noqa: E402
+
+SCREEN_CHUNKS = (0x00030210, 0x00030203)
+PADDING = 0x00000000
+ALIGN = 0x80
+
+# The PC files that hold screens, as the PC install names them. Both the .bun and the .lzc of a bundle are built: which one the game reads
+# is the game's business.
+BUNDLES = [
+    "FRONTEND/FrontB.lzc",
+    "GLOBAL/GLOBALB.BUN",
+    "GLOBAL/GlobalB.lzc",
+    "GLOBAL/InGameCommon.bun",
+    "GLOBAL/InGameCommon.lzc",
+    "GLOBAL/InGameRace.bun",
+    "GLOBAL/InGameDrag.bun",
+    "GLOBAL/InGameDrift.bun",
+    "GLOBAL/InGamePerformanceTuning.bun",
+]
+
+NAME_RE = re.compile(rb"([A-Za-z0-9_\-\. ]{3,80}\.fng)\x00")
+
+
+class PortError(Exception):
+    pass
+
+
+@dataclass
+class Report:
+    bundle: str
+    replaced: int = 0
+    kept_pc_only: list[str] = field(default_factory=list)
+    left_out: list[str] = field(default_factory=list)
+    pc_size: int = 0
+    out_size: int = 0
+
+
+def chunks(data: bytes):
+    """Top-level chunks: (id, position of the header, payload)."""
+    position = 0
+    while position + 8 <= len(data):
+        chunk_id, size = struct.unpack_from("<II", data, position)
+        if position + 8 + size > len(data):
+            raise PortError(f"un chunk en {position:#x} se sale del bundle")
+        yield chunk_id, position, data[position + 8 : position + 8 + size]
+        position += 8 + size
+
+
+def screen_name(chunk_id: int, payload: bytes) -> str | None:
+    """The .fng name a screen chunk holds, whichever way it is stored: plain, or a hash then JDLZ or HUFF."""
+    if chunk_id == 0x00030203:
+        package = payload
+    elif is_huff(payload, 4):
+        package = huff_decompress(payload, 4)
+    elif is_jdlz(payload, 4):
+        package = decompress(payload, 4)
+    else:
+        package = payload
+    match = NAME_RE.search(package[:512])
+    return match.group(1).decode("latin1").upper() if match else None
+
+
+def screens_of(data: bytes) -> dict[str, tuple[int, bytes]]:
+    out: dict[str, tuple[int, bytes]] = {}
+    for chunk_id, _position, payload in chunks(data):
+        if chunk_id in SCREEN_CHUNKS:
+            name = screen_name(chunk_id, payload)
+            if name:
+                out[name] = (chunk_id, payload)
+    return out
+
+
+def build_hybrid(pc: bytes, console: bytes, bundle: str = "") -> tuple[bytes, Report]:
+    """The PC bundle with its screens replaced by the console's. Both are taken unpacked."""
+    report = Report(bundle, pc_size=len(pc))
+    console_screens = screens_of(console)
+    used: set[str] = set()
+    out = bytearray()
+    for chunk_id, position, payload in chunks(pc):
+        if chunk_id == PADDING:
+            continue   # padding is recomputed below
+        if chunk_id in SCREEN_CHUNKS:
+            name = screen_name(chunk_id, payload)
+            if name and name in console_screens:
+                chunk_id, payload = console_screens[name]
+                used.add(name)
+                report.replaced += 1
+            else:
+                report.kept_pc_only.append(name or "?")
+        # Keep the chunk's payload where it was modulo ALIGN: the texture packs' inner padding counts on it.
+        want = (position + 8) % ALIGN
+        pad = (want - (len(out) + 8)) % ALIGN
+        if pad:
+            if pad < 8:
+                pad += ALIGN
+            out += struct.pack("<II", PADDING, pad - 8) + bytes(pad - 8)
+        out += struct.pack("<II", chunk_id, len(payload)) + payload
+    report.left_out = sorted(set(console_screens) - used)
+    report.out_size = len(out)
+    return bytes(out), report
+
+
+def find(root: str, relative: str) -> str | None:
+    """A file under `root`, whatever case its folders and name are in."""
+    current = root
+    for part in relative.split("/"):
+        if not os.path.isdir(current):
+            return None
+        match = next((e for e in os.listdir(current) if e.upper() == part.upper()), None)
+        if match is None:
+            return None
+        current = os.path.join(current, match)
+    return current if os.path.isfile(current) else None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Construye el frontend de consola para el juego de PC.")
+    parser.add_argument("pc", help="carpeta del juego de PC")
+    parser.add_argument("console", help="carpeta con los ficheros extraidos del disco de consola (assets console/<plataforma>)")
+    parser.add_argument("out", help="carpeta de salida, que el launcher monta delante de la del juego")
+    args = parser.parse_args(argv)
+
+    written = 0
+    for relative in BUNDLES:
+        pc_path = find(args.pc, relative)
+        console_path = find(args.console, relative)
+        if pc_path is None or console_path is None:
+            print(f"  {relative}: falta en {'el PC' if pc_path is None else 'la consola'}, se omite")
+            continue
+        with open(pc_path, "rb") as handle:
+            pc_packed = handle.read()
+        with open(console_path, "rb") as handle:
+            console_packed = handle.read()
+        try:
+            hybrid, report = build_hybrid(unpack_if_needed(pc_packed), unpack_if_needed(console_packed), relative)
+        except PortError as exc:
+            print(f"  {relative}: no se puede construir: {exc}", file=sys.stderr)
+            return 2
+        packed = compress_stored(hybrid) if is_jdlz(pc_packed) else hybrid
+        # Check what was written reads back as what was meant before trusting it.
+        if unpack_if_needed(packed) != hybrid:
+            print(f"  {relative}: lo escrito no se lee igual", file=sys.stderr)
+            return 2
+        target = os.path.join(args.out, *os.path.relpath(pc_path, args.pc).split(os.sep))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "wb") as handle:
+            handle.write(packed)
+        written += 1
+        growth = report.out_size - report.pc_size
+        print(f"  {relative}: {report.replaced} pantallas de consola, {len(report.kept_pc_only)} solo de PC conservadas"
+              f" ({', '.join(report.kept_pc_only[:4])}{'...' if len(report.kept_pc_only) > 4 else ''}),"
+              f" {len(report.left_out)} solo de consola fuera; {report.out_size:,} B ({growth:+,} frente al PC)")
+    print(f"{written} bundles escritos en {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

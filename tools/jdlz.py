@@ -96,6 +96,25 @@ def decompress(data: bytes, offset: int = 0) -> bytes:
     return bytes(out[:size])
 
 
+VERSION = b"\x02\x10\x00\x00"   # what the game's own .lzc files carry after the magic
+
+
+def compress_stored(data: bytes) -> bytes:
+    """A JDLZ stream that holds every byte as a literal: no back-references, so nothing to get wrong, and any JDLZ reader takes it.
+
+    The kind stream is all zeros (literal), one byte of it before each run of eight literals except the first, whose byte is in the header
+    pair; the shape stream is never read, since there are no references. About an eighth larger than the data. The packed size in the header
+    counts the whole stream, header included, as the game's own files do.
+    """
+    body = bytearray(b"\x00\x00")   # first kind byte, first shape byte
+    for start in range(0, len(data), 8):
+        if start:
+            body.append(0)
+        body += data[start : start + 8]
+    total = HEADER + len(body)
+    return MAGIC + VERSION + struct.pack("<II", len(data), total) + bytes(body)
+
+
 def unpack_if_needed(data: bytes) -> bytes:
     """The bundles are sometimes packed and sometimes not; this takes either."""
     return decompress(data) if is_jdlz(data) else data
