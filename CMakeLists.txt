@@ -381,7 +381,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
         endif()
         set_property(TARGET nfsu2_launcher64 PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")
         set_source_files_properties("${IMAGE_DATA64_CPP}" PROPERTIES COMPILE_OPTIONS "-Wno-c23-extensions;-Wno-c++-extensions")
-        target_link_libraries(nfsu2_launcher64 PRIVATE nue::entry nfsu2_platform_nue nfsu2_audio_nue nfsu2_fast64 nfsu2_touch_hud nfsu2_console_hub_logic)
+        target_link_libraries(nfsu2_launcher64 PRIVATE nue::entry nfsu2_platform_nue nfsu2_audio_nue nfsu2_fast64 nfsu2_touch_hud nfsu2_console_hub_logic nfsu2_console_hub_live)
         if(TARGET Python3::Interpreter)
             add_test(NAME launcher64_cli COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_launcher64.py" $<TARGET_FILE:nfsu2_launcher64> "${GAME_DIR}")
         endif()

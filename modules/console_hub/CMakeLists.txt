@@ -25,3 +25,14 @@ foreach(test console_profile pad_family screen_catalog control_scheme console_la
     target_link_libraries(${test}_tests PRIVATE nfsu2_console_hub_logic)
     add_test(NAME ${test} COMMAND ${test}_tests)
 endforeach()
+
+# The seam with the platform's input (console_hub_live.hpp): the pads as they come and go, published to what the game's hooks read. It needs the
+# platform's headers, which need NUE's, so it is its own library, linked by the launcher; its test pretends to be the input.
+add_library(nfsu2_console_hub_live STATIC console_hub_live.cpp)
+set_property(TARGET nfsu2_console_hub_live PROPERTY INCLUDE_DIRECTORIES "")
+target_include_directories(nfsu2_console_hub_live PUBLIC ${CONSOLE_HUB_INCLUDES})
+target_link_libraries(nfsu2_console_hub_live PUBLIC nfsu2_console_hub_logic nfsu2_platform_nue)
+add_executable(console_hub_live_tests console_hub_live_tests.cpp)
+set_property(TARGET console_hub_live_tests PROPERTY INCLUDE_DIRECTORIES "")
+target_link_libraries(console_hub_live_tests PRIVATE nfsu2_console_hub_live)
+add_test(NAME console_hub_live COMMAND console_hub_live_tests)

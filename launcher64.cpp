@@ -25,6 +25,7 @@
 #include "touch_hud.hpp"          // the touch HUD module (modules/touch_hud)
 #include "console_hub_folders.hpp"   // the console hub module (modules/console_hub): the PlayStation / Xbox front end
 #include "pad_family.hpp"
+#include "console_hub_live.hpp"      // ...following the pads as they are plugged in and out
 #include "console_hub_details.hpp"   // ...and its answers where the game's code picks a detail the consoles pick differently
 #include "mods_console_hub.hpp"
 #include "platform/nue/nue_platform.hpp"
@@ -636,14 +637,14 @@ int run(int argc, char** argv) {
         // The end-of-frame wait (mods_pacing.hpp): NUE's precise sleep (an OS sleep for most of it, then a short spin) instead of the game's loop on
         // QueryPerformanceCounter, which keeps a core busy for the whole wait.
         say(install_frame_wait(config.frame_wait_sleep ? +[](int64_t ns) { nue_sleep_ns(ns, NUE_SLEEP_PRECISE); } : nullptr));
-        // The console hub module: the details the console's code picks (DETAILS.md), answered for the profile in force. The control type
-        // (control_scheme.hpp) starts at 0, what the consoles start on. The texts' button icons follow the glyphs ([console_hub] glyphs): the pad's when automatic,
-        // which until a pad is seen are the profile's own.
+        // The console hub module: the details the console's code picks (DETAILS.md), answered for the profile in force. The pads are followed
+        // while the game runs (console_hub_live.hpp): the texts' button icons are the connected pad's ([console_hub] glyphs=auto; the profile's
+        // own with none) and the control scheme its console's, so plugging another pad in changes them at once.
+        std::unique_ptr<nfsu2::consolehub::LivePads> console_pads;
         if (config.console_hub.enabled) {
             namespace ch = nfsu2::consolehub;
-            ch::set_detail_state(config.console_hub.profile, 0);
-            const ch::GlyphChooser glyphs(config.console_hub.glyphs, ch::glyphs_of(config.console_hub.profile));
-            ch::set_glyph_state(glyphs.glyphs());
+            console_pads = std::make_unique<ch::LivePads>(config.console_hub, *services.input, say);
+            say(std::string("console hub: icons ") + ch::name(console_pads->glyphs()) + ", scheme " + std::string(console_pads->scheme().key));
             say(install_console_hub_details({ch::engage_dpad_now, ch::help_glyph_now}));
         }
 
