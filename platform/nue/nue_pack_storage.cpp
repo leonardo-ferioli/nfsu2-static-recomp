@@ -26,7 +26,9 @@ struct Blob {
 };
 
 struct Entry {
-    std::string vfs_path;           // "nfsu2-pk-1:TRACKS/STREAML4RA.BUN.nuepack"
+    std::string vfs_path;           // "nfsu2-pk-1:TRACKS/STREAML4RA.BUN.nuepack", or the path of the archive (.obb) that holds it
+    uint64_t archive_offset = 0, archive_size = 0;   // with an archive: where the package's bytes are in it (stored, not compressed)
+    bool in_archive = false;
     std::string display;            // "TRACKS/STREAML4RA.BUN" as the package is named
     std::mutex rebuild;             // one rebuild of this file at a time; the others wait for its result
     std::shared_ptr<Blob> blob;     // the cache's reference (guarded by Impl::cache_mutex_)
@@ -42,6 +44,22 @@ struct PackFile {
     uint64_t position = 0;
     std::mutex m;
 };
+
+// A package opened from its folder, or mapped out of an archive; closed in the right order by the destructor.
+struct Opened {
+    nue_pack pack = nullptr;
+    nue_file file = 0;
+    nue_file_map_info map{};
+    bool mapped = false;
+    ~Opened() {
+        if (pack) nue_pack_close(pack);
+        if (mapped) nue_file_unmap(file, &map);
+        if (file) nue_file_close(file);
+    }
+};
+
+uint16_t le16(const uint8_t* p) { return uint16_t(p[0] | (p[1] << 8)); }
+uint32_t le32(const uint8_t* p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24); }
 
 int64_t micros_since(std::chrono::steady_clock::time_point t) {
     return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t).count();
@@ -77,6 +95,16 @@ public:
         std::string first_problem;
         bool any_root = false;
         for (const std::string& native : roots) {   // the first root wins for a file that several have (patch before main)
+            {   // an archive (an Android OBB: a zip with the packages stored in it) instead of a folder
+                nue_stat st;
+                NUE_STRUCT_INIT(&st);
+                if (nue_vfs_stat(native.c_str(), &st) == NUE_OK && st.kind == NUE_ENTRY_FILE) {
+                    std::string why;
+                    if (index_archive(native, why)) any_root = true;
+                    else if (first_problem.empty()) first_problem = why;
+                    continue;
+                }
+            }
             const std::string mount_root = "nfsu2-pk-" + std::to_string(instance.fetch_add(1));
             nue_mount_desc md;
             NUE_STRUCT_INIT(&md);
@@ -116,6 +144,53 @@ public:
         }
         if (!any_root) return fail(first_problem.empty() ? "no readable package root" : first_problem);
         stats_.packages = packages_.size();
+        return true;
+    }
+
+    // The packages of a zip file whose entries are stored, not compressed (tools/make_obb.py): the central directory is read, the packages stay in the file and are mapped when used.
+    // No zip64: the file is under 4 GB.
+    bool index_archive(const std::string& path, std::string& why) {
+        nue_file file = 0;
+        if (nue_file_open(path.c_str(), NUE_OPEN_READ | NUE_OPEN_RANDOM, &file) < 0) { why = "cannot open the archive '" + path + "'"; return false; }
+        struct Closer { nue_file f; ~Closer() { nue_file_close(f); } } closer{file};
+        uint64_t total = 0;
+        nue_file_size(file, &total);
+        if (total < 22) { why = "'" + path + "' is not a zip archive"; return false; }
+        const size_t tail = size_t(std::min<uint64_t>(total, 22 + 65535));
+        std::vector<uint8_t> buf(tail);
+        size_t got = 0;
+        nue_file_read_at(file, total - tail, buf.data(), tail, &got);
+        size_t eocd = std::string::npos;
+        for (size_t i = got >= 22 ? got - 22 + 1 : 0; i-- > 0;) if (le32(&buf[i]) == 0x06054b50u) { eocd = i; break; }
+        if (eocd == std::string::npos) { why = "'" + path + "' is not a zip archive (no end record)"; return false; }
+        const uint32_t count = le16(&buf[eocd + 10]), cd_size = le32(&buf[eocd + 12]), cd_offset = le32(&buf[eocd + 16]);
+        if (count == 0xFFFF || cd_size == 0xFFFFFFFFu || cd_offset == 0xFFFFFFFFu) { why = "'" + path + "' needs zip64 (over 4 GB): not supported"; return false; }
+        std::vector<uint8_t> cd(cd_size);
+        if (cd_size && (nue_file_read_at(file, cd_offset, cd.data(), cd_size, &got) < 0 || got != cd_size)) { why = "'" + path + "': the central directory cannot be read"; return false; }
+        size_t pos = 0;
+        for (uint32_t i = 0; i < count; ++i) {
+            if (pos + 46 > cd.size() || le32(&cd[pos]) != 0x02014b50u) { why = "'" + path + "': damaged central directory"; return false; }
+            const uint16_t method = le16(&cd[pos + 10]), name_len = le16(&cd[pos + 28]), extra_len = le16(&cd[pos + 30]), comment_len = le16(&cd[pos + 32]);
+            const uint32_t csize = le32(&cd[pos + 20]), usize = le32(&cd[pos + 24]), local = le32(&cd[pos + 42]);
+            if (pos + 46 + name_len > cd.size()) { why = "'" + path + "': damaged central directory"; return false; }
+            std::string name(reinterpret_cast<const char*>(&cd[pos + 46]), name_len);
+            pos += 46 + size_t(name_len) + extra_len + comment_len;
+            if (name.empty() || name.back() == '/' || !ends_with_folded(name, kSuffix)) continue;
+            if (method != 0 || csize != usize) { if (why.empty()) why = "'" + path + "': '" + name + "' is compressed; the archive must store its packages (tools/make_obb.py)"; continue; }
+            uint8_t local_header[30];
+            if (nue_file_read_at(file, local, local_header, sizeof local_header, &got) < 0 || got != sizeof local_header || le32(local_header) != 0x04034b50u) { why = "'" + path + "': damaged entry '" + name + "'"; continue; }
+            const std::string display = name.substr(0, name.size() - std::strlen(kSuffix));
+            if (packages_.count(path::fold(display))) continue;   // an earlier root has it
+            auto entry = std::make_shared<Entry>();
+            entry->vfs_path = path;
+            entry->in_archive = true;
+            entry->archive_offset = uint64_t(local) + 30 + le16(local_header + 26) + le16(local_header + 28);
+            entry->archive_size = usize;
+            entry->display = display;
+            packages_[path::fold(display)] = entry;
+            add_to_tree(display);
+        }
+        why.clear();
         return true;
     }
 
@@ -332,8 +407,9 @@ private:
 
     // The size of the file without building it: the decoded size of the container, which is the file's size when the original was not compressed.
     bool measure(Entry& entry, uint64_t& size) {
-        nue_pack pack = nullptr;
-        if (nue_pack_open_file(ctx_, entry.vfs_path.c_str(), 0, &pack) < 0) return false;
+        Opened opened;
+        if (open_entry(entry, opened) < 0) return false;
+        const nue_pack pack = opened.pack;
         nue_pack_info info;
         NUE_STRUCT_INIT(&info);
         bool ok = false;
@@ -346,8 +422,19 @@ private:
                 nue_asset_container_close(container);
             }
         }
-        nue_pack_close(pack);
         return ok;
+    }
+
+    // Opens the package of an entry: from its file, or from the part of an archive (an OBB) that holds it, mapped (the OS pages it in as the package is read).
+    nue_result open_entry(const Entry& entry, Opened& out) {
+        if (!entry.in_archive) return nue_pack_open_file(ctx_, entry.vfs_path.c_str(), 0, &out.pack);
+        nue_result r = nue_file_open(entry.vfs_path.c_str(), NUE_OPEN_READ | NUE_OPEN_RANDOM, &out.file);
+        if (r < 0) return r;
+        NUE_STRUCT_INIT(&out.map);
+        r = nue_file_map(out.file, entry.archive_offset, size_t(entry.archive_size), &out.map);
+        if (r < 0) return r;
+        out.mapped = true;
+        return nue_pack_open_memory(ctx_, out.map.data, out.map.size, 0, &out.pack);
     }
 
     // The game's file from its package: from the cache, or rebuilt (and cached when it fits the budget).
@@ -400,9 +487,10 @@ private:
         lru_.splice(lru_.end(), lru_, entry.lru);
     }
     bool rebuild(const Entry& entry, Blob& out, std::string& why) {
-        nue_pack pack = nullptr;
-        nue_result r = nue_pack_open_file(ctx_, entry.vfs_path.c_str(), 0, &pack);
+        Opened opened;
+        nue_result r = open_entry(entry, opened);
         if (r < 0) { why = std::string("cannot open the package: ") + nue_get_last_error_message(); return false; }
+        const nue_pack pack = opened.pack;
         nue_pack_info info;
         NUE_STRUCT_INIT(&info);
         nue_pack_get_info(pack, &info);
@@ -426,7 +514,6 @@ private:
                 nue_asset_container_close(container);
             }
         }
-        nue_pack_close(pack);
         return ok;
     }
 

@@ -84,6 +84,17 @@ int main() {
         check(!fs::exists(f.documents), "the user's folder is never made");
         fs::remove_all(base, ec);
     }
+    {   // which hosts use the tree
+        check(default_layout(Host::windows, false) == Layout::system && default_layout(Host::windows, true) == Layout::system, "windows: system");
+        check(default_layout(Host::linux_desktop, false) == Layout::system && default_layout(Host::linux_desktop, true) == Layout::app, "linux: system on x86_64, app on arm");
+        check(default_layout(Host::android, false) == Layout::app && default_layout(Host::ios, true) == Layout::app && default_layout(Host::macos, false) == Layout::app && default_layout(Host::macos, true) == Layout::app, "android, ios, macos: app");
+        Layout l = Layout::app;
+        check(parse_layout("system", l) && l == Layout::system && parse_layout("app", l) && l == Layout::app && !parse_layout("auto", l) && !parse_layout("", l), "parse_layout");
+        auto in = with(Host::windows, {{"LOCALAPPDATA", "C:/L"}});
+        check(resolve(in).layout == default_layout(), "the layout of the inputs is the build's by default");
+        in.layout = Layout::app;
+        check(resolve(in).layout == Layout::app, "and can be forced");
+    }
     if (failures) return 1;
     std::puts("app_folders_tests: ok");
     return 0;

@@ -1,6 +1,15 @@
 # The app's folders, the load order and the first-start conversion
 
-One set of folders per game, the same layout on every host. Code: `platform/app_folders.*` (where the folders are), `platform/nue/nue_overlay_storage.*` (mods),
+## Which hosts use it: the layout switch
+
+The user's rule: **Windows and Linux x86_64 use the system's usual folders** (the game folder as always, `--game-dir`; the saves where the game puts them; no `NUE Recomp` tree, no
+conversion; `.nuepack` packages stay optional with `--pack-dir` / `--pack-policy`, loose files first by default). **Android, iOS, macOS and Linux aarch64 use the tree below.**
+
+`platform/app_folders.hpp`: `Layout { system, app }`, `default_layout()` by compile target (`_WIN32` / x86_64 Linux: system; Android, iOS, macOS, Linux on ARM: app), forced with
+`--layout system|app` or `[launcher] layout=` (so the tree can be tried on x64). `AppFolders::layout` carries the result; with `system` the launcher makes and reads none of the
+folders, converts nothing and adds no Documents candidate. The saves session reads the same switch (`AppFolders::saves` only with `app`).
+
+One set of folders per game, the same layout on every app-layout host. Code: `platform/app_folders.*` (where the folders are), `platform/nue/nue_overlay_storage.*` (mods),
 `platform/nue/nue_pack_storage.*` (packages), `platform/nue/pack_convert.*` (conversion), wired in `launcher64.cpp`. `<game>` is one constant, `[launcher] game_id=`
 (default `nfsu2`; letters, digits, `-`, `_`).
 
@@ -19,7 +28,7 @@ One set of folders per game, the same layout on every host. Code: `platform/app_
 
 | host | `<app data>` | `<documents>` |
 |---|---|---|
-| Windows | `%LOCALAPPDATA%\NUE Recomp\<game>` | `%USERPROFILE%\Documents\NUE Recomp\<game>` |
+| Windows (only with `--layout app`: not used by default) | `%LOCALAPPDATA%\NUE Recomp\<game>` | `%USERPROFILE%\Documents\NUE Recomp\<game>` |
 | macOS | `~/Library/Application Support/NUE Recomp/<game>` | `~/Documents/NUE Recomp/<game>` |
 | Linux | `$XDG_DATA_HOME` (`~/.local/share`)`/NUE Recomp/<game>` | `$XDG_DOCUMENTS_DIR` (`~/Documents`)`/NUE Recomp/<game>` |
 | Android | NUE's `user` root = `Android/data/<package>/files/<game>` | shared storage `Documents/NUE Recomp/<game>` (`/storage/emulated/0/Documents/...`), needs the user's grant |
@@ -40,9 +49,11 @@ Not decided here, to be settled with the saves session and nue-core:
 For a file the game asks for (`data:GLOBAL/GLOBALB.BUN`), first match wins:
 
 1. `mods/` (loose file)
-2. `packs/patch` (package)
-3. `packs/main` (package)
+2. patch: `packs/patch/` (packages), then the patch expansion files (`patch.<version>.<package>.obb`, the higher version first)
+3. main: `packs/main/`, then the main expansion files (`main.<version>.<package>.obb`)
 4. the user's copy of the PC game (the unconverted loose file, the fallback)
+
+Expansion files (`.obb`) are looked for in `Android/obb/<package>/` (found from NUE's user root, `Android/data/<package>/files`), in the app's `packs/` folder, and in `--obb-dir`.
 
 Writes (saves) go to the lower layer, never into `mods/` or a package. `--pack-dir DIR` (a developer's folder of packages) goes in front of patch; `--pack-policy loose`
 swaps 3 and 4 (the loose file before the packages). A package NUE cannot rebuild falls back to the loose file. See `docs/NUEPACK_STORAGE.md` for what a package serves
@@ -68,12 +79,29 @@ swaps 3 and 4 (the loose file before the packages). A package NUE cannot rebuild
   are the peak: the builder holds a container and its package), a second run finds all 768 done in 1.3 s, and 721 of them rebuild the original files byte for byte (the other 47
   are the exporter problem of `docs/NUEPACK_STORAGE.md`; they are read from the user's copy). A phone will take several times longer: not measured.
 
-Quick tests on a device, skipping the conversion (Android, `<package>` is the app's):
+## The expansion file (OBB) made on a PC
+
+`tools/make_obb.py` makes the precompiled package from the user's PC files, in one file, so a device can be tried without waiting for the conversion:
 
 ```
-adb push nuepack/.  /sdcard/Android/data/<package>/files/<game>/packs/main/      # the packages made on a PC (tools/make_nuepack.py --platform mali): no conversion on the phone
-adb push my_file.BIN /sdcard/Android/data/<package>/files/<game>/mods/GLOBAL/    # one changed file, no rebuild of anything
+python tools/make_obb.py --package <package> --version 1 --game "<game folder>" --nue-pack <nue_pack.exe> --platform mali --out out/      # converts (ASTC for Mali) and stores
+python tools/make_obb.py --package <package> --version 1 --packs "<folder of .nuepack>" --out out/                                    # from packages made already (make_nuepack.py)
+python tools/make_obb.py --package <package> --version 2 --kind patch --packs "<new packs>" --base "<main packs>" --out out/         # a patch: only what differs
+adb shell mkdir -p /sdcard/Android/obb/<package>
+adb push out/main.1.<package>.obb /sdcard/Android/obb/<package>/
+adb push out/patch.2.<package>.obb /sdcard/Android/obb/<package>/                       # optional
+adb push my_file.BIN /sdcard/Android/data/<package>/files/<game>/mods/GLOBAL/          # one changed file in mods/: no rebuild of anything
 ```
+
+`--platform` takes `mali` (ASTC), `android` (ASTC + ETC2), `apple`, `pc`, `all` (`tools/make_nuepack.py`). The output is `main.<version>.<package>.obb` / `patch.<version>.<package>.obb`
+(the Android convention), the version being the number you give.
+
+Format: **a zip whose entries are stored, not compressed**, one `.nuepack` per entry named as in the game's folder (`GLOBAL/GLOBALA.BUN.nuepack`), no zip64 (under 4 GB: the packages for
+one GPU family are 1.2 GB). Why: any tool can make and list a zip, and Android's own OBB convention is a zip; the packages inside already compress where it pays (their chunks are
+JDLZ) and hold texture data that the GPU takes as it is; and the program does not extract anything: `PackStorage` reads the central directory once, then maps each package's range out
+of the file (`nue_file_map`, an `mmap`/`MapViewOfFile` of the entry) and opens it from memory (`nue_pack_open_memory`), so the operating system pages in only what a rebuild reads.
+Compressing the zip would force an extraction into memory. Reading is tested with a synthetic file (`nue_storage_tests`) and with the file `tools/make_obb.py` makes
+(`nue_pack_real_tests --obb`).
 
 ## Android and iOS: how the user's copy is read (design; nothing here ran on a device)
 

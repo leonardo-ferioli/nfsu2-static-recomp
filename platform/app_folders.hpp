@@ -7,6 +7,11 @@
 //       packs/                the converted, compressed assets (.nuepack): packs/main/ and packs/patch/ (patch wins), the equivalent of the OBB
 //   <documents>/NUE Recomp/<game>/    the user's own copy of the PC game's files (read only for the app: never modified, never deleted)
 //
+// Which hosts use this tree. The user's rule: Windows and Linux x86_64 use the system's usual folders (the game folder as always, the saves where the game puts them,
+// no NUE Recomp tree, no conversion); Android, iOS, macOS and Linux aarch64 use the tree below. It follows the compile target (default_layout) and can be forced with
+// `--layout system|app` / `[launcher] layout=` to try it on another host. In the system layout resolve() still computes the folders (a test or a forced run may use them) but
+// the launcher makes and reads none of them.
+//
 // Load order for a game file: mods/ (loose) > packs/patch > packs/main > <documents> (the unconverted PC copy, as the fallback).
 //
 // Where the two folders are:
@@ -21,6 +26,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace nfsu2::platform::folders {
 namespace fs = std::filesystem;
@@ -36,7 +42,15 @@ enum class Host { windows, macos, linux_desktop, android, ios };
 Host current_host();
 const char* host_name(Host);
 
+enum class Layout { system, app };
+const char* layout_name(Layout);
+bool parse_layout(const std::string& text, Layout& out);        // "system" | "app"
+bool host_is_arm();                                              // the compile target is aarch64
+Layout default_layout(Host host, bool arm);                      // app: android, ios, macos, linux on arm; system: windows, linux on x86_64
+Layout default_layout();                                         // for the compile target
+
 struct Inputs {
+    Layout layout = default_layout();                    // what the host uses; resolve() copies it to AppFolders::layout
     std::string game = "nfsu2";                          // the one constant that names the game's folders ([launcher] game_id=)
     Host host = current_host();
     fs::path app_data_override;                          // --app-data-dir / app_data_dir=: replaces <app data>/<game> (the folder that holds saves/, mods/, packs/)
@@ -50,6 +64,7 @@ enum class Origin { override_value, nue_root, environment, none };
 const char* origin_name(Origin);
 
 struct AppFolders {
+    Layout layout = Layout::system;
     fs::path app_data;                                   // <app data>/<game>
     fs::path saves, mods, packs, packs_main, packs_patch;
     fs::path documents;                                  // the user's copy of the PC files
@@ -61,6 +76,12 @@ struct AppFolders {
 bool valid_game_name(const std::string& game);
 // The folders for these inputs. app_data is empty when the host gives no base at all (no LOCALAPPDATA, no HOME, no NUE user root); documents may be empty alone.
 AppFolders resolve(const Inputs&, std::string* error = nullptr);
+// The folder where an Android app finds its OBB expansion files: <shared storage>/Android/obb/<package>, from NUE's user root (<shared>/Android/data/<package>/files);
+// empty when the user root is not of that shape.
+fs::path obb_folder(const fs::path& nue_user_root);
+// The expansion files in a folder, highest priority first: patch.<version>.<package>.obb (the highest version first), then main.<version>.<package>.obb.
+std::vector<fs::path> obb_files(const fs::path& folder);
+
 // Makes app_data, saves, mods, packs/main and packs/patch (never `documents`, the user's own). Returns the first path that could not be made, empty on success.
 fs::path create(const AppFolders&);
 

@@ -1,4 +1,5 @@
 #include "platform/app_folders.hpp"
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <system_error>
@@ -48,6 +49,29 @@ const char* origin_name(Origin o) {
     return "?";
 }
 
+const char* layout_name(Layout l) { return l == Layout::app ? "app" : "system"; }
+bool parse_layout(const std::string& text, Layout& out) {
+    if (text == "system") { out = Layout::system; return true; }
+    if (text == "app") { out = Layout::app; return true; }
+    return false;
+}
+bool host_is_arm() {
+#if defined(__aarch64__) || defined(_M_ARM64)
+    return true;
+#else
+    return false;
+#endif
+}
+Layout default_layout(Host host, bool arm) {
+    switch (host) {
+    case Host::android: case Host::ios: case Host::macos: return Layout::app;
+    case Host::linux_desktop: return arm ? Layout::app : Layout::system;
+    case Host::windows: return Layout::system;
+    }
+    return Layout::system;
+}
+Layout default_layout() { return default_layout(current_host(), host_is_arm()); }
+
 bool valid_game_name(const std::string& game) {
     if (game.empty() || game.size() > 40) return false;
     for (unsigned char c : game) if (!(std::isalnum(c) || c == '_' || c == '-')) return false;
@@ -56,6 +80,7 @@ bool valid_game_name(const std::string& game) {
 
 AppFolders resolve(const Inputs& in, std::string* error) {
     AppFolders f;
+    f.layout = in.layout;
     if (!valid_game_name(in.game)) { if (error) *error = "the game name '" + in.game + "' cannot be a folder name (letters, digits, '_' and '-', up to 40)"; return f; }
     auto env = [&](const char* name) -> std::string {
         if (in.environment) return in.environment(name);
@@ -133,6 +158,38 @@ fs::path create(const AppFolders& f) {
         if (ec || !fs::is_directory(*p, ec)) return *p;
     }
     return {};
+}
+
+fs::path obb_folder(const fs::path& user_root) {
+    // .../Android/data/<package>/files[/...] -> .../Android/obb/<package>
+    std::vector<fs::path> parts(user_root.begin(), user_root.end());
+    for (size_t i = 0; i + 2 < parts.size(); ++i) {
+        if (parts[i] == "Android" && parts[i + 1] == "data") {
+            fs::path out;
+            for (size_t k = 0; k < i; ++k) out /= parts[k];
+            return out / "Android" / "obb" / parts[i + 2];
+        }
+    }
+    return {};
+}
+
+std::vector<fs::path> obb_files(const fs::path& folder) {
+    struct Item { int rank; unsigned long version; fs::path path; };
+    std::vector<Item> items;
+    std::error_code ec;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        const bool patch = name.rfind("patch.", 0) == 0, main_file = name.rfind("main.", 0) == 0;
+        if ((!patch && !main_file) || name.size() < 4 || name.substr(name.size() - 4) != ".obb") continue;
+        const size_t start = patch ? 6 : 5, dot = name.find('.', start);
+        unsigned long version = 0;
+        try { version = std::stoul(name.substr(start, dot == std::string::npos ? std::string::npos : dot - start)); } catch (...) {}
+        items.push_back({patch ? 0 : 1, version, it->path()});
+    }
+    std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.rank != b.rank ? a.rank < b.rank : a.version > b.version; });
+    std::vector<fs::path> out;
+    for (auto& i : items) out.push_back(std::move(i.path));
+    return out;
 }
 
 }  // namespace nfsu2::platform::folders

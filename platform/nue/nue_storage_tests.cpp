@@ -5,6 +5,7 @@
 //      again), the policy picks between a loose file and a package, what has no package falls through, folders that only exist in the packages are synthesised, the
 //      cache keeps and evicts rebuilt files without breaking an open handle.
 //     nue_storage_tests
+#include "platform/app_folders.hpp"
 #include "platform/nue/nue_overlay_storage.hpp"
 #include "platform/nue/nue_pack_storage.hpp"
 #include "platform/nue/pack_convert.hpp"
@@ -626,6 +627,96 @@ void test_conversion(const fs::path& work) {
     if (!named || !absent || wrong.progress.files_failed != 2) { for (const auto& pr : wrong.problems) std::fprintf(stderr, "  problem: %s\n", pr.c_str()); std::fprintf(stderr, "  failed %u done %u skipped %u total %u\n", wrong.progress.files_failed, wrong.progress.files_done, wrong.progress.files_skipped, wrong.progress.files_total); }
     nue_assets_context_destroy(ctx);
 }
+
+// ---- 5. expansion files (a zip with the packages stored): main and patch
+
+uint32_t crc32_of(const std::vector<uint8_t>& data) {
+    static uint32_t table[256];
+    if (!table[1]) for (uint32_t i = 0; i < 256; ++i) { uint32_t c = i; for (int k = 0; k < 8; ++k) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1; table[i] = c; }
+    uint32_t c = 0xFFFFFFFFu;
+    for (uint8_t b : data) c = table[(c ^ b) & 0xFF] ^ (c >> 8);
+    return ~c;
+}
+void put16(std::vector<uint8_t>& v, uint32_t x) { v.push_back(uint8_t(x)); v.push_back(uint8_t(x >> 8)); }
+void put32le(std::vector<uint8_t>& v, uint32_t x) { for (int i = 0; i < 4; ++i) v.push_back(uint8_t(x >> (8 * i))); }
+// A zip file whose entries are stored; `compressed_name` (optional) gets an entry that claims deflate (method 8), which the reader must refuse.
+std::vector<uint8_t> make_zip(const std::vector<std::pair<std::string, std::vector<uint8_t>>>& entries, const std::string& compressed_name = {}) {
+    std::vector<uint8_t> out, central;
+    uint32_t count = 0;
+    auto add = [&](const std::string& name, const std::vector<uint8_t>& data, uint16_t method) {
+        const uint32_t offset = uint32_t(out.size()), crc = crc32_of(data);
+        put32le(out, 0x04034b50u); put16(out, 20); put16(out, 0); put16(out, method); put16(out, 0); put16(out, 0x21);
+        put32le(out, crc); put32le(out, uint32_t(data.size())); put32le(out, uint32_t(data.size())); put16(out, uint32_t(name.size())); put16(out, 5);   // 5 bytes of extra field: the data offset must skip it
+        out.insert(out.end(), name.begin(), name.end());
+        for (int i = 0; i < 5; ++i) out.push_back(0xEE);
+        out.insert(out.end(), data.begin(), data.end());
+        put32le(central, 0x02014b50u); put16(central, 20); put16(central, 20); put16(central, 0); put16(central, method); put16(central, 0); put16(central, 0x21);
+        put32le(central, crc); put32le(central, uint32_t(data.size())); put32le(central, uint32_t(data.size())); put16(central, uint32_t(name.size())); put16(central, 0); put16(central, 0);
+        put16(central, 0); put16(central, 0); put32le(central, 0); put32le(central, offset);
+        central.insert(central.end(), name.begin(), name.end());
+        ++count;
+    };
+    for (const auto& [name, data] : entries) add(name, data, 0);
+    if (!compressed_name.empty()) add(compressed_name, noise(64, 1), 8);
+    add("readme.txt", noise(10, 2), 0);   // not a package
+    const uint32_t cd_offset = uint32_t(out.size());
+    out.insert(out.end(), central.begin(), central.end());
+    put32le(out, 0x06054b50u); put16(out, 0); put16(out, 0); put16(out, count); put16(out, count); put32le(out, uint32_t(central.size())); put32le(out, cd_offset); put16(out, 0);
+    return out;
+}
+
+void test_expansion_files(const fs::path& work) {
+    nue_assets_context ctx = nullptr;
+    nue_assets_context_create(nullptr, &ctx);
+    const auto main_a = make_bun(300), patch_a = make_bun(301), main_b = make_bun(302), loose = make_bun(303);
+    const fs::path documents = work / "obb_documents", obb_dir = work / "obb";
+    write_file(documents / "GLOBAL" / "GLOBALA.BUN", loose);
+    write_file(documents / "GLOBAL" / "ONLY_LOOSE.BIN", noise(10, 3));
+    const auto pack_main_a = make_package(ctx, "GLOBALA.BUN", main_a), pack_patch_a = make_package(ctx, "GLOBALA.BUN", patch_a), pack_main_b = make_package(ctx, "TRACKS/B.BUN", main_b);
+    write_file(obb_dir / "main.1.org.nue.test.obb", make_zip({{"GLOBAL/GLOBALA.BUN.nuepack", pack_main_a}, {"TRACKS/B.BUN.nuepack", pack_main_b}}, "TRACKS/COMPRESSED.BUN.nuepack"));
+    write_file(obb_dir / "patch.2.org.nue.test.obb", make_zip({{"global/globala.bun.nuepack", pack_patch_a}}));
+    write_file(obb_dir / "notazip.obb", noise(500, 4));
+
+    // the order of the files in a folder, and the Android location from NUE's user root
+    namespace fo = nfsu2::platform::folders;
+    write_file(obb_dir / "main.10.org.nue.test.obb", make_zip({}));
+    write_file(obb_dir / "patch.3.org.nue.test.obb", make_zip({}));
+    const auto listed = fo::obb_files(obb_dir);
+    check(listed.size() == 4 && listed[0].filename() == "patch.3.org.nue.test.obb" && listed[1].filename() == "patch.2.org.nue.test.obb" && listed[2].filename() == "main.10.org.nue.test.obb" && listed[3].filename() == "main.1.org.nue.test.obb",
+          "expansion files: patch before main, the higher version first");
+    check(fo::obb_folder("/storage/emulated/0/Android/data/org.nue.recomp/files").generic_string() == "/storage/emulated/0/Android/obb/org.nue.recomp" && fo::obb_folder("/home/ana/.local/share/x").empty(), "Android/obb/<package> from the user root");
+    fs::remove(obb_dir / "main.10.org.nue.test.obb");
+    fs::remove(obb_dir / "patch.3.org.nue.test.obb");
+    fs::remove(obb_dir / "notazip.obb");
+
+    nue_backend::PackStorage* packs = nullptr;
+    auto s = app_stack(documents, {obb_dir / "patch.2.org.nue.test.obb", obb_dir / "main.1.org.nue.test.obb"}, {}, &packs);
+    check(s != nullptr && packs != nullptr, "a stack over two expansion files opens");
+    if (!s) return;
+    check(packs->stats().packages == 2, "two packages: the compressed entry and the readme are not packages");
+    check(slurp(*s, "data:GLOBAL/GLOBALA.BUN") == patch_a, "the patch's package wins over main's, and over the loose file");
+    check(slurp(*s, "data:TRACKS/B.BUN") == main_b, "a package only main has, read out of the expansion file");
+    check(slurp(*s, "data:GLOBAL/ONLY_LOOSE.BIN") == noise(10, 3), "a file with no package is the loose one");
+    StatInfo info;
+    check(s->stat("data:TRACKS/B.BUN", info) == Status::ok && info.size == main_b.size() && s->stat("data:TRACKS", info) == Status::ok && info.kind == EntryKind::directory, "stat of a packaged file and of its folder");
+    Status st;
+    slurp(*s, "data:TRACKS/COMPRESSED.BUN", &st);
+    check(st == Status::not_found, "a compressed entry is not served");
+    // a file that is not a zip, alone: an error; beside a good one: skipped
+    write_file(obb_dir / "bad.obb", noise(500, 5));
+    check(app_stack(documents, {obb_dir / "bad.obb"}, {}) == nullptr, "an expansion file that is not a zip is an error when it is the only root");
+    auto with_bad = app_stack(documents, {obb_dir / "bad.obb", obb_dir / "main.1.org.nue.test.obb"}, {});
+    check(with_bad != nullptr && slurp(*with_bad, "data:TRACKS/B.BUN") == main_b, "and is skipped beside a good one");
+    // many reads at once out of one mapping
+    nue_backend::PackStorage* packs2 = nullptr;
+    auto shared = app_stack(documents, {obb_dir / "main.1.org.nue.test.obb"}, {}, &packs2);
+    std::vector<std::thread> threads;
+    bool all_same = true;
+    for (int k = 0; k < 4; ++k) threads.emplace_back([&] { if (slurp(*shared, "data:TRACKS/B.BUN") != main_b) all_same = false; });
+    for (auto& th : threads) th.join();
+    check(all_same && packs2->stats().rebuilds == 1, "concurrent opens of a packaged file in an expansion file rebuild it once");
+    nue_assets_context_destroy(ctx);
+}
 }  // namespace
 
 int main() {
@@ -643,6 +734,7 @@ int main() {
     test_packages(work);
     test_load_order(work);
     test_conversion(work);
+    test_expansion_files(work);
     nue_shutdown();
     std::error_code ec;
     fs::remove_all(work, ec);

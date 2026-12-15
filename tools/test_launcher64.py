@@ -136,7 +136,7 @@ class Launcher64(unittest.TestCase):
 
     def test_the_apps_folders_are_made_and_the_users_copy_is_the_game_folder(self):
         app = self.tmp / "app"
-        result = run(["--verify-only", "--config", str(self.write_ini("")), "--source-dir", str(GAME), "--app-data-dir", str(app), "--log-dir", str(self.logs)], cwd=self.tmp)
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--layout", "app", "--source-dir", str(GAME), "--app-data-dir", str(app), "--log-dir", str(self.logs)], cwd=self.tmp)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for folder in ("saves", "mods", "packs/main", "packs/patch"):
             self.assertTrue((app / folder).is_dir(), folder)
@@ -145,6 +145,26 @@ class Launcher64(unittest.TestCase):
         self.assertIn("game directory:", log)
         self.assertIn("asset mods folder:", log)
         self.assertEqual(sorted(p.name for p in GAME.iterdir() if p.name in ("saves", "mods", "packs")), [], "nothing is made in the user's copy")
+
+    def test_the_system_layout_makes_no_app_folders(self):
+        # Windows and Linux x86_64: the usual folders, none of the NUE Recomp tree (the default of this build, or --layout system anywhere)
+        app = self.tmp / "app"
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--layout", "system", "--app-data-dir", str(app), "--source-dir", str(self.tmp / "docs"), "--game-dir", str(GAME),
+                      "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("folders: system", self.log())
+        self.assertFalse(app.exists(), "no tree is made")
+        self.assertEqual(run(["--layout", "both"]).returncode, 2)
+
+    def test_expansion_files_are_looked_for_in_obb_dir(self):
+        obb = self.tmp / "obb"
+        obb.mkdir()
+        (obb / "main.1.org.nue.test.obb").write_bytes(b"not a zip")
+        (obb / "patch.2.org.nue.test.obb").write_bytes(b"not a zip")
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--layout", "app", "--app-data-dir", str(self.tmp / "app"), "--source-dir", str(GAME), "--obb-dir", str(obb),
+                      "--log-dir", str(self.logs)])
+        self.assertIn("expansion files in", self.log())
+        self.assertIn("1 patch, 1 main", self.log())
 
     def test_conversion_options_are_validated(self):
         self.assertEqual(run(["--convert-assets", "maybe"]).returncode, 2)

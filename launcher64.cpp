@@ -104,6 +104,8 @@ const char* usage_text =
     "  --vsync              fuerza la sincronizacion vertical (sin desgarro de imagen); sin ella se sigue la opcion VSync del juego ([launcher] vsync)\n"
     "  --power performance|sustained|off  pide al sistema rendimiento (por defecto), rendimiento estable (sesiones largas) o nada ([launcher] power)\n"
     "  --frame-wait sleep|spin            la espera de fin de fotograma duerme (por defecto) o gira como el juego original ([launcher] frame_wait)\n"
+    "  --layout auto|system|app  carpetas: system = las habituales del sistema (Windows y Linux x86_64 por defecto: carpeta del juego de siempre, sin conversion); app = <datos de la app>/<juego>/saves|mods|packs + Documentos/NUE Recomp/<juego> con conversion en el primer arranque (Android, iOS, macOS y Linux ARM por defecto)\n"
+    "  --obb-dir DIR        carpeta con main.<version>.<paquete>.obb y patch.*.obb (tools/make_obb.py); en Android se busca sola en Android/obb/<paquete>\n"
     "  --app-data-dir DIR   carpeta de datos de la app (contiene saves/, mods/ y packs/); por defecto la del sistema: %LOCALAPPDATA%\\NUE Recomp\\<juego>, ~/.local/share/NUE Recomp/<juego>...\n"
     "  --source-dir DIR     copia de los archivos del juego de PC (por defecto Documentos/NUE Recomp/<juego>); nunca se modifica ni se borra\n"
     "  --convert-assets auto|on|off   convierte esa copia a paquetes .nuepack para la GPU en el primer arranque: auto (por defecto: solo si la GPU no muestrea BC), on, off\n"
@@ -118,7 +120,9 @@ struct Config {
     unsigned log_max_kb = 1024, log_keep = 3;
     uint64_t max_instructions = 0;   // 0: unlimited
     fs::path pack_dir;                  // .nuepack packages made from the game folder (empty: none)
-    bool pack_first = true;             // a package wins over a loose file (the OBB way: packs/ before the unconverted copy); --pack-policy loose to swap
+    int pack_policy = -1;               // --pack-policy: 1 = a package wins over a loose file, 0 = the loose file wins, -1 = by layout (app: packages first, the OBB way; system: loose first)
+    std::string layout = "auto";        // --layout: auto (by the compile target), system or app (platform/app_folders.hpp)
+    fs::path obb_dir;                   // --obb-dir: a folder of main.<version>.<package>.obb / patch.*.obb (Android: Android/obb/<package>, found by itself)
     std::string game_id = "nfsu2";      // [launcher] game_id: names the game's folders (<app data>/NUE Recomp/<game_id>)
     fs::path app_data_dir, source_dir;  // --app-data-dir, --source-dir (empty: the host's folders, platform/app_folders.hpp)
     std::string convert_packs = "auto"; // --convert-assets: auto | on | off
@@ -161,6 +165,11 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
     else if (key == "log_keep") config.log_keep = unsigned(number(20));
     else if (key == "max_instructions") config.max_instructions = number(~0ull);
     else if (key == "trace") config.trace = parse_bool(value, true);
+    else if (key == "layout") {
+        if (value != "auto" && value != "system" && value != "app") throw std::runtime_error(origin + ": layout must be auto, system or app");
+        config.layout = value;
+    }
+    else if (key == "obb_dir") config.obb_dir = value.empty() ? fs::path() : path_value();
     else if (key == "game_id") {
         if (!nfsu2::platform::folders::valid_game_name(value)) throw std::runtime_error(origin + ": game_id may hold letters, digits, - and _ only");
         config.game_id = value;
@@ -176,7 +185,7 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
     else if (key == "pack_dir") config.pack_dir = value.empty() ? fs::path() : path_value();
     else if (key == "pack_policy") {
         if (value != "loose" && value != "pack") throw std::runtime_error(origin + ": pack_policy must be loose or pack");
-        config.pack_first = value == "pack";
+        config.pack_policy = value == "pack" ? 1 : 0;
     }
     else if (key == "pack_cache_mb") config.pack_cache_mb = unsigned(number(1u << 20));
     else if (key == "file_backend") {
@@ -247,6 +256,8 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--game-dir") overrides["game_dir"] = value();
         else if (arg == "--log-dir") overrides["log_dir"] = value();
         else if (arg == "--pack-dir") overrides["pack_dir"] = value();
+        else if (arg == "--layout") overrides["layout"] = value();
+        else if (arg == "--obb-dir") overrides["obb_dir"] = value();
         else if (arg == "--app-data-dir") overrides["app_data_dir"] = value();
         else if (arg == "--source-dir") overrides["source_dir"] = value();
         else if (arg == "--convert-assets") overrides["convert_packs"] = value();
@@ -336,12 +347,18 @@ launcher_log::Log logger;
 // The app's folders of this run (platform/app_folders.hpp, docs/APP_FOLDERS.md): where the packages, the asset mods and the user's own copy of the PC files are.
 struct AppLayout {
     nfsu2::platform::folders::AppFolders folders;
-    std::vector<fs::path> pack_roots;        // highest priority first: --pack-dir, packs/patch, packs/main (the folders that exist)
+    bool enabled = false;                    // the app layout (Layout::app); false = the system's usual folders, none of this is made or read
+    std::vector<fs::path> pack_roots;        // highest priority first: --pack-dir, packs/patch, patch OBB, packs/main, main OBB (a folder, or an .obb file)
 };
 AppLayout g_layout;
 
+// A package wins over a loose file by default only in the app layout (the OBB way: the packages before the user's unconverted copy); in the system layout a developer's
+// --pack-dir fills in what the game folder lacks, as before. --pack-policy decides either way.
+bool effective_pack_first(const Config& config) { return config.pack_policy < 0 ? g_layout.enabled : config.pack_policy == 1; }
+
 bool has_packages(const fs::path& root) {
     std::error_code ec;
+    if (fs::is_regular_file(root, ec)) return true;   // an expansion file
     for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
         if (it->is_regular_file(ec) && it->path().extension() == ".nuepack") return true;
     return false;
@@ -355,7 +372,15 @@ bool any_data_folder(const fs::path& folder, const char* name) {
 
 void resolve_layout(const Config& config) {
     namespace fo = nfsu2::platform::folders;
+    fo::Layout layout = fo::default_layout();
+    if (config.layout != "auto") fo::parse_layout(config.layout, layout);
+    g_layout = AppLayout{};
+    if (!config.pack_dir.empty()) g_layout.pack_roots.push_back(config.pack_dir);
+    logger.info(std::string("folders: ") + fo::layout_name(layout) + (config.layout == "auto" ? " (the default of this build)" : " (--layout)") +
+                (layout == fo::Layout::system ? ": the game folder and the system's usual places, no NUE Recomp tree, no conversion" : ""));
+    if (layout == fo::Layout::system) return;
     fo::Inputs in;
+    in.layout = layout;
     in.game = config.game_id;
     in.app_data_override = config.app_data_dir;
     in.documents_override = config.source_dir;
@@ -366,15 +391,27 @@ void resolve_layout(const Config& config) {
     if (nue_vfs_has_root("documents") && nue_vfs_get_root_path("documents", buffer, sizeof buffer, &size) == NUE_OK && size) in.nue_documents_root = utf8_path(std::string(buffer, strnlen(buffer, sizeof buffer)));
     std::string error;
     g_layout.folders = fo::resolve(in, &error);
-    g_layout.pack_roots.clear();
-    std::error_code ec;
-    if (!config.pack_dir.empty()) g_layout.pack_roots.push_back(config.pack_dir);
     if (!g_layout.folders.valid()) { logger.info("app folders: " + error); return; }
+    g_layout.enabled = true;
     const fs::path bad = fo::create(g_layout.folders);
     if (!bad.empty()) logger.info("app folders: cannot make " + bad.string());
     logger.info(std::string("app folders (") + fo::origin_name(g_layout.folders.app_data_origin) + "): " + g_layout.folders.app_data.string() + " (saves, mods, packs/main, packs/patch)");
     logger.info("user's copy of the PC game: " + (g_layout.folders.documents.empty() ? std::string("(none known)") : g_layout.folders.documents.string()));
-    for (const fs::path& r : {g_layout.folders.packs_patch, g_layout.folders.packs_main}) if (fs::is_directory(r, ec)) g_layout.pack_roots.push_back(r);
+    // OBB expansion files (Android: Android/obb/<package>; anywhere with --obb-dir): patch before main, each after the loose folder of its kind
+    fs::path obb_folder = config.obb_dir;
+    if (obb_folder.empty() && layout == fo::Layout::app && fo::current_host() == fo::Host::android) obb_folder = fo::obb_folder(in.nue_user_root);
+    std::vector<fs::path> patch_obb, main_obb;
+    std::error_code ec;
+    for (const fs::path& folder : {obb_folder, g_layout.folders.packs}) {   // Android/obb/<package> (or --obb-dir), and the app's own packs/
+        if (folder.empty() || !fs::is_directory(folder, ec)) continue;
+        const size_t before = patch_obb.size() + main_obb.size();
+        for (const fs::path& f : fo::obb_files(folder)) (f.filename().string().rfind("patch.", 0) == 0 ? patch_obb : main_obb).push_back(f);
+        if (patch_obb.size() + main_obb.size() != before) logger.info("expansion files in " + folder.string() + ": " + std::to_string(patch_obb.size()) + " patch, " + std::to_string(main_obb.size()) + " main (so far)");
+    }
+    if (fs::is_directory(g_layout.folders.packs_patch, ec)) g_layout.pack_roots.push_back(g_layout.folders.packs_patch);
+    for (const auto& f : patch_obb) g_layout.pack_roots.push_back(f);
+    if (fs::is_directory(g_layout.folders.packs_main, ec)) g_layout.pack_roots.push_back(g_layout.folders.packs_main);
+    for (const auto& f : main_obb) g_layout.pack_roots.push_back(f);
 }
 
 // The folder of the game's files: --game-dir; or where the program is, the working directory, the user's copy of the PC game; or, with packages that hold the data folders, any
@@ -416,7 +453,7 @@ std::string describe(const Config& config) {
          << ", vsync " << (config.vsync ? "on" : "game") << ", power " << config.power << ", frame wait " << (config.frame_wait_sleep ? "sleep" : "spin") << ", hud " << config.touch.hud
          << ", full map " << (config.detail.full_map ? "on" : "off")
          << ", game files through " << (config.nue_files ? "NUE's file system" : "std::filesystem");
-    if (!config.pack_dir.empty()) text << ", packages " << config.pack_dir.string() << " (" << (config.pack_first ? "package first" : "loose file first") << ", cache " << config.pack_cache_mb << " MB)";
+    if (!config.pack_dir.empty()) text << ", packages " << config.pack_dir.string() << " (" << (effective_pack_first(config) ? "package first" : "loose file first") << ", cache " << config.pack_cache_mb << " MB)";
     return text.str();
 }
 
@@ -428,16 +465,16 @@ std::unique_ptr<nfsu2::platform::Storage> make_game_files(const Config& config) 
     nb::PackOptions o;
     if (!config.pack_dir.empty() && !fs::is_directory(config.pack_dir)) throw std::runtime_error("the package folder " + config.pack_dir.string() + " cannot be used: it is not a folder");
     for (const fs::path& root : g_layout.pack_roots) {
-        if (!fs::is_directory(root)) continue;
+        if (!fs::is_directory(root) && !fs::is_regular_file(root)) continue;
         if (root == config.pack_dir || has_packages(root)) { const auto t = root.generic_u8string(); o.package_roots.emplace_back(t.begin(), t.end()); }
     }
     if (!o.package_roots.empty()) {
-        o.policy = config.pack_first ? nb::PackPolicy::pack_first : nb::PackPolicy::loose_first;
+        o.policy = effective_pack_first(config) ? nb::PackPolicy::pack_first : nb::PackPolicy::loose_first;
         o.cache_bytes = uint64_t(config.pack_cache_mb) << 20;
         std::string error;
         auto packs = nb::make_pack_storage(std::move(storage), o, &error);
         if (!packs) throw std::runtime_error("the package folders cannot be used: " + error);
-        logger.info("packages: " + std::to_string(packs->stats().packages) + " in " + std::to_string(o.package_roots.size()) + " folder(s), " + (config.pack_first ? "ahead of" : "behind") + " the loose files");
+        logger.info("packages: " + std::to_string(packs->stats().packages) + " in " + std::to_string(o.package_roots.size()) + " folder(s), " + (effective_pack_first(config) ? "ahead of" : "behind") + " the loose files");
         storage = std::move(packs);
     }
     std::error_code ec;

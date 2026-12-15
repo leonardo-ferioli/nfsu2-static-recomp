@@ -7,6 +7,7 @@
 //   nue_pack_real_tests <game dir> <package dir> --all              every file that has a package (about 750 files, minutes) except the biggest ones
 //   nue_pack_real_tests <game dir> <package dir> --all --big        also the 100 MB+ track streaming files
 //   ... --strict                                                    a package NUE cannot rebuild (47 of 768 today) is a failure instead of a note
+//   ... --obb FILE                                                  read the packages out of an expansion file made by tools/make_obb.py instead of the folder
 //   nue_pack_real_tests <game dir> <package dir> --measure REL      one file in this process only, for its time and memory: REL = "TRACKS/STREAML4RD.BUN"
 // Without a game folder or a package folder it says so and passes.
 #include "platform/nue/game_manifest.hpp"
@@ -157,7 +158,7 @@ int main(int argc, char** argv) {
     std::error_code ec;
     if (!fs::is_directory(game / "GLOBAL", ec) || !fs::is_directory(package_dir / "GLOBAL", ec)) { std::puts("nue_pack_real_tests: skipped (no game folder or no packages)"); return 0; }
     bool all = false, big = false, strict = false;
-    std::string measure, convert_to, only, variants_text = "astc";
+    std::string measure, convert_to, obb, only, variants_text = "astc";
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--all") all = true;
@@ -166,6 +167,7 @@ int main(int argc, char** argv) {
         else if (a == "--measure" && i + 1 < argc) measure = argv[++i];
         else if (a == "--convert-to" && i + 1 < argc) convert_to = argv[++i];
         else if (a == "--only" && i + 1 < argc) only = argv[++i];
+        else if (a == "--obb" && i + 1 < argc) obb = argv[++i];
         else if (a == "--variants" && i + 1 < argc) variants_text = argv[++i];
     }
     nue_init_desc init;
@@ -189,7 +191,7 @@ int main(int argc, char** argv) {
         m.native_path = game.string();
         if (inner->mount(m) != Status::ok) { std::fprintf(stderr, "cannot mount %s\n", game.string().c_str()); return 1; }
         nue_backend::PackOptions o;
-        o.package_root = package_dir.string();
+        o.package_root = obb.empty() ? package_dir.string() : obb;   // --obb FILE: the packages are read out of that expansion file (tools/make_obb.py)
         o.policy = nue_backend::PackPolicy::pack_first;
         o.cache_bytes = 0;      // every file is rebuilt: the numbers are the cost of a rebuild
         auto packs = nue_backend::make_pack_storage(std::move(inner), o, &error);
