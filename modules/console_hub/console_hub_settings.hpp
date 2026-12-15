@@ -5,7 +5,8 @@
 //   profile=ps2          ; pc, ps2 or xbox; the one the game starts with, changeable while it runs
 //   glyphs=auto          ; auto (follow the pad that is connected), pc, playstation, xbox
 //   language=Spanish     ; a file of LANGUAGES, without .bin; empty means the game's own choice
-//   assets=assets console ; where the art extracted from the discs lives, relative to the game folder if not absolute
+//   folder=console hubs  ; where the "playstation" and "xbox" front ends are (tools/console_frontend_port.py builds them); a relative
+//                        ; path is looked for next to the launcher, then next to the game
 //   switch_key=F9        ; cycles pc -> ps2 -> xbox while the game runs; empty for none
 //
 // A value that is not understood is reported and the default kept, rather than the launcher refusing to start: a typo in an ini should not stop
@@ -27,7 +28,7 @@ struct ConsoleHubSettings {
     ConsolePlatform profile = ConsolePlatform::pc;
     GlyphSetting glyphs = GlyphSetting::automatic;
     std::string language;                      // empty: leave the game's own choice alone
-    std::string assets = "assets console";     // where the art from the discs was extracted to
+    std::string folder = "console hubs";       // holds "playstation" and "xbox", the front ends built from the discs
     std::string switch_key = "F9";             // empty: no key cycles the profile
 };
 

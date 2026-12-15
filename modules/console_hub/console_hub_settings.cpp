@@ -53,7 +53,7 @@ bool apply_setting(ConsoleHubSettings& settings, std::string_view key, std::stri
         return false;
     }
     if (equal_ignoring_case(name, "language")) { settings.language.assign(text); return true; }
-    if (equal_ignoring_case(name, "assets")) { settings.assets.assign(text); return true; }
+    if (equal_ignoring_case(name, "folder")) { settings.folder.assign(text); return true; }
     if (equal_ignoring_case(name, "switch_key")) { settings.switch_key.assign(text); return true; }
 
     complaint = "clave desconocida: " + std::string(name);

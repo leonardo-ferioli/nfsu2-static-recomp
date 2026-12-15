@@ -23,6 +23,7 @@
 #include "mods_detail.hpp"
 #include "mods_pacing.hpp"
 #include "touch_hud.hpp"          // the touch HUD module (modules/touch_hud)
+#include "console_hub_folders.hpp"   // the console hub module (modules/console_hub): the PlayStation / Xbox front end
 #include "platform/nue/nue_platform.hpp"
 #include "platform/services.hpp"
 #include "platform/audio/dsound_install.hpp"
@@ -82,6 +83,7 @@ const char* usage_text =
     "  --windowed           abre el juego en una ventana con borde (1280x720 salvo que se indique otra con --width/--height)\n"
     "  --hud auto|classic|touch          HUD de carrera: auto = clasico con teclado o mando conectado, tactil sin ninguno\n"
     "  --touch-assets CARPETA            imagenes de los controles tactiles (arrows/, pedals/...; por defecto touch junto al programa)\n"
+    "  --console-hub pc|ps2|xbox         menus y HUD de carrera de PlayStation 2 o Xbox, de la carpeta [console_hub] folder (console hubs)\n"
     "  --hud-lab            laboratorio de HUD: edita el HUD de carrera en vivo con comandos de texto (modules/touch_hud/tools/hudlab.py); ver modules/touch_hud/HUD_LAB.md\n"
     "  --hud-lab-dir CARPETA  carpeta del laboratorio (disposiciones .ini, cmd.txt/reply.txt, capturas; por defecto hud_lab)\n"
     "  --hud-lab-layout NOMBRE disposicion que se carga al empezar (por defecto: original = el HUD del juego tal cual)\n"
@@ -115,6 +117,7 @@ struct Config {
     WidescreenSettings widescreen;
     DetailSettings detail;
     nfsu2::touchhud::TouchHudSettings touch;                          // [touch], --hud, --touch-assets, --hud-lab* (the touch HUD module)
+    nfsu2::consolehub::ConsoleHubSettings console_hub;                // [console_hub], --console-hub (the console hub module)
     std::vector<std::string> notes;   // [launcher] keys of the 32-bit launcher that this one does not use (written to the log)
 };
 
@@ -169,6 +172,11 @@ void load_ini(const fs::path& file, Config& config, bool explicit_file) {
         if (line.section == "detail") { apply_detail_setting(config.detail, line.key, line.value, line.origin); return; }
         if (line.section == "speed") { config.notes.push_back(line.origin + ": [speed] is a section of the 32-bit launcher; not used here"); return; }
         if (line.section == "touch") { nfsu2::touchhud::apply_touch_setting(config.touch, line.key, line.value, line.origin); return; }
+        if (line.section == "console_hub") {
+            std::string complaint;
+            if (!nfsu2::consolehub::apply_setting(config.console_hub, line.key, value_before_comment(line.value), complaint)) config.notes.push_back(line.origin + ": " + complaint);
+            return;
+        }
         if (!line.section.empty() && line.section != "launcher") return;   // other sections belong to future components
         apply_setting(config, line.key, line.value, line.base, line.origin);
     });
@@ -185,6 +193,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
     fs::path ini_override;
     std::map<std::string, std::string> overrides;
     std::vector<std::pair<std::string, std::string>> widescreen_overrides, detail_overrides, touch_overrides;
+    std::string console_hub_profile;
     bool windowed_requested = false, given_size = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -222,6 +231,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--hud-lab") config.touch.lab = true;
         else if (arg == "--hud-lab-dir") config.touch.lab_dir = value();
         else if (arg == "--hud-lab-layout") config.touch.lab_layout = value();
+        else if (arg == "--console-hub") console_hub_profile = value();
         else throw std::runtime_error("opcion desconocida: " + arg);
     }
     if (windowed_requested) {
@@ -239,6 +249,11 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
     for (const auto& [key, value] : widescreen_overrides) apply_widescreen_setting(config.widescreen, "widescreen", key, value, "command line");
     for (const auto& [key, value] : detail_overrides) apply_detail_setting(config.detail, key, value, "command line");
     for (const auto& [key, value] : touch_overrides) nfsu2::touchhud::apply_touch_setting(config.touch, key, value, "command line");
+    if (!console_hub_profile.empty()) {   // --console-hub pc|ps2|xbox: on, with that front end
+        std::string complaint;
+        if (!nfsu2::consolehub::apply_setting(config.console_hub, "profile", console_hub_profile, complaint)) throw std::runtime_error("--console-hub: " + complaint);
+        config.console_hub.enabled = true;
+    }
     return config;
 }
 
@@ -588,6 +603,10 @@ int run(int argc, char** argv) {
             nue_power_set_timer_resolution(wanted);
         };
         options.d3d9_overlay = touch_hud->overlay();   // the touch controls over the game
+        // The console hub module: the PlayStation or Xbox front end mounted in front of the game's folder, or nothing.
+        const auto console_front_end = nfsu2::consolehub::choose_front_end(config.console_hub, program_dir, game);
+        logger.info("console hub: " + console_front_end.reason);
+        if (!console_front_end.folder.empty()) options.data_overlays.push_back(saves::utf8(console_front_end.folder));
         if (saves_ready) options.app_data_path = saves::utf8(saves_at.app_data);   // SHGetFolderPathA(CSIDL_LOCAL_APPDATA): the guest's drive U:
         if (fs::exists(registry_file)) options.registry_text = read_file(registry_file);
         const std::string registry_before = options.registry_text;   // the saved resolution, if this run forces another (keep_saved_resolution)
