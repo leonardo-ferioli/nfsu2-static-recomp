@@ -10,10 +10,14 @@ struct TouchHudSettings {
     std::string hud = "auto";                 // [touch] hud / --hud: auto, classic or touch
     std::filesystem::path assets;             // [touch] assets / --touch-assets (made absolute); empty: "touch" next to the program
     bool lab = false;                         // --hud-lab
+    // [touch] hud_layout: a HUD lab layout (NAME.ini in the touch assets folder: the game's HUD pieces moved, e.g. tactil_v1) applied while
+    // playing, without the lab's tools. It also tells the touch controls when the game's HUD is on screen (after a race's intro). Every
+    // platform, Android included.
+    std::string hud_layout;
     std::string lab_dir = "hud_lab", lab_layout;   // --hud-lab-dir, --hud-lab-layout
 };
 
-// One [touch] key (or its command-line form): hud, assets. The value may carry a ; comment after it, as in the mods' files. Throws
+// One [touch] key (or its command-line form): hud, assets, hud_layout. The value may carry a ; comment after it, as in the mods' files. Throws
 // std::runtime_error with `origin` ("file:line" or "command line") on an unknown key or a bad value.
 void apply_touch_setting(TouchHudSettings& settings, const std::string& key, const std::string& value, const std::string& origin);
 

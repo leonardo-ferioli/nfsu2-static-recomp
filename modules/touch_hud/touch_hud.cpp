@@ -24,9 +24,7 @@
 #include "main_menu_bar.hpp"
 #include "tap_click.hpp"
 #include "touch_overlay.hpp"
-#ifndef __ANDROID__
 #include "hud_lab_glue.hpp"
-#endif
 
 namespace nfsu2raw::mods {
 bool fe_in_race();                 // mods_frontend.cpp: a race or free roam is on screen (the race HUD is drawn)
@@ -341,6 +339,7 @@ struct TouchHud::Impl {
     // Drag: its needle panel (cea0) came with the race; the controls stay until the race is left or paused (the needle, once it moves, is
     // drawn under other keys).
     std::atomic<bool> drag_hud_seen{false};
+    fs::path assets_dir;                       // the touch assets folder ([touch] hud_layout's layout is there too)
     PadSink pad_sink;
     PadOutput last_output;
 
@@ -474,6 +473,7 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
     // The touch controls over the game: the user's images, drawn while the HUD is touch and a race or free roam is on screen; the layout from
     // touch_layout.ini in the assets folder (modules/touch_hud/tools/touch_hud_editor.html, the lab's touch commands), else the built-in one.
     const fs::path assets = settings.assets.empty() ? program_dir / "touch" : settings.assets;
+    m.assets_dir = assets;
     const fs::path layout_file = assets / "touch_layout.ini";
     std::vector<hud::TouchElement> elements = hud::movement_touch_elements();
     if (std::error_code ec; fs::exists(layout_file, ec)) {
@@ -490,7 +490,6 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
             m.drag_hud_seen = false;                       // paused, or out of the race: a restarted race waits for its needle again
             return false;
         }
-#ifndef __ANDROID__
         if (hudlab::hud_lab_scene_busy()) return false;   // the lab's "scene" frames show the game alone
         // The race intro, the talking before a race: the game hides its own HUD, and the player cannot drive yet. While the lab runs it sees
         // the game's HUD pieces, so the controls show only with them. (Without the lab nothing tells; the controls show with the race.)
@@ -503,7 +502,6 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
         const bool drawn = race == RaceHud::drag ? m.drag_hud_seen.load()   // `known` set just above
                                                  : hudlab::hud_lab_game_hud_drawn(known);
         if (known && !drawn) return false;
-#endif
         return true;
     }, m.say);
     m.overlay->watch_layout(layout_file);   // edits to touch_layout.ini and to the art show at once
@@ -567,9 +565,7 @@ void TouchHud::set_pad_sink(PadSink sink) {
 }
 
 uint32_t TouchHud::gfx_flags() const {
-#ifndef __ANDROID__
-    if (impl_->settings.lab) return NUE_GFX_CAPTURE;   // the lab's screenshots (the next presented frame)
-#endif
+    if (impl_->settings.lab) return NUE_GFX_CAPTURE;   // the lab's screenshots (the next presented frame); not while only playing a layout
     return 0;
 }
 
@@ -585,18 +581,20 @@ TouchHud::Overlay TouchHud::overlay() {
 }
 
 std::string TouchHud::install(nue_gfx gfx) {
-#ifndef __ANDROID__
     const TouchHudSettings& s = impl_->settings;
-    if (!s.lab) return "HUD lab: off";
+    if (!s.lab && !s.hud_layout.empty()) {
+        // [touch] hud_layout: the layout from the touch assets folder, applied while playing (the lab's tools are there but nobody calls them).
+        const std::string folder = reinterpret_cast<const char*>(impl_->assets_dir.u8string().c_str());
+        const std::string error = hudlab::install_hud_lab(folder, s.hud_layout, gfx);
+        if (!error.empty()) return "HUD layout " + s.hud_layout + ": not applied: " + error;
+        return "HUD layout: " + s.hud_layout + " from " + impl_->assets_dir.string() + " (the game's HUD moved for touch; the touch controls wait for it)";
+    }
+    if (!s.lab) return "HUD lab: off (no [touch] hud_layout: the game's HUD as it is, the touch controls show with the race)";
     // Before the widescreen layer: it installs the interface hooks the lab rides on. The game is not changed otherwise.
     const std::string error = hudlab::install_hud_lab(s.lab_dir, s.lab_layout, gfx);
     if (!error.empty()) return "HUD lab: not started: " + error;
     return "HUD lab: on, folder " + fs::absolute(fs::path(std::u8string(s.lab_dir.begin(), s.lab_dir.end()))).string() + ", layout " +
            (s.lab_layout.empty() ? "original" : s.lab_layout) + " (it edits the touch HUD: its changes show only while the HUD is touch, --hud touch on a PC)";
-#else
-    (void)gfx;
-    return "HUD lab: not on Android";
-#endif
 }
 
 }  // namespace nfsu2::touchhud

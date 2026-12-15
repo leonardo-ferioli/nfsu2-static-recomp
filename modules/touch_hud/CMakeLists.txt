@@ -16,11 +16,9 @@ foreach(test hud_mode touch_layout hud_lab race_hud touch_settings touch_control
     add_test(NAME ${test} COMMAND ${test}_tests)
 endforeach()
 
-# The part that runs with the game: the overlay on NUE's Direct3D 9 layer, the lab's glue (not on Android) and the launcher's entry point.
-set(TOUCH_HUD_SOURCES touch_hud.cpp touch_overlay.cpp game_trace.cpp)
-if(NOT ANDROID)
-    list(APPEND TOUCH_HUD_SOURCES hud_lab_glue.cpp)
-endif()
+# The part that runs with the game: the overlay on NUE's Direct3D 9 layer, the lab's glue (every platform: [touch] hud_layout uses it while
+# playing, Android included) and the launcher's entry point.
+set(TOUCH_HUD_SOURCES touch_hud.cpp touch_overlay.cpp game_trace.cpp hud_lab_glue.cpp)
 add_library(nfsu2_touch_hud STATIC ${TOUCH_HUD_SOURCES})
 set_property(TARGET nfsu2_touch_hud PROPERTY INCLUDE_DIRECTORIES "")
 target_include_directories(nfsu2_touch_hud PUBLIC ${TOUCH_HUD_INCLUDES})
