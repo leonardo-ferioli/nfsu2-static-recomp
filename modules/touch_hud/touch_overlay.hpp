@@ -30,6 +30,12 @@ public:
     // makes their textures again. A layout that does not parse is reported and the controls on screen stay as they were.
     void watch_layout(std::filesystem::path layout_file);
 
+    // The touch side (touch_controls.hpp). Set before the first frame; all three are called on the render thread, from draw().
+    using Pressed = std::function<bool(size_t element)>;                                                  // draw that element's pressed picture
+    using LayoutSeen = std::function<void(const std::vector<TouchElement>& elements, uint32_t width, uint32_t height)>;   // the controls as drawn
+    using Shown = std::function<void(bool shown)>;                                                        // the controls appeared / went away
+    void set_touch_side(Pressed pressed, LayoutSeen layout_seen, Shown shown);
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

@@ -172,7 +172,8 @@ struct TouchOverlay::Impl {
     Visible visible;
     Log log;
 
-    struct Loaded { Image image; bool ok = false; d9::TextureId texture; };
+    // The rest picture and, when there is one (the name with _rest. -> _pressed.), the pressed picture.
+    struct Loaded { Image image; bool ok = false; d9::TextureId texture; Image pressed_image; bool pressed_ok = false; d9::TextureId pressed_texture; };
     std::vector<Loaded> loaded;          // one per element
     bool images_read = false;
     d9::Device* device = nullptr;        // the device the textures belong to
@@ -182,6 +183,13 @@ struct TouchOverlay::Impl {
     fs::file_time_type layout_stamp{};
     std::vector<fs::file_time_type> image_stamps;   // one per element, when its image was read
     uint32_t frames_since_check = 0;
+
+    // The touch side.
+    Pressed pressed;
+    LayoutSeen layout_seen;
+    Shown shown;
+    bool was_shown = false, layout_dirty = true;
+    uint32_t seen_width = 0, seen_height = 0;
 
     static fs::file_time_type stamp_of(const fs::path& p) {
         std::error_code ec;
@@ -195,8 +203,10 @@ struct TouchOverlay::Impl {
     }
     void drop_textures(d9::Device& d) {
         if (device == &d)
-            for (Loaded& l : loaded)
+            for (Loaded& l : loaded) {
                 if (l.texture) d.destroy(l.texture);
+                if (l.pressed_texture) d.destroy(l.pressed_texture);
+            }
         loaded.clear();
         images_read = false;
         device = nullptr;
@@ -217,6 +227,7 @@ struct TouchOverlay::Impl {
                 bool same_images = fresh.size() == elements.size();
                 for (size_t i = 0; same_images && i < fresh.size(); ++i) same_images = fresh[i].image == elements[i].image;
                 elements = std::move(fresh);
+                layout_dirty = true;
                 reload_images = !same_images;
                 if (log) log("touch HUD: " + layout_file.string() + " changed: " + std::to_string(elements.size()) + " controls");
             } else if (log) {
@@ -242,6 +253,11 @@ struct TouchOverlay::Impl {
             const bool read = !name.empty() && name[0] == '@' ? draw_builtin(name, loaded[i].image, error) : load_png(find_image(name), loaded[i].image, error);
             if (read) { loaded[i].ok = true; ++ok; }
             else if (log) log("touch HUD: " + error);
+            if (const size_t at = name.rfind("_rest."); read && at != std::string::npos && name[0] != '@') {
+                const std::string pressed_name = name.substr(0, at) + "_pressed." + name.substr(at + 6);
+                std::string unused;
+                if (const fs::path p = find_image(pressed_name); fs::exists(p) && load_png(p, loaded[i].pressed_image, unused)) loaded[i].pressed_ok = true;
+            }
         }
         if (log) log("touch HUD: " + std::to_string(ok) + " of " + std::to_string(elements.size()) + " images read from " + assets.string());
         remember_image_stamps();
@@ -259,8 +275,7 @@ struct TouchOverlay::Impl {
         return direct;
     }
 
-    bool upload(d9::Device& d, Loaded& l) {
-        const Image& img = l.image;
+    bool upload(d9::Device& d, const Image& img, d9::TextureId& texture) {
         const auto made = d.create_texture(img.width, img.height, uint32_t(img.levels.size()), 0, kFmtA8R8G8B8, kPoolManaged);
         if (!made) return false;
         uint32_t lw = img.width, lh = img.height;
@@ -272,7 +287,7 @@ struct TouchOverlay::Impl {
             lw = std::max(1u, lw / 2);
             lh = std::max(1u, lh / 2);
         }
-        l.texture = made.value;
+        texture = made.value;
         return true;
     }
 
@@ -284,15 +299,28 @@ struct TouchOverlay::Impl {
         int ok = 0;
         for (Loaded& l : loaded) {
             l.texture = {};
-            if (l.ok && upload(d, l)) ++ok;
+            l.pressed_texture = {};
+            if (l.ok && upload(d, l.image, l.texture)) ++ok;
+            if (l.pressed_ok) upload(d, l.pressed_image, l.pressed_texture);
         }
         if (log) log("touch HUD: " + std::to_string(ok) + " textures made on the game's device");
     }
 
     void draw(d9::Device& d, uint32_t width, uint32_t height) {
-        if (!visible || !visible() || width == 0 || height == 0) return;
+        const bool now_shown = visible && visible() && width != 0 && height != 0;
+        if (now_shown != was_shown) {
+            was_shown = now_shown;
+            if (shown) shown(now_shown);
+        }
+        if (!now_shown) return;
         check_for_edits(d);
         prepare(d);
+        if (layout_seen && (layout_dirty || width != seen_width || height != seen_height)) {
+            layout_dirty = false;
+            seen_width = width;
+            seen_height = height;
+            layout_seen(elements, width, height);
+        }
         // Fixed-function textured quads with premultiplied alpha, no depth, no culling.
         const std::array<std::pair<uint32_t, uint32_t>, 15> states = {{{7, 0}, {14, 0}, {15, 0}, {19, 2}, {20, 6}, {22, 1}, {27, 1}, {28, 0}, {52, 0},
                                                                         {137, 0}, {168, 0xF}, {171, 1}, {174, 0}, {194, 0}, {206, 0}}};
@@ -318,7 +346,8 @@ struct TouchOverlay::Impl {
             if (a == 0) continue;
             const Vertex quad[4] = {{x0, y0, 0, 1, color, 0, 0}, {x1, y0, 0, 1, color, 1, 0},
                                     {x0, y1, 0, 1, color, 0, 1}, {x1, y1, 0, 1, color, 1, 1}};
-            d.set_texture(0, loaded[i].texture);
+            const bool down = pressed && loaded[i].pressed_texture && pressed(i);
+            d.set_texture(0, down ? loaded[i].pressed_texture : loaded[i].texture);
             d.draw_up(kTriangleStrip, 2, std::as_bytes(std::span<const Vertex>(quad)), sizeof(Vertex));
         }
     }
@@ -333,6 +362,12 @@ TouchOverlay::TouchOverlay(fs::path assets, std::vector<TouchElement> elements, 
 TouchOverlay::~TouchOverlay() = default;
 
 void TouchOverlay::draw(nue::d3d9::Device& device, uint32_t width, uint32_t height) { impl_->draw(device, width, height); }
+
+void TouchOverlay::set_touch_side(Pressed pressed, LayoutSeen layout_seen, Shown shown) {
+    impl_->pressed = std::move(pressed);
+    impl_->layout_seen = std::move(layout_seen);
+    impl_->shown = std::move(shown);
+}
 
 void TouchOverlay::watch_layout(std::filesystem::path layout_file) {
     impl_->layout_stamp = Impl::stamp_of(layout_file);

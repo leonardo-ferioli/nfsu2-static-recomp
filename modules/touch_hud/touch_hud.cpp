@@ -1,7 +1,9 @@
 #include "touch_hud.hpp"
 
+#include <atomic>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -9,6 +11,8 @@
 #include "hud_mode.hpp"
 #include "hud_mode_input.hpp"
 #include "platform/input.hpp"
+#include "nue/input.h"
+#include "touch_controls.hpp"
 #include "touch_layout.hpp"
 #include "touch_overlay.hpp"
 #ifndef __ANDROID__
@@ -36,6 +40,32 @@ struct TouchHud::Impl {
     uint32_t listener = 0;
     std::unique_ptr<hud::TouchOverlay> overlay;
 
+    // The touch side: the fingers on the controls (input thread) and the overlay's view of them (render thread).
+    std::mutex touch_mutex;
+    TouchControls controls;
+    float screen_w = 0, screen_h = 0;
+    std::atomic<bool> controls_shown{false};
+    PadSink pad_sink;
+    PadOutput last_output;
+
+    void publish() {   // under touch_mutex
+        const PadOutput now = controls.output();
+        if (now == last_output) return;
+        last_output = now;
+        if (pad_sink) pad_sink(now);
+    }
+    void on_finger(const platform::InputEvent& e) {
+        using platform::InputEventKind;
+        std::lock_guard<std::mutex> lock(touch_mutex);
+        if (!controls_shown.load() || screen_w <= 0) return;
+        const float x = float(e.value) / float(platform::kFingerUnit) * screen_w, y = float(e.value2) / float(platform::kFingerUnit) * screen_h;
+        bool changed = false;
+        if (e.kind == InputEventKind::finger_down) changed = controls.finger_down(e.code, x, y);
+        else if (e.kind == InputEventKind::finger_motion) changed = controls.finger_motion(e.code, x, y);
+        else if (e.kind == InputEventKind::finger_up) changed = controls.finger_up(e.code);
+        if (changed) publish();
+    }
+
     static hud::HudSetting setting_of(const std::string& text) {
         hud::HudSetting s = hud::HudSetting::automatic;
         hud::parse_hud_setting(text, s);       // launcher_ini.cpp has checked it
@@ -61,6 +91,11 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
     hud::set_current_hud_mode(m.selector.mode());
     m.report((std::string("setting ") + hud::name(m.selector.setting()) + ", ").c_str());
     m.listener = input.add_listener([&m](const platform::InputEvent& e) {
+        using platform::InputEventKind;
+        if (e.kind == InputEventKind::finger_down || e.kind == InputEventKind::finger_motion || e.kind == InputEventKind::finger_up) {
+            m.on_finger(e);
+            return;
+        }
         if (!m.feed.feed(e)) return;
         hud::set_current_hud_mode(m.selector.mode());
         m.report("");
@@ -88,11 +123,39 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
         return true;
     }, m.say);
     m.overlay->watch_layout(layout_file);   // edits to touch_layout.ini and to the art show at once
+    // The fingers act on the controls as they are drawn: same layout, same screen size. While the controls are on screen a touch is a finger on them,
+    // not the left mouse button NUE makes of it for the menus (nue_touch_set_mouse_emulation; NUE cannot keep it for some fingers only).
+    m.overlay->set_touch_side(
+        [&m](size_t element) {
+            std::lock_guard<std::mutex> lock(m.touch_mutex);
+            return m.controls.element_pressed(element);
+        },
+        [&m](const std::vector<hud::TouchElement>& elements, uint32_t width, uint32_t height) {
+            std::lock_guard<std::mutex> lock(m.touch_mutex);
+            m.controls.set_layout(elements, float(width), float(height));
+            m.screen_w = float(width);
+            m.screen_h = float(height);
+        },
+        [&m](bool shown) {
+            {
+                std::lock_guard<std::mutex> lock(m.touch_mutex);
+                m.controls_shown = shown;
+                if (!shown && m.controls.release_all()) m.publish();
+                if (!shown) m.publish();
+            }
+            nue_touch_set_mouse_emulation(shown ? NUE_FALSE : NUE_TRUE);
+            m.say(shown ? "touch HUD: controls on screen (touches drive the car)" : "touch HUD: controls hidden (touches are the mouse)");
+        });
     m.say("touch HUD: images from " + assets.string());
 }
 
 TouchHud::~TouchHud() {
     if (impl_->listener) impl_->input.remove_listener(impl_->listener);
+}
+
+void TouchHud::set_pad_sink(PadSink sink) {
+    std::lock_guard<std::mutex> lock(impl_->touch_mutex);
+    impl_->pad_sink = std::move(sink);
 }
 
 uint32_t TouchHud::gfx_flags() const {

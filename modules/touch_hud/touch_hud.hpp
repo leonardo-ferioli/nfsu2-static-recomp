@@ -13,6 +13,7 @@
 #include <string>
 
 #include "nue/gfx.h"
+#include "touch_controls.hpp"
 #include "touch_settings.hpp"
 
 namespace nue::d3d9 { class Device; }
@@ -34,6 +35,11 @@ public:
     uint32_t gfx_flags() const;               // NUE_GFX_CAPTURE when the lab runs (its screenshots), else 0
     Overlay overlay();                        // for Win32LayerOptions::d3d9_overlay; valid while this object lives
     std::string install(nue_gfx gfx);         // the lab when asked for; one line for the log
+
+    // Where the fingers' controller state goes (the virtual gamepad the game reads as a joystick). Called on the input thread whenever it changes,
+    // and with a neutral state when the controls go away. Without one, the fingers still press the controls on screen.
+    using PadSink = std::function<void(const PadOutput& state)>;
+    void set_pad_sink(PadSink sink);
 
 private:
     struct Impl;
