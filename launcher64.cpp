@@ -19,6 +19,7 @@
 #include "win32_facade_d3d9_nue.hpp"
 #include "mods_widescreen.hpp"
 #include "mods_detail.hpp"
+#include "mods_pacing.hpp"
 #include "touch_hud.hpp"          // the touch HUD module (modules/touch_hud)
 #include "platform/nue/nue_platform.hpp"
 #include "platform/services.hpp"
@@ -78,14 +79,16 @@ const char* usage_text =
     "  --hud-lab            laboratorio de HUD: edita el HUD de carrera en vivo con comandos de texto (modules/touch_hud/tools/hudlab.py); ver modules/touch_hud/HUD_LAB.md\n"
     "  --hud-lab-dir CARPETA  carpeta del laboratorio (disposiciones .ini, cmd.txt/reply.txt, capturas; por defecto hud_lab)\n"
     "  --hud-lab-layout NOMBRE disposicion que se carga al empezar (por defecto: original = el HUD del juego tal cual)\n"
-    "  --world-detail original|high|max|ultra   distancia de dibujo del escenario: high ve los modelos detallados al doble de distancia y objetos desde 8 px, max siempre que esten cargados y desde 4 px, ultra desde 2 px (el doble de lejos que max); px de una pantalla virtual de 512 de ancho ([detail] world_detail)\n"
+    "  --world-detail original|high|max|ultra|extreme   distancia de dibujo del escenario: high ve los modelos detallados al doble de distancia y objetos desde 8 px, max siempre que esten cargados y desde 4 px, ultra desde 2 px (el doble de lejos que max), extreme ultra sin la visibilidad precalculada del mapa, con todas las secciones cargadas y el cargador 2 s por delante; px de una pantalla virtual de 512 de ancho ([detail] world_detail)\n"
     "  --motion-blur game|on|off          desenfoque de movimiento del propio juego (game = lo que tenga guardado; [detail] motion_blur)\n"
     "  --depth-of-field game|on|off       profundidad de campo del propio juego, que desenfoca la distancia ([detail] depth_of_field)\n"
     "  --fog game|on|off                  niebla y niebla del horizonte del propio juego ([detail] fog)\n"
     "  --car-detail original|max          coches y ruedas siempre con su modelo detallado ([detail] car_detail)\n"
+    "  --full-map on|off                 mapa completo (port de NFSU2 ForceLOD 2 de LUCENT, MIT): toda la region cargada y activada en la pantalla de carga, las secciones reales en lugar de los decorados lejanos, siempre el modelo detallado (LOD A); por defecto off ([detail] full_map)\n"
     "  --streamer-lookahead SEGUNDOS      el cargador de la pista carga tambien lo que hay SEGUNDOS por delante del coche (0 = no; experimental)\n"
     "  --vsync              fuerza la sincronizacion vertical (sin desgarro de imagen); sin ella se sigue la opcion VSync del juego ([launcher] vsync)\n"
     "  --power performance|sustained|off  pide al sistema rendimiento (por defecto), rendimiento estable (sesiones largas) o nada ([launcher] power)\n"
+    "  --frame-wait sleep|spin            la espera de fin de fotograma duerme (por defecto) o gira como el juego original ([launcher] frame_wait)\n"
     "  --no-trace           no escribe native_trace.log\n"
     "  --max-instructions N detiene la ejecucion tras N instrucciones traducidas (diagnostico)\n"
     "  --version, --help\n"
@@ -98,6 +101,10 @@ struct Config {
     bool trace = true, verify_only = false, info = false, help = false, version = false;
     bool vsync = false;               // vertical sync forced on; off: the game's own choice (its options menu, g_VSyncOn)
     std::string power = "performance";   // [launcher] power / --power: performance, sustained (long sessions on a hot laptop) or off
+    // [launcher] frame_wait / --frame-wait: sleep (the end-of-frame wait sleeps, mods_pacing.hpp) or spin (the game's own loop on QueryPerformanceCounter).
+    // [launcher] frame_wait default sleep: with NUE core 5957c91 the precise sleep wakes on time on Windows. Measured headless to the menu: 59.8 fps,
+    // slowest frame 18 ms, 25% of a core, against the game's loop: 59.8 fps, slowest 31 ms, 112% of a core.
+    bool frame_wait_sleep = true;
     WidescreenSettings widescreen;
     DetailSettings detail;
     nfsu2::touchhud::TouchHudSettings touch;                          // [touch], --hud, --touch-assets, --hud-lab* (the touch HUD module)
@@ -126,6 +133,11 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
     else if (key == "max_instructions") config.max_instructions = number(~0ull);
     else if (key == "trace") config.trace = parse_bool(value, true);
     else if (key == "vsync") config.vsync = parse_bool(value, false);   // as the 32-bit launcher's: on forces it, off follows the game
+    else if (key == "frame_wait") {
+        const std::string v = lower(value_before_comment(value));
+        if (v != "sleep" && v != "spin") throw std::runtime_error(origin + ": frame_wait is sleep or spin");
+        config.frame_wait_sleep = v == "sleep";
+    }
     else if (key == "power") {
         const std::string v = lower(value_before_comment(value));
         if (v != "performance" && v != "sustained" && v != "off") throw std::runtime_error(origin + ": power is performance, sustained or off");
@@ -179,12 +191,14 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--no-trace") overrides["trace"] = "off";
         else if (arg == "--vsync") overrides["vsync"] = "on";
         else if (arg == "--power") overrides["power"] = value();
+        else if (arg == "--frame-wait") overrides["frame_wait"] = value();
         else if (arg == "--config") ini_override = utf8_path(value());
         else if (arg == "--game-dir") overrides["game_dir"] = value();
         else if (arg == "--log-dir") overrides["log_dir"] = value();
         else if (arg == "--max-instructions") overrides["max_instructions"] = value();
         else if (arg == "--fps-limit") overrides["fps_limit"] = value();
         else if (arg == "--world-detail") detail_overrides.emplace_back("world_detail", value());
+        else if (arg == "--full-map") detail_overrides.emplace_back("full_map", value());
         else if (arg == "--car-detail") detail_overrides.emplace_back("car_detail", value());
         else if (arg == "--streamer-lookahead") detail_overrides.emplace_back("streamer_lookahead", value());
         else if (arg == "--motion-blur") detail_overrides.emplace_back("motion_blur", value());
@@ -281,16 +295,17 @@ void report_failure(const std::string& text) { logger.error(text); }
 
 // What the settings come to, for the log (and the tests, which read it without opening the window).
 std::string describe(const Config& config) {
-    static const char* const world[] = {"original", "high", "max", "ultra"};
+    static const char* const world[] = {"original", "high", "max", "ultra", "extreme"};
     const WidescreenSettings& w = config.widescreen;
     const auto treatment = [](int choice) { return choice < 0 ? "game" : choice ? "on" : "off"; };
     std::ostringstream text;
-    text << "settings: scenery " << world[config.detail.world < 0 || config.detail.world > 3 ? 0 : config.detail.world]
+    text << "settings: scenery " << world[config.detail.world < 0 || config.detail.world > 4 ? 0 : config.detail.world]
          << ", cars " << (config.detail.cars ? "max" : "original") << ", streamer look-ahead " << config.detail.streamer_lookahead << " s"
          << ", widescreen " << (w.enabled ? "on" : "off") << ", fps limit " << w.fps_limit << ", window mode " << w.windowed_mode
          << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off")
          << ", motion blur " << treatment(config.detail.motion_blur) << ", depth of field " << treatment(config.detail.depth_of_field) << ", fog " << treatment(config.detail.fog)
-         << ", vsync " << (config.vsync ? "on" : "game") << ", power " << config.power << ", hud " << config.touch.hud;
+         << ", vsync " << (config.vsync ? "on" : "game") << ", power " << config.power << ", frame wait " << (config.frame_wait_sleep ? "sleep" : "spin") << ", hud " << config.touch.hud
+         << ", full map " << (config.detail.full_map ? "on" : "off");
     return text.str();
 }
 
@@ -476,6 +491,9 @@ int run(int argc, char** argv) {
         say(touch_hud->install(gfx));   // before the widescreen layer: the lab rides on the interface hooks it installs
         say(install_widescreen(config.widescreen));
         say(install_detail(config.detail));
+        // The end-of-frame wait (mods_pacing.hpp): NUE's precise sleep (an OS sleep for most of it, then a short spin) instead of the game's loop on
+        // QueryPerformanceCounter, which keeps a core busy for the whole wait.
+        say(install_frame_wait(config.frame_wait_sleep ? +[](int64_t ns) { nue_sleep_ns(ns, NUE_SLEEP_PRECISE); } : nullptr));
 
         const fs::path trace = config.trace ? config.log_dir / "native_trace.log" : fs::path();
         say("Platform64: " + facade.installed_report());

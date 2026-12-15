@@ -89,7 +89,7 @@ class Launcher64(unittest.TestCase):
         self.assertFalse((self.tmp / "ignored_logs").exists(), "--log-dir wins over log_dir=")
 
     def test_invalid_configuration_is_a_usage_error(self):
-        for text in ("[launcher]\nno_such_key=1\n", "[detail]\nworld_detail=extreme\n", "[MAIN]\nFEScale=big\n", "not a key value line\n"):
+        for text in ("[launcher]\nno_such_key=1\n", "[detail]\nworld_detail=insane\n", "[MAIN]\nFEScale=big\n", "not a key value line\n"):
             with self.subTest(text=text):
                 result = run(["--verify-only", "--config", str(self.write_ini(text)), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
@@ -116,7 +116,7 @@ class Launcher64(unittest.TestCase):
         self.assertEqual(run(["--hud", "mouse"]).returncode, 2)
 
     def test_detail_options_are_checked(self):
-        self.assertEqual(run(["--world-detail", "extreme"]).returncode, 2)
+        self.assertEqual(run(["--world-detail", "insane"]).returncode, 2)
         self.assertEqual(run(["--streamer-lookahead", "11"]).returncode, 2)
         self.assertEqual(run(["--fog", "maybe"]).returncode, 2)
 
@@ -130,6 +130,25 @@ class Launcher64(unittest.TestCase):
         result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs), "--world-detail", "ultra"])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("settings: scenery ultra,", self.log())
+
+    def test_full_map_is_off_unless_asked(self):
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", full map off", self.log())
+        result = run(["--verify-only", "--config", str(self.write_ini("[detail]\nfull_map = on ; ForceLOD 2's full map\n")), "--game-dir", str(GAME),
+                      "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", full map on", self.log())
+        result = run(["--verify-only", "--config", str(self.write_ini("[detail]\nfull_map=on\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs),
+                      "--full-map", "off"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", full map off", self.log())   # the command line wins over the file
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs), "--full-map", "on"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", full map on", self.log())
+        self.assertEqual(run(["--full-map", "maybe"]).returncode, 2)
+        result = run(["--verify-only", "--config", str(self.write_ini("[detail]\nfull_map=yes\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
 
     def test_vertical_sync_follows_the_game_unless_forced(self):
         result = run(["--verify-only", "--config", str(self.write_ini("[launcher]\nvsync=off\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
@@ -153,6 +172,18 @@ class Launcher64(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(", power off,", self.log())   # the command line wins over the file
         self.assertEqual(run(["--power", "turbo"]).returncode, 2)
+
+    def test_frame_wait_defaults_to_sleep(self):
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", frame wait sleep,", self.log())
+        result = run(["--verify-only", "--config", str(self.write_ini("[launcher]\nframe_wait=spin\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", frame wait spin,", self.log())
+        result = run(["--verify-only", "--config", str(self.write_ini("[launcher]\nframe_wait=spin\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs), "--frame-wait", "sleep"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", frame wait sleep,", self.log())
+        self.assertEqual(run(["--frame-wait", "nap"]).returncode, 2)
 
 
 if __name__ == "__main__":

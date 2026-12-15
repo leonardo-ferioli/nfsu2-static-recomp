@@ -185,7 +185,18 @@ void stop_sign_hook(Cpu& c) {
     f32_at(esi) = x87_pop_f32(c);
     x87_push_f32(c, ecx4);
 }
+bool g_hud_moves = false;   // the HUD hooks are installed
 }  // namespace
+
+// For the hit test (mods_anchor.cpp): how far the HUD hook moves an element the game places at (x, y). False when it does not move it.
+bool hud_table_offset(float x, float y, float& dx, float& dy) {
+    if (!g_hud_moves) return false;
+    uint32_t x_bits = bits(x), y_bits = bits(y);
+    widescreen_hud(x_bits, y_bits);
+    dx = as_float(x_bits) - x;
+    dy = as_float(y_bits) - y;
+    return dx != 0.0f || dy != 0.0f;
+}
 
 void install_rendering(const WidescreenSettings& settings) {
     g_settings = settings;
@@ -217,6 +228,7 @@ void install_rendering(const WidescreenSettings& settings) {
         install_hook("blips", blips_hook);
         install_hook("hud2", hud2_hook);
         install_hook("stop_sign", stop_sign_hook);
+        g_hud_moves = true;
     }
     if (settings.fmv_mode) {
         const float wide = 0.5f / ((4.0f / 3.0f) / (16.0f / 9.0f));

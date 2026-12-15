@@ -164,7 +164,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 4 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${FAST_DI
         if(variant STREQUAL "fast_trace")
             set(exclude EXCLUDE_FROM_ALL)  # differential builds only: cmake --build --target fast_resource_trace_tests
         endif()
-        add_library(nfsu2_${variant} STATIC ${exclude} runtime.cpp userops.cpp ${PLATFORM_SOURCE} ${FAST_DIR}/dispatch.cpp ${FAST_DIR}/mods_tables.cpp mods_runtime.cpp mods_core.cpp mods_resolution.cpp mods_rendering.cpp mods_frontend.cpp mods_anchor.cpp mods_system.cpp mods_input.cpp mods_nos.cpp mods_registry.cpp mods_gamma.cpp mods_widescreen.cpp mods_detail.cpp ${FAST_UNITS})
+        add_library(nfsu2_${variant} STATIC ${exclude} runtime.cpp userops.cpp ${PLATFORM_SOURCE} ${FAST_DIR}/dispatch.cpp ${FAST_DIR}/mods_tables.cpp mods_runtime.cpp mods_core.cpp mods_resolution.cpp mods_rendering.cpp mods_frontend.cpp mods_anchor.cpp mods_system.cpp mods_input.cpp mods_nos.cpp mods_registry.cpp mods_gamma.cpp mods_widescreen.cpp mods_detail.cpp mods_fullmap.cpp ${FAST_UNITS})
         target_compile_definitions(nfsu2_${variant} PUBLIC NFSU2_NATIVE32=1 NFSU2_FAST_BACKEND=1)
         target_link_libraries(nfsu2_${variant} PUBLIC legacy_win32_host)
         target_include_directories(nfsu2_${variant} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -316,7 +316,7 @@ endif()
 # (not tracked: 400 MB of source; the mods still need the platform interface of GuestPlatform), run by Platform64 over the guest arena.
 if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated_fast64/dispatch.cpp")
     file(GLOB FAST64_UNITS CONFIGURE_DEPENDS generated_fast64/page_*.cpp)
-    add_library(nfsu2_fast64 STATIC runtime.cpp userops.cpp ${PLATFORM_SOURCE} generated_fast64/dispatch.cpp generated_fast64/mods_tables.cpp mods_runtime.cpp mods_core.cpp mods_resolution.cpp mods_rendering.cpp mods_frontend.cpp mods_anchor.cpp mods_system.cpp mods_input.cpp mods_nos.cpp mods_registry.cpp mods_gamma.cpp mods_widescreen.cpp mods_detail.cpp ${FAST64_UNITS})
+    add_library(nfsu2_fast64 STATIC runtime.cpp userops.cpp ${PLATFORM_SOURCE} generated_fast64/dispatch.cpp generated_fast64/mods_tables.cpp mods_runtime.cpp mods_core.cpp mods_resolution.cpp mods_rendering.cpp mods_frontend.cpp mods_anchor.cpp mods_system.cpp mods_input.cpp mods_nos.cpp mods_registry.cpp mods_gamma.cpp mods_widescreen.cpp mods_detail.cpp mods_fullmap.cpp mods_pacing.cpp ${FAST64_UNITS})
     target_compile_definitions(nfsu2_fast64 PUBLIC NFSU2_FAST_BACKEND=1)
     # The pages say whether the guest's x87 is virtual (generate_fast.py --x87 double|soft80; double is the default on aarch64): the mods' hooks
     # (x87_hooks.hpp) are compiled in the same mode.
@@ -392,6 +392,11 @@ endif()
 add_executable(launcher_ini_tests launcher_ini_tests.cpp launcher_ini.cpp)
 target_include_directories(launcher_ini_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME launcher_ini COMMAND launcher_ini_tests)
+
+# The interface layout's arithmetic and the hit test that follows it (mods_interface_math.hpp; no game, no window).
+add_executable(interface_math_tests interface_math_tests.cpp)
+target_include_directories(interface_math_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME interface_math COMMAND interface_math_tests)
 
 # The guest memory model: identity on the 32-bit host, the arena on a 64-bit host (docs/MEMORY_MODEL_64.md).
 add_executable(guest_arena_tests guest_arena.cpp guest_arena_tests.cpp)

@@ -323,6 +323,22 @@ public:
         nue_window_set_size(window_, client_w, client_h);
         nue_window_set_position(window_, x + in.left, y + in.top);
     }
+    // NUE sizes and places a window by its client area: SDL's position is the client's top-left corner.
+    void place_client(int32_t x, int32_t y, int32_t client_width, int32_t client_height) override {
+        if (!window_) return;
+        if (trace_window()) std::fprintf(stderr, "nue window: place client %d,%d %dx%d", x, y, client_width, client_height);
+        if (trace_window()) std::fputc(10, stderr);
+        nue_window_set_size(window_, client_width, client_height);
+        nue_window_set_position(window_, x, y);
+    }
+    Rect client_logical_rect() override {
+        Rect r;
+        if (!window_) return r;
+        int32_t w = 0, h = 0;
+        nue_window_get_size(window_, &w, &h);
+        r.right = w; r.bottom = h;
+        return r;
+    }
     void place_client_centered(int32_t client_width, int32_t client_height, int32_t display_width, int32_t display_height, bool show) override {
         if (!window_) return;
         nue_display_info info;

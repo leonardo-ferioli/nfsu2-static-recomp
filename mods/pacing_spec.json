@@ -1,0 +1,29 @@
+{
+ "vars": [
+  {
+   "name": "hook_frame_wait",
+   "default": 0
+  }
+ ],
+ "immediates": [],
+ "addresses": [],
+ "nops": [],
+ "hooks": [
+  {
+   "name": "frame_wait",
+   "begin": 5761870,
+   "end": 5761931,
+   "mode": "replace",
+   "pop": 0
+  }
+ ],
+ "data": [
+  {
+   "name": "frame_wait_scale",
+   "address": 7882064,
+   "byte": 5761882
+  }
+ ],
+ "retargets": [],
+ "force_jumps": []
+}

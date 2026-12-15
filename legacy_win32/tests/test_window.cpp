@@ -166,7 +166,7 @@ static void test_window_drives_platform() {
     f.windows.set_window_long(w.value, gwl::style, int32_t(ws::overlappedwindow | ws::visible));
     f.windows.set_window_pos(w.value, 40, 30, 800, 600);
     CHECK(native.mode == nfsu2::platform::WindowMode::windowed && !native.frame.borderless && native.frame.resizable);
-    CHECK(native.outer.left == 40 && native.outer.top == 30 && native.outer.right == 840 && native.outer.bottom == 630);
+    CHECK(native.outer.left == 45 && native.outer.top == 55 && native.outer.right == 835 && native.outer.bottom == 625 && native.client_placements > 0);   // the client area: the frame is 5 wide and 25 high
     // Back to a borderless window of the display's size.
     f.windows.set_window_long(w.value, gwl::style, int32_t(ws::popup | ws::visible));
     f.windows.set_window_pos(w.value, 0, 0, 1280, 720);
@@ -194,6 +194,80 @@ static void test_window_desktop_parent() {
     CHECK(f.windows.get_focus() == w.value && f.windows.get_foreground_window() == w.value);          // and it is activated like one
 }
 REGISTER_TEST("window_drives_platform", test_window_drives_platform);
+// The pointer as the program sees it. The program finds its client position with (cursor - GetWindowRect().left) * 640 / client width (the game does); the platform gives
+// the position inside its own window, in its own units.
+static void test_window_cursor_position() {
+    struct Setup {
+        null::NullInput input;
+        null::NullWindow native;
+        null::NullDisplay display{1280, 720};
+        Fixture f;
+        Handle window = 0;
+        Setup(uint32_t style, int32_t x, int32_t y, int32_t width, int32_t height) {
+            f.windows.attach_platform(&native, &input, &display);
+            WndClass cls; cls.name = "G"; cls.proc = 2;
+            f.windows.register_class(cls);
+            CreateParams p; p.class_name = "G"; p.style = style | ws::visible; p.x = x; p.y = y; p.width = width; p.height = height; p.parent = f.windows.get_desktop_window();
+            window = f.windows.create_window(p).value;
+        }
+        int32_t at_x = 0, at_y = 0;                                                   // where the pointer is (the null input moves by deltas)
+        std::pair<int32_t, int32_t> cursor_after(int32_t px, int32_t py) {
+            input.mouse_move(px - at_x, py - at_y, 1000);
+            at_x = px; at_y = py;
+            input.pump();
+            int32_t x = -1, y = -1;
+            f.windows.get_cursor_pos(x, y);
+            return {x, y};
+        }
+    };
+    {   // a borderless window that covers the display: screen = platform position
+        Setup s(ws::popup, 0, 0, 1280, 720);
+        auto c = s.cursor_after(320, 180);
+        CHECK(c.first == 320 && c.second == 180);
+        const auto rect = s.f.windows.get_window_rect(s.window).value;
+        const auto client = s.f.windows.get_client_rect(s.window).value;
+        CHECK(int((c.first - rect.left) * 640.0 / client.right) == 160 && int((c.second - rect.top) * 480.0 / client.bottom) == 120);   // 640x480 space, as the game computes it
+    }
+    {   // a borderless window that does not start at the origin
+        Setup s(ws::popup, 200, 100, 800, 600);
+        auto c = s.cursor_after(400, 300);                                            // the middle of the client area
+        CHECK(c.first == 600 && c.second == 400);
+        const auto rect = s.f.windows.get_window_rect(s.window).value;
+        const auto client = s.f.windows.get_client_rect(s.window).value;
+        CHECK(int((c.first - rect.left) * 640.0 / client.right) == 320 && int((c.second - rect.top) * 480.0 / client.bottom) == 240);
+    }
+    {   // a framed window: the platform window is the client area, the program's rectangle is the outer one (a 5 pixel frame, a 25 pixel title)
+        Setup s(ws::overlappedwindow, 100, 50, 1290, 750);
+        const auto client = s.f.windows.get_client_rect(s.window).value;
+        CHECK(client.right == 1280 && client.bottom == 720);
+        CHECK(s.native.outer.right - s.native.outer.left == 1280 && s.native.outer.bottom - s.native.outer.top == 720);       // the platform window got the client size
+        auto c = s.cursor_after(640, 360);
+        CHECK(c.first == 100 + 5 + 640 && c.second == 50 + 25 + 360);                  // the client origin on the desktop plus the position
+        auto corner = s.cursor_after(0, 0);
+        CHECK(corner.first == 105 && corner.second == 75);
+    }
+    {   // a platform window that is not the size the program thinks: a program window of 2560x1440 on a platform window of 1280x720 (a scaled display)
+        Setup s(ws::popup, 0, 0, 2560, 1440);
+        s.native.outer = {0, 0, 1280, 720};                                           // what the platform really has
+        auto c = s.cursor_after(640, 360);
+        CHECK(c.first == 1280 && c.second == 720);                                    // the middle of the program's window
+        auto edge = s.cursor_after(1279, 719);
+        CHECK(edge.first == 2558 && edge.second == 1438);
+    }
+    {   // no window of the program: the platform's position as it is
+        null::NullInput input;
+        null::NullWindow native;
+        null::NullDisplay display(1280, 720);
+        Fixture f;
+        f.windows.attach_platform(&native, &input, &display);
+        input.mouse_move(33, 44, 1000);
+        input.pump();
+        int32_t x = 0, y = 0;
+        f.windows.get_cursor_pos(x, y);
+        CHECK(x == 33 && y == 44);
+    }
+}
+REGISTER_TEST("window_cursor_position", test_window_cursor_position);
 REGISTER_TEST("window_desktop_parent", test_window_desktop_parent);
 
 #if defined(_WIN32)

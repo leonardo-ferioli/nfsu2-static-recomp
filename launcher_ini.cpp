@@ -156,7 +156,12 @@ void apply_detail_setting(DetailSettings& detail, const std::string& key, const 
         else if (value == "high") detail.world = 1;
         else if (value == "max") detail.world = 2;
         else if (value == "ultra") detail.world = 3;
-        else throw std::runtime_error(origin + ": world_detail is original, high, max or ultra");
+        else if (value == "extreme") detail.world = 4;
+        else throw std::runtime_error(origin + ": world_detail is original, high, max, ultra or extreme");
+    } else if (key == "full_map") {   // the whole region streamed in and drawn as real geometry in LOD A (mods_fullmap.cpp, a port of NFSU2 ForceLOD 2)
+        if (value == "on") detail.full_map = true;
+        else if (value == "off") detail.full_map = false;
+        else throw std::runtime_error(origin + ": full_map is on or off");
     } else if (key == "car_detail") {
         if (value == "original") detail.cars = false;
         else if (value == "max") detail.cars = true;

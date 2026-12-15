@@ -41,6 +41,9 @@ LAUNCHER_SECTION = """; NFS Underground 2 - NUE (64-bit) - launcher configuratio
 ; What the game asks of the system's power management: performance (default: fast cores, no power throttling, 1 ms timer, the fast GPU on a
 ; laptop with two), sustained (steady clocks for long sessions on a hot laptop) or off (left to the system).
 ;power=performance
+; The wait at the end of each frame: sleep (default: the same wait, sleeping most of it) or spin (the game's own loop, which keeps one
+; core busy).
+;frame_wait=sleep
 
 [detail]
 ; How far away the game keeps its detailed models. original = the game as it is; high = detailed models twice as far and smaller objects
@@ -52,6 +55,10 @@ world_detail=original
 car_detail=max
 ; Experimental: the track streamer also loads the map sections that many seconds ahead of the car (0 = off, at most 10).
 ;streamer_lookahead=0
+; Full map (a port of the full map of NFSU2 ForceLOD 2 by LUCENT, MIT License: see third-party/forcelod2/): on = the whole region is
+; streamed in and activated in the loading screen, the real sections are drawn instead of the far stand-ins, and the scenery always uses its
+; detailed model (LOD A). Off (default) = the game as it is. More memory, a longer loading screen and more to draw.
+;full_map=off
 ; The game's own picture treatments, which soften the image on purpose (they are also in the game's options menu). game = what the game has
 ; saved; on / off = forced at every start. motion_blur: the blur of speed. depth_of_field: the blurred distance of the races. fog: the fog and
 ; the horizon fog (off shows everything the streamer has loaded, pop-in included).
@@ -105,6 +112,11 @@ Widescreen fix (built in)
   As in the 32-bit package: a port of the open-source NFSU2 Widescreen Fix of ThirteenAG's WidescreenFixesPack (MIT License; see
   third-party/widescreen-fix/). Its options are in launcher.ini under the mod's own section names.
 
+Full map (built in, off by default)
+  [detail] full_map=on or --full-map on: a port of the full map and LOD A parts of NFSU2 ForceLOD 2 by LUCENT
+  (https://github.com/Lucent-Mods/NFSU2_ForceLOD2, MIT License; see third-party/forcelod2/), against the late pop-in of the game's
+  own zone streaming. Its per-region rule tables are compiled into the program.
+
 Status
   Experimental. Menu, loading and races have been played on Windows x64 (about 55 fps in a race on the test laptop, on AC power).
 
@@ -144,6 +156,8 @@ Opciones utiles
   --world-detail original|high|max, --car-detail original|max   (high/max = mayor distancia de dibujo del escenario)
   --motion-blur game|on|off, --depth-of-field game|on|off, --fog game|on|off   los efectos del propio juego que suavizan la imagen
   --streamer-lookahead S     experimental: el cargador de la pista carga lo que hay S segundos por delante del coche
+  --full-map on|off          mapa completo (port de NFSU2 ForceLOD 2 de LUCENT, MIT): toda la region cargada antes de salir, sin
+                             decorados lejanos y siempre el modelo detallado; contra los objetos que aparecen tarde
   --help                     todas las opciones
 
 Que mandar si algo falla
@@ -161,6 +175,8 @@ NOTICES = {
     "DirectX-Headers/LICENSE": NUE / "bgfx.cmake/bgfx/3rdparty/directx-headers/LICENSE",
     "widescreen-fix/PROVENANCE.txt": ROOT / "third_party/widescreen/PROVENANCE.txt",
     "widescreen-fix/LICENSE-MIT.txt": ROOT / "third_party/widescreen/LICENSE-MIT.txt",
+    "forcelod2/PROVENANCE.txt": ROOT / "third_party/forcelod2/PROVENANCE.txt",
+    "forcelod2/LICENSE": ROOT / "third_party/forcelod2/LICENSE",
 }
 
 

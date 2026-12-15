@@ -7,7 +7,7 @@
 namespace nfsu2raw {
 struct DetailSettings {
     // Scenery: 0 original (detailed model from pixels/size >= 4, nothing under 17 px), 1 high (2x farther, 8 px), 2 max (the detailed
-    // model whenever it is loaded, 4 px), 3 ultra (as max, 2 px). The pixels are those of a 512-wide virtual screen at any resolution. The detailed model still has to be loaded by the game's streamer.
+    // model whenever it is loaded, 4 px), 3 ultra (as max, 2 px), 4 extreme (ultra without the map's visibility bits, every loaded section drawn, the streamer 2 s ahead). The pixels are those of a 512-wide virtual screen at any resolution. The detailed model still has to be loaded by the game's streamer.
     int world = 0;
     bool cars = false;   // cars and tyres always use their detailed model (the engine's own LOD override)
     // Track streamer look-ahead in seconds (0 = off, the game as it is). The streamer loads the sections listed for the drivable section
@@ -20,7 +20,14 @@ struct DetailSettings {
     // menu), 0 turns it off, 1 on. The 64-bit launcher writes the choice into the game's saved settings before the game reads them
     // (launcher_ini::apply_game_settings); the 32-bit launcher does not use these.
     int motion_blur = -1, depth_of_field = -1, fog = -1;
+    // Full map ([detail] full_map=on, mods_fullmap.cpp, a port of NFSU2 ForceLOD 2 by LUCENT): the whole region streamed in and activated in
+    // the loading screen, the far stand-ins replaced by the real sections (drawn by ForceLOD 2's per-region rule tables), LOD A everywhere
+    // (an instance whose LOD A is not in memory is culled, never drawn as LOD B), and the streamer's fixed limits raised. Off: the game as it
+    // is. With it on, extreme's "every loaded section drawn" gives way to the rule tables.
+    bool full_map = false;
 };
 // Applies the settings (before the translated entry point runs); returns a description for the log.
 std::string install_detail(const DetailSettings& settings);
+// The full map (mods_fullmap.cpp); install_detail calls it when settings.full_map is on, after the scenery pixel limit is set.
+std::string install_full_map();
 }

@@ -3,11 +3,13 @@
 #include "mods_internal.hpp"
 #include "guest_memory.hpp"
 #include <cstring>
+#include <utility>
 
 namespace nfsu2raw::mods {
 namespace {
 float g_fe_scale = 1.0f, g_calc_fe_scale = 1.0f, g_fmv_scale = 1.0f, g_calc_fmv_scale = 1.0f;
 bool g_auto_fit_fe = false, g_auto_fit_fmv = true, g_movie = false;
+float g_drawn_scale_x = 1.0f, g_drawn_scale_y = 1.0f;   // what the last projection was scaled by, against the game's own (for the hit test)
 
 void update_scales() {
     g_calc_fe_scale = g_fe_scale;
@@ -36,6 +38,7 @@ void set_transform(Cpu& c) {
     const uint32_t esp = reg(c, ESP);
     float matrix[16];
     std::memcpy(matrix, nfsu2::guest::ptr<const void>(u32_at(esp)), sizeof(matrix));
+    const float game_x = matrix[0], game_y = matrix[5];
     if (g_movie) {
         matrix[0] = g_calc_fmv_scale;    // _11
         matrix[5] = g_calc_fmv_scale;    // _22
@@ -44,6 +47,8 @@ void set_transform(Cpu& c) {
         matrix[0] *= scale;
         matrix[5] *= scale;
     }
+    g_drawn_scale_x = game_x != 0.0f ? matrix[0] / game_x : 1.0f;
+    g_drawn_scale_y = game_y != 0.0f ? matrix[5] / game_y : 1.0f;
     set_reg(c, EAX, call_function("fn_set_transform", 0, 0, {guest_scratch(matrix, sizeof(matrix)), u32_at(esp + 4)}));
 }
 
@@ -54,6 +59,7 @@ void movie_crash_fix(Cpu& c) {
 }  // namespace
 
 float current_fe_scale() { return fe_scale_in_use(); }
+std::pair<float, float> drawn_fe_scale() { return {g_drawn_scale_x, g_drawn_scale_y}; }
 bool fe_in_race() { return in_race(); }
 bool fe_movie_active() { return g_movie; }
 

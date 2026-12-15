@@ -252,6 +252,25 @@ def interface_anchoring(s):
     s.hook("fe_batch_begin", batch, mode="before")
     s.hook("fe_batch_end", 0x51a634, mode="before")    # its RET
     s.data_pointer("fe_scale_y", 0x5c508d + 2)   # FMUL float ptr [0x79ac14]: the vertical factor, next to the horizontal one
+    # The hit test of the front end (0x52d020: point x, y against an object's rectangle from 0x51d9f0, cdecl, AL = inside), which the game asks with the
+    # mouse position minus the interface origin to find the button under the pointer: a handler maps the rectangle like the element is drawn.
+    hit = P.get("8B 44 24 0C 83 EC 10 85 C0 74 ? 8D 4C 24 00 51 50 E8", count=1)
+    if hit != 0x52d020:
+        raise ValueError("the front-end hit test moved")
+    s.function_hook("fe_hit_test", hit, 0)
+    s.named_address("fn_fe_object_rect", s.call_target(hit + 17))
+    # The routine that hands the mouse position to the front end (0x50cd70): FILD [mouse x]; ... FSUB [origin x]; ... FILD [mouse y]; FSUB [origin y].
+    mouse = P.get("DB 05 ? ? ? ? 8B 44 24 04 8B 4C 24 08 D8 25 ? ? ? ? D9 18 DB 05 ? ? ? ? D8 25", count=1)
+    s.data_pointer("mouse_x", mouse + 2)
+    s.data_pointer("mouse_y", mouse + 24)
+    s.data_pointer("fe_origin_y", mouse + 30)
+    # The mouse object's update (0x5bf750): GetWindowRect, GetCursorPos, GetClientRect, then (cursor - window rectangle's corner) * 640 / client width
+    # (480 / height). The corner is the outer one: a window with a frame puts the pointer off by the frame. A handler runs after GetClientRect
+    # (MOV EAX,[ESP+20h]) and may put the client area's corner in its place.
+    update = P.get("83 EC 34 53 56 8B F1 8B 46 04 8B 4E 08 89 46 0C 33 D2 57 8D 44 24 30", count=1)
+    if P.text()[update + 0x71 - P.TEXT_BASE:update + 0x75 - P.TEXT_BASE] != bytes.fromhex("8B442420"):
+        raise ValueError("the mouse update does not read the client rectangle where expected")
+    s.hook("mouse_window_origin", update + 0x71, mode="before")
 
 
 def build():
