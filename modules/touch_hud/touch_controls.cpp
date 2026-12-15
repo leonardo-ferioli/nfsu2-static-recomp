@@ -61,6 +61,7 @@ Control TouchControls::hit(float x, float y) const {
 }
 
 static bool steering(Control c) { return c == Control::steer_left || c == Control::steer_right; }
+static bool pedal(Control c) { return c == Control::gas || c == Control::nitro || c == Control::brake; }
 
 bool TouchControls::finger_down(uint32_t finger, float x, float y) {
     if (fingers_.count(finger)) finger_up(finger);        // a down for a finger already held: start it again
@@ -81,6 +82,14 @@ bool TouchControls::finger_motion(uint32_t finger, float x, float y) {
         if (up > phone_slide_ && up > std::fabs(dx)) it->second.slid = kPhoneUp;
         else if (dx > phone_slide_ && dx > std::fabs(up)) it->second.slid = kPhoneRight;
         return it->second.slid != 0;
+    }
+    if (pedal(now)) {                                     // gas, nitro and brake: the finger takes whichever of them it slides onto, and keeps
+        const Control under = hit(x, y);                  // the last one between them (a gap must not cut the gas)
+        if (!pedal(under) || under == now) return false;
+        hold(now, -1);
+        it->second.control = under;
+        hold(under, +1);
+        return true;
     }
     if (!steering(now)) return false;                     // a button stays held where the finger went down
     const Control under = hit(x, y);
@@ -113,7 +122,7 @@ bool TouchControls::release_all() {
 PadOutput TouchControls::output() const {
     PadOutput o;
     o.steer = float(pressed(Control::steer_right)) - float(pressed(Control::steer_left));   // both held: straight on
-    o.gas = pressed(Control::gas) ? 1.0f : 0.0f;
+    o.gas = pressed(Control::gas) || pressed(Control::nitro) ? 1.0f : 0.0f;   // the nitro accelerates too
     o.brake = pressed(Control::brake) ? 1.0f : 0.0f;
     o.handbrake = pressed(Control::handbrake);
     o.nitro = pressed(Control::nitro);
