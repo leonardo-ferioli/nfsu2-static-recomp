@@ -93,6 +93,23 @@ resources). How the hub does it (tools/mods/console_hub.py, mods_console_hub.cpp
 - the drawings are DYNTEX textures, which the game streams only for what its own code asks; the hub builds them into a pack of its own,
   resident in GLOBALB (`Global\ConsolePads.tpk`: the twenty drawings of the disc, pads by language and guide lines, and wheels).
 
+### The Controls screen (`UI_OptionsController.fng`)
+
+The same package on the three builds (45,608 bytes, byte for byte): the options list's rows (`option_name` / `option_data`), "Player 1",
+the help bar (`$JOY_EVENT_FENG_HELP$` Help, `$JOY_EVENT_FENG_BUTTON1$` Player Select), the drawing and the fourteen `CButton_n`. Its Xbox
+class's message handler is `FUN_000f6c90`:
+
+| message | what it does |
+| --- | --- |
+| 0x92B703B5, 0xAF0BBD92 (an option changed) | `FUN_000b6020`: the fourteen callouts, as on the loading screen (key 0 hides; away from the free roam the four free-roam actions say "Not Used") |
+| 0xC98356BA (each update) | `FUN_000d0450`: the drawing, by language and steering half, as on the loading screen; streamed from DYNTEX the first time |
+| 0xC519BFC0 (BUTTON1) | Player 1 / Player 2 (`DAT_003f9be4`), in the two-player mode only |
+| 0xE1FDE1D1 (back) | to `UI_OptionsMain.fng` |
+
+The option rows themselves (Control Type, Steer With, Vibration) are made by the class's constructor (`FUN_000ce1b0`, which names the
+package) out of the options list's generic items. The PC build has the package but no such class: its controller screen is
+`UI_Options_PC_Controller.fng` (with `PC_JoyPad_Config`, `PC_Keyboard_Config`, `PC_Wheel_Config`), a rebinding screen.
+
 Not done yet: the boot uses the same screen (the consoles show `Loading.fng` there); away from the free roam the callouts keep their free-roam
 texts (the PC's game mode variable is not read); the tip stays hidden, as the console's constructor leaves it.
 
