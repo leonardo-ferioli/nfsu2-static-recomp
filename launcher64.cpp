@@ -9,12 +9,14 @@
 //
 // Threads: NUE, the window and the nue_gfx context are created on this thread, which then runs the guest's main thread: the game's message loop pumps NUE's
 // events (PeekMessage -> the Win32 layer -> the platform window) and every Direct3D 9 call reaches the layer here. The game's settings (its registry) are
-// kept in <game folder>/UserFiles/registry64.txt between runs; the logs go to <program folder>/logs (log_dir=).
+// kept between runs in registry64.txt (settings_file below); the saves are where the system keeps them (save_location.hpp, docs/SAVES.md);
+// the logs go to <program folder>/logs (log_dir=).
 #include "platform64.hpp"
 #include "guest_arena.hpp"
 #include "image_blocks.hpp"
 #include "launcher_ini.hpp"
 #include "launcher_log.hpp"
+#include "save_location.hpp"
 #include "win32_facade.hpp"
 #include "win32_facade_d3d9_nue.hpp"
 #include "mods_widescreen.hpp"
@@ -55,6 +57,8 @@
 #define NOMINMAX
 #include <windows.h>
 #include <io.h>
+#include <shlobj.h>
+#include <knownfolders.h>
 #endif
 
 // The guest image blocks held in the program (image_data.cpp, made by tools/embed_image.py).
@@ -79,6 +83,8 @@ const char* usage_text =
     "  --game-dir DIR       carpeta del juego (contiene GLOBAL, CARS, TRACKS...)\n"
     "  --config FILE        archivo de configuracion (por defecto launcher.ini junto al programa)\n"
     "  --log-dir DIR        carpeta de registros (por defecto logs junto al programa)\n"
+    "  --save-dir DIR       carpeta de las partidas: el juego guarda los perfiles en DIR\\NFS Underground 2 (por defecto la del sistema:\n"
+    "                       en Windows %LOCALAPPDATA%, la misma que el juego original; [launcher] save_dir)\n"
     "  --verify-only        comprueba la carpeta del juego y la imagen del programa, sin abrir ventana\n"
     "  --info               muestra la identidad de la traduccion y termina\n"
     "  --fps-limit N        limita los fotogramas por segundo (0 = sin limite; -1 = tasa del monitor; -2 = el doble; por defecto 60)\n"
@@ -117,6 +123,7 @@ const char* usage_text =
 
 struct Config {
     fs::path game_dir, log_dir, config_file;
+    fs::path save_dir, save_dir_from_ini;   // --save-dir, [launcher] save_dir= (save_location.hpp)
     unsigned log_max_kb = 1024, log_keep = 3;
     uint64_t max_instructions = 0;   // 0: unlimited
     fs::path pack_dir;                  // .nuepack packages made from the game folder (empty: none)
@@ -161,6 +168,7 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
     auto path_value = [&] { const fs::path p = utf8_path(value); return fs::absolute(p.is_relative() ? base / p : p); };
     if (key == "game_dir") config.game_dir = path_value();
     else if (key == "log_dir") config.log_dir = path_value();
+    else if (key == "save_dir") (origin == "command line" ? config.save_dir : config.save_dir_from_ini) = path_value();
     else if (key == "log_max_kb") config.log_max_kb = unsigned(number(1u << 20));
     else if (key == "log_keep") config.log_keep = unsigned(number(20));
     else if (key == "max_instructions") config.max_instructions = number(~0ull);
@@ -265,6 +273,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--pack-policy") overrides["pack_policy"] = value();
         else if (arg == "--pack-cache-mb") overrides["pack_cache_mb"] = value();
         else if (arg == "--file-backend") overrides["file_backend"] = value();
+        else if (arg == "--save-dir") overrides["save_dir"] = value();
         else if (arg == "--max-instructions") overrides["max_instructions"] = value();
         else if (arg == "--fps-limit") overrides["fps_limit"] = value();
         else if (arg == "--world-detail") detail_overrides.emplace_back("world_detail", value());
@@ -434,6 +443,108 @@ fs::path resolve_game_dir(const Config& config, const fs::path& program_dir, std
     return {};
 }
 
+// ---- where the saves and the settings are (save_location.hpp, docs/SAVES.md)
+// A root of NUE's file system ("user", "settings") as a native folder; empty when NUE has none.
+fs::path nue_root(const char* root) {
+    char buffer[4096];
+    size_t size = 0;
+    if (nue_vfs_get_root_path(root, buffer, sizeof buffer, &size) != NUE_OK || !size) return {};
+    return utf8_path(std::string(buffer, strnlen(buffer, sizeof buffer)));
+}
+
+// The app layout (Android, iOS, macOS, Linux aarch64, or --layout app): the app's own <app data>/<game>/saves and the user's <documents>/NUE Recomp/<game>
+// (platform/app_folders.hpp, which also owns the switch between the two layouts: resolve_layout above).
+struct AppSaves {
+    bool app = false;
+    fs::path saves, documents;
+};
+AppSaves app_saves() { return {g_layout.enabled, g_layout.folders.saves, g_layout.folders.documents}; }
+
+// The system layout's folder: where the system keeps an application's local data, as the original game asks for it.
+fs::path system_app_data() {
+#ifdef _WIN32
+    PWSTR path = nullptr;   // FOLDERID_LocalAppData, what SHGetFolderPathA(CSIDL_LOCAL_APPDATA) gives the original game: its profiles are there
+    fs::path result;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &path)) && path) result = fs::path(path);
+    CoTaskMemFree(path);
+    return result;
+#elif defined(__linux__) && !defined(__ANDROID__) && !defined(__aarch64__)
+    return saves::xdg_data_home(std::getenv("XDG_DATA_HOME"), std::getenv("HOME"));   // Linux x86_64: the XDG data folder (~/.local/share)
+#else
+    return {};   // Android, iOS, macOS, Linux aarch64: the app layout's folders
+#endif
+}
+
+saves::Location save_location(const Config& config, const fs::path& game, const AppSaves& app) {
+    saves::Candidates c;
+    c.command_line = config.save_dir;
+    c.launcher_ini = config.save_dir_from_ini;
+    const std::string& mod = config.widescreen.custom_user_directory;   // the widescreen mod's CustomUserFilesDirectoryInGameDir
+    if (!mod.empty() && mod != "0") c.mod_setting = game / utf8_path(mod);
+    if (app.app) c.app_saves = app.saves;
+    else c.system_folder = system_app_data();
+    c.nue_user_root = nue_root("user");
+    return saves::choose(c);
+}
+
+// The port's registry file: the game's settings (the original keeps them in the registry, not with the saves).
+//   Windows (system layout): next to the game, <game>\UserFiles\registry64.txt, as before.
+//   app layout: in the folder of the saves (saves/ holds the profiles and the settings).
+//   Linux x86_64 (system layout): NUE's settings root (XDG config).
+// A file an earlier build kept in the game folder is copied to the new place once (the original stays).
+fs::path settings_file(const fs::path& game, const saves::Location& at, const AppSaves& app) {
+    const fs::path legacy = game / "UserFiles" / "registry64.txt";
+#ifdef _WIN32
+    if (!app.app) return legacy;
+#endif
+    const fs::path folder = app.app && !at.app_data.empty() ? at.app_data : nue_root("settings");
+    if (folder.empty()) return legacy;
+    const fs::path file = folder / "registry64.txt";
+    std::error_code ec;
+    if (!fs::exists(file, ec) && fs::exists(legacy, ec)) {
+        fs::create_directories(folder, ec);
+        fs::copy_file(legacy, file, ec);
+        logger.info("settings: " + (ec ? "could not copy " + saves::utf8(legacy) + ": " + ec.message() : "copied from " + saves::utf8(legacy)));
+    }
+    return file;
+}
+
+bool same_folder(const fs::path& a, const fs::path& b) {
+    std::error_code ec;
+    return fs::equivalent(a, b, ec) || fs::weakly_canonical(a, ec) == fs::weakly_canonical(b, ec);
+}
+
+// Before the game can write into the folder of the profiles: a dated copy of it (never overwritten), then the profiles found elsewhere are
+// copied in: an earlier build of the port's (<game>\UserFiles, or <game> itself when SHGetFolderPathA failed) and, in the app layout, the PC
+// profiles the user put in <documents>\NFS Underground 2. False: no copy could be made, and the game must not get the folder.
+bool prepare_saves(const saves::Location& at, const fs::path& game, const AppSaves& app) {
+    // Backups: the system layout keeps them out of the system's folder, in NUE's user root; the app layout in saves/backups.
+    const fs::path user = nue_root("user");
+    const fs::path backups = app.app ? at.app_data / "backups" : user.empty() ? fs::path() : user / saves::kBackupsFolder;
+    const fs::path record = app.app ? at.app_data / saves::kMigrationRecord : user.empty() ? fs::path() : user / saves::kMigrationRecord;
+    if (backups.empty()) { logger.error("saves: no folder for the backups; the game gets no folder for its saves"); return false; }
+    const auto backup = saves::back_up(at.profiles(), backups, saves::timestamp_now());
+    switch (backup.kind) {
+    case saves::BackupResult::nothing_to_back_up: logger.info("saves: nothing to back up yet"); break;
+    case saves::BackupResult::unchanged: logger.info("saves: unchanged since the backup " + saves::utf8(backup.folder)); break;
+    case saves::BackupResult::created: logger.info("saves: backup made in " + saves::utf8(backup.folder)); break;
+    case saves::BackupResult::failed:
+        logger.error("saves: the backup failed (" + backup.error + "); the game gets no folder for its saves, so nothing in it is changed");
+        return false;
+    }
+    std::vector<fs::path> sources = {game / "UserFiles" / saves::kGameFolder, game / saves::kGameFolder};
+    if (app.app && !app.documents.empty()) sources.push_back(app.documents / saves::kGameFolder);
+    for (const fs::path& source : sources) {
+        if (same_folder(source, at.profiles())) continue;
+        const auto m = saves::migrate(source, at.profiles(), record);
+        if (!m.error.empty()) logger.error("saves: copy from " + saves::utf8(source) + " stopped: " + m.error);
+        for (const auto& name : m.copied) logger.info("saves: profile " + name + " copied from " + saves::utf8(source) + " (the original stays there)");
+        for (const auto& name : m.conflicts)
+            logger.info("saves: CONFLICT: profile " + name + " is in " + saves::utf8(source) + " and in " + saves::utf8(at.profiles()) +
+                        " with different contents; neither was changed and the game uses the second");
+    }
+    return true;
+}
 
 // A failure: in the log and, through its echo, on the console. (A message box needs a NUE dialog API: until then a start from the desktop leaves the
 // reason in the log.)
@@ -583,6 +694,10 @@ int run(int argc, char** argv) {
         return Exit::game_files;
     }
     logger.info("game directory: " + game.string());
+    const AppSaves app_folders = app_saves();
+    const saves::Location saves_at = save_location(config, game, app_folders);
+    if (saves_at.app_data.empty()) logger.info("saves: none (no folder for them on this host)");
+    else logger.info("saves: " + saves::utf8(saves_at.profiles()) + " (" + saves::origin_name(saves_at.origin) + ")");
     std::vector<std::string> missing;
     for (const char* directory : {"GLOBAL", "FRONTEND", "CARS", "TRACKS", "SOUND", "LANGUAGES"}) {
         std::error_code ec;
@@ -614,6 +729,10 @@ int run(int argc, char** argv) {
     }
 
     int status = Exit::ok;
+    // The saves: their folder backed up and completed before the game can write to it (prepare_saves), and the settings file.
+    const bool saves_ready = !saves_at.app_data.empty() && prepare_saves(saves_at, game, app_folders);
+    const fs::path registry_file = settings_file(game, saves_at, app_folders);
+    logger.info("settings: " + saves::utf8(registry_file));
     // What the game asks of the system's power management, through NUE (nue/power.h): before nue_gfx_create, as the GPU choice of a laptop with two
     // takes effect at the next device. Without it Windows may move the game to efficiency cores, throttle it (EcoQoS) and ignore the 1 ms timer the
     // game's frame pacing and its loader threads' Sleep(1) need. power=off leaves everything to the system.
@@ -664,7 +783,6 @@ int run(int argc, char** argv) {
     // Vertical sync. The Direct3D 9 layer on nue_gfx does not follow the game's present interval, and without this flag nothing waits for the display:
     // the picture tears (a horizontal line that moves with the camera). On when forced (--vsync, vsync=on) or when the game's options menu saved it on.
     {
-        const fs::path registry_file = game / "UserFiles" / "registry64.txt";
         const bool saved_on = fs::exists(registry_file) && game_vsync(read_file(registry_file));
         if (config.vsync || saved_on) gd.flags |= NUE_GFX_VSYNC;
         logger.info(std::string("vertical sync: ") + (config.vsync ? "forced on" : saved_on ? "on (the game's options)" : "off (the game's options; --vsync forces it)"));
@@ -705,7 +823,7 @@ int run(int argc, char** argv) {
             nue_power_set_timer_resolution(wanted);
         };
         options.d3d9_overlay = touch_hud->overlay();   // the touch controls over the game
-        const fs::path settings_dir = game / "UserFiles", registry_file = settings_dir / "registry64.txt";
+        if (saves_ready) options.app_data_path = saves::utf8(saves_at.app_data);   // SHGetFolderPathA(CSIDL_LOCAL_APPDATA): the guest's drive U:
         if (fs::exists(registry_file)) options.registry_text = read_file(registry_file);
         const std::string registry_before = options.registry_text;   // the saved resolution, if this run forces another (keep_saved_resolution)
         options.registry_text = apply_game_settings(std::move(options.registry_text), config.detail);   // motion blur, depth of field, fog: what the command line / launcher.ini ask
@@ -723,8 +841,8 @@ int run(int argc, char** argv) {
         std::string why;
         if (!pa::install_dsound(p, audio, say, why, &handles)) say("DirectSound not installed: " + why);
 
-        // The mods with the launcher.ini settings. The game's saves and settings go to UserFiles in the game folder: this host has no shell folders.
-        if (config.widescreen.custom_user_directory.empty() || config.widescreen.custom_user_directory == "0") config.widescreen.custom_user_directory = "UserFiles";
+        // The mods with the launcher.ini settings. Their CustomUserFilesDirectoryInGameDir is already the Win32 layer's app-data folder (save_location).
+        config.widescreen.custom_user_directory.clear();
         say(touch_hud->install(gfx));   // before the widescreen layer: the lab rides on the interface hooks it installs
         say(install_widescreen(config.widescreen));
         say(install_detail(config.detail));
@@ -744,7 +862,7 @@ int run(int argc, char** argv) {
             if (std::string(e.what()).find("ExitProcess") == std::string::npos) status = Exit::stopped;
         }
         std::error_code ec;
-        fs::create_directories(settings_dir, ec);
+        fs::create_directories(registry_file.parent_path(), ec);
         // A size forced for this run (--windowed, --width/--height) is not saved: the next run starts from the player's own choice again.
         const bool forced = config.widescreen.enabled && config.widescreen.force_resolution;
         std::ofstream(registry_file, std::ios::binary)

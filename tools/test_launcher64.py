@@ -4,6 +4,7 @@
 
 No window is created: every run here ends before the launcher opens one (--info, --help, a usage error, a missing game folder, --verify-only).
 """
+import os
 import shutil
 import subprocess
 import sys
@@ -252,6 +253,27 @@ class Launcher64(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(", power off,", self.log())   # the command line wins over the file
         self.assertEqual(run(["--power", "turbo"]).returncode, 2)
+
+    def test_the_folder_of_the_saves(self):
+        """The log names the folder of the profiles; --verify-only makes no backup and writes nothing there (save_location.hpp)."""
+        saves = self.tmp / "my saves"
+        profiles = saves / "NFS Underground 2"
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs), "--save-dir", str(saves)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"saves: {profiles} (--save-dir)", self.log())
+        ini = self.write_ini(f"[launcher]\nsave_dir = {profiles}\n")   # naming the profiles folder itself is the same
+        result = run(["--verify-only", "--config", str(ini), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"saves: {profiles} (launcher.ini save_dir)", self.log())
+        result = run(["--verify-only", "--config", str(ini), "--game-dir", str(GAME), "--log-dir", str(self.logs), "--save-dir", str(self.tmp / "cli")])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"saves: {self.tmp / 'cli' / 'NFS Underground 2'} (--save-dir)", self.log(), "--save-dir wins over save_dir=")
+        self.assertFalse(saves.exists(), "--verify-only writes nothing")
+        if sys.platform == "win32":
+            result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            local = Path(os.environ["LOCALAPPDATA"]) / "NFS Underground 2"
+            self.assertIn(f"saves: {local} (the user's Local AppData, as the original game)", self.log())
 
     def test_frame_wait_defaults_to_sleep(self):
         result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])

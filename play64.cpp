@@ -119,6 +119,10 @@ int main(int argc, char** argv) {
             options.d3d9_device = d3d9_device_on_nue_gfx(gfx);
             const fs::path settings_dir = game / "UserFiles", registry_file = settings_dir / "registry64.txt";
             if (fs::exists(registry_file)) options.registry_text = read_file(registry_file);
+            {   // the game's saves: <game dir>/UserFiles/NFS Underground 2 (SHGetFolderPathA answers the folder as drive U:, save_location.hpp)
+                const std::u8string app_data = settings_dir.u8string();
+                options.app_data_path.assign(app_data.begin(), app_data.end());
+            }
             Win32Facade facade(p, options, services.input.get());
 
             // DirectSound on NUE's audio device (NUE is already running: the sink does not start it again); no device -> a silent real-time output.
@@ -135,7 +139,6 @@ int main(int argc, char** argv) {
 
             // The mods with the product's defaults (the launcher's [MAIN] / [MISC] defaults; [detail] as the package's launcher.ini or the options).
             WidescreenSettings widescreen;
-            widescreen.custom_user_directory = "UserFiles";   // the game's saves and settings: this host has no shell folders (SHGetFolderPathA)
             say(install_widescreen(widescreen));
             say(install_detail(detail));
 

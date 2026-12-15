@@ -175,7 +175,7 @@
 | SleepEx | kernel32.dll | 2 |  | bridge | loader | time | implemented |  |
 | Netbios | netapi32.dll | 0 (not reached) |  | OS pass-through | traps | net | trap |  |
 | ShellExecuteA | shell32.dll | 0 (not reached) |  | OS pass-through | system | files | stub | reports SE_ERR_FNF: nothing to open it with |
-| SHGetFolderPathA | shfolder.dll | 1 |  | mod override (mods_registry.cpp) | system | files | stub | answers E_FAIL (a machine without shell folders): the game falls back to its own folder |
+| SHGetFolderPathA | shfolder.dll | 1 |  | system group | system | files | native | CSIDL_LOCAL_APPDATA / CSIDL_APPDATA: drive U:\ = the folder of the saves the launcher chose (docs/SAVES.md); every other folder E_FAIL |
 | lineAnswer | tapi32.dll | 0 (not reached) |  | OS pass-through | traps | net | trap |  |
 | lineClose | tapi32.dll | 0 (not reached) |  | OS pass-through | traps | net | trap |  |
 | lineGetDevCaps | tapi32.dll | 0 (not reached) |  | OS pass-through | traps | net | trap |  |

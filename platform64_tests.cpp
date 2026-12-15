@@ -67,6 +67,11 @@ int main(int argc, char** argv) {
         Platform64 p(c, argv[1], argv[2]);
         std::string bad;
         auto options = parse_win32_layer("all", bad);
+        // The folder the launcher chooses for the saves (save_location.hpp): a simulated root, with a name that is not ASCII and not the guest's code page.
+        const std::filesystem::path app_data = std::filesystem::temp_directory_path() / std::filesystem::path(u8"nfsu2_platform64_appdata_\u00e9\u4e2d");
+        std::filesystem::remove_all(app_data);
+        const std::u8string app_data_text = app_data.u8string();
+        options.app_data_path.assign(app_data_text.begin(), app_data_text.end());
         Win32Facade facade(p, options);
         Guest g{p, c, uint32_t(r<4>(c, 16))};
 
@@ -293,7 +298,28 @@ int main(int argc, char** argv) {
             check((g.call("GetLogicalDrives", {}) & 4) != 0 && g.call("GetDriveTypeA", {g.text("C:\\")}) == 3 && g.call("GetDriveTypeA", {g.text("Q:\\")}) == 1, "drive queries");
             const uint32_t space = g.alloc(24);
             check(g.call("GetDiskFreeSpaceExA", {g.text("C:\\"), space, space + 8, space + 16}) == 1 && m<4>(c, space + 4) == 0x40 && m<4>(c, space + 12) == 0x80, "GetDiskFreeSpaceExA");
-            check(g.call("SHGetFolderPathA", {0, 0x1a, 0, 0, entry}) == 0x80004005u && m<1>(c, entry) == 0, "SHGetFolderPathA fails like a machine without a shell");
+            // The saves: SHGetFolderPathA as the game calls it (SPEED2.EXE 0x4a9c57), then what the game does with the folder.
+            check(g.call("SHGetFolderPathA", {0, 0x801c /* CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE */, 0, 0, entry}) == 0 && g.string_at(entry) == "U:\\", "SHGetFolderPathA(CSIDL_LOCAL_APPDATA) names the app-data folder as drive U:");
+            check(g.call("SHGetFolderPathA", {0, 0x1a /* CSIDL_APPDATA */, 0, 0, entry}) == 0 && g.string_at(entry) == "U:\\", "and CSIDL_APPDATA the same folder");
+            check(g.call("SHGetFolderPathA", {0, 5 /* CSIDL_PERSONAL */, 0, 0, entry}) == 0x80004005u && m<1>(c, entry) == 0, "every other folder fails like a machine without a shell");
+            check((g.call("GetLogicalDrives", {}) & (1u << ('U' - 'A'))) != 0 && g.call("GetDriveTypeA", {g.text("U:\\")}) == 3, "drive U: exists");
+            g.call("CreateDirectoryA", {g.text("U:\\"), 0});
+            check(g.call("CreateDirectoryA", {g.text("U:\\\\NFS Underground 2"), 0}) == 1, "the game's folder (the game joins \"U:\\\" and \"\\NFS Underground 2\")");
+            check(g.call("CreateDirectoryA", {g.text("U:\\NFS Underground 2\\NAME"), 0}) == 1, "a profile folder");
+            const uint32_t profile = g.call("CreateFileA", {g.text("U:\\NFS Underground 2\\NAME\\NAME"), 0xC0000000u, 0, 0, 2 /* CREATE_ALWAYS */, 0x80, 0});
+            check(profile != 0xFFFFFFFFu && g.call("WriteFile", {profile, data, 16, written, 0}) == 1 && g.call("CloseHandle", {profile}) == 1, "the profile's file");
+            {
+                std::ifstream in(app_data / "NFS Underground 2" / "NAME" / "NAME", std::ios::binary);
+                std::string back((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                check(back == "0123456789abcdef", "it is in the native app-data folder");
+            }
+            const uint32_t found = g.alloc(320);
+            const uint32_t search = g.call("FindFirstFileA", {g.text("u:\\nfs underground 2\\*"), found});
+            int entries = search != 0xFFFFFFFFu ? 1 : 0;
+            while (entries && g.call("FindNextFileA", {search, found}) == 1) ++entries;
+            if (search != 0xFFFFFFFFu) g.call("FindClose", {search});
+            check(entries == 3, "the game counts \".\", \"..\" and the profile (any case)");
+            std::filesystem::remove_all(app_data);
             check(g.call("ShellExecuteA", {0, 0, g.text("http://example.invalid"), 0, 0, 1}) <= 32, "ShellExecuteA reports an error");
         }
 

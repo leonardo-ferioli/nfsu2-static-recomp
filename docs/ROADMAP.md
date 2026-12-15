@@ -19,7 +19,9 @@ The fast backend only works on an x86-32 host with the guest image mapped at the
 - **Portable guest memory**: generated code accesses `base + guest_address` (on ARM64 and x86-64 this is one addressing mode with
   a zero-extended 32-bit index and a reserved 4 GiB range), instead of dereferencing the guest address directly.
 - **x87 off the host FPU**: today x87 passes through to the host FPU. On ARM it needs either `double` arithmetic (fast, slightly
-  different precision) or software 80-bit (exact, slower). *Decision* after measuring on the game's hot code.
+  different precision) or software 80-bit (exact, slower). *Decided* (2026-12-15): `double` is the default on every aarch64 output
+  (Android, iOS, macOS ARM, Linux ARM, Windows ARM; `generate_fast.py --host aarch64`), `soft80` stays for reference and validation,
+  x86 hosts use `host`.
 - **Run-time audio modules**: the P-code interpreter has an x86-32 JIT mode; portable targets use the interpreter modes, or a JIT
   per architecture. No JIT is possible on iOS.
 
