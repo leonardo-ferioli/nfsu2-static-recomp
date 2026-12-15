@@ -60,6 +60,10 @@ class _Reader:
         self._handle = handle
         self._base = base
 
+    def read_at(self, offset: int, length: int) -> bytes:
+        """Raw bytes at an offset inside the image's own base, for a reader that indexes the blobs itself."""
+        return self._read_at(offset, length)
+
     def _read_at(self, offset: int, length: int) -> bytes:
         self._handle.seek(self._base + offset)
         data = self._handle.read(length)
