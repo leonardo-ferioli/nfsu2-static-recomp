@@ -21,6 +21,7 @@
 #include "game_trace.hpp"
 #include "touch_controls.hpp"
 #include "touch_layout.hpp"
+#include "main_menu_bar.hpp"
 #include "tap_click.hpp"
 #include "touch_overlay.hpp"
 #ifndef __ANDROID__
@@ -250,6 +251,12 @@ struct TouchHud::Impl {
         if (!game_mouse) return;
         switch (click.poll(now_ns())) {
         case TapClick::Step::press:
+            // The main menu's bar: a finger on an icon beside the selected one (the game lit nothing under it) is a step toward it.
+            if (const int step = main_menu_bar_step(live_guest_reader()); step != 0) {
+                pulse(step < 0 ? 29 : 30);
+                if (trace) say(std::string("touch tap: the main menu's bar, one step ") + (step < 0 ? "left" : "right"));
+                break;
+            }
             game_mouse->button(true, now_ns());
             tap_trace_polls = 8;
             if (trace) say("touch tap: press");
@@ -351,7 +358,8 @@ struct TouchHud::Impl {
             const float dx = x - swipe_x, dy = y - swipe_y;
             if (std::max(std::fabs(dx), std::fabs(dy)) < step) return;
             uint8_t action;
-            if (std::fabs(dx) >= std::fabs(dy)) action = dx < 0 ? 29 : 30;   // finger to the left: the item on the left (the left arrow)
+            // Sideways the bar follows the finger like a phone's: pulled to the left, the item on the right comes in (the right arrow).
+            if (std::fabs(dx) >= std::fabs(dy)) action = dx < 0 ? 30 : 29;
             else action = dy < 0 ? 27 : 28;
             pulse(action);
             swiped = true;
