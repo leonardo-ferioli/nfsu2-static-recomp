@@ -62,6 +62,44 @@ private:
     platform::Window& base_;
 };
 
+// The input the game reads, without the mouse while the touch controls are on screen: Windows turns touches into mouse moves and clicks, and
+// in a race those would turn the camera (the widescreen fix's mouse look) and show the pointer. The fingers reach the touch controls on
+// their own (TouchHud listens to the platform's input directly). In menus and pause the mouse goes through: a touch is a click there.
+class MouseMuteInput final : public platform::Input {
+public:
+    MouseMuteInput(platform::Input& base, const std::atomic<bool>& muted) : base_(base), muted_(muted) {}
+    void pump() override { base_.pump(); }
+    const uint8_t* key_state() override { return base_.key_state(); }
+    uint32_t mouse_state(float* x, float* y) override {
+        const uint32_t buttons = base_.mouse_state(x, y);
+        return muted_.load() ? 0u : buttons;
+    }
+    uint32_t mouse_relative(float* dx, float* dy) override {
+        const uint32_t buttons = base_.mouse_relative(dx, dy);   // consumed either way
+        if (!muted_.load()) return buttons;
+        if (dx) *dx = 0;
+        if (dy) *dy = 0;
+        return 0;
+    }
+    bool mouse_present() override { return base_.mouse_present(); }
+    uint32_t keyboards() override { return base_.keyboards(); }
+    std::vector<platform::GamepadInfo> gamepads() override { return base_.gamepads(); }
+    bool gamepad_state(platform::GamepadId id, platform::GamepadState& out) override { return base_.gamepad_state(id, out); }
+    uint32_t add_listener(Listener listener) override {
+        return base_.add_listener([this, listener = std::move(listener)](const platform::InputEvent& e) {
+            using platform::InputEventKind;
+            const bool mouse = e.kind == InputEventKind::mouse_button || e.kind == InputEventKind::mouse_motion || e.kind == InputEventKind::mouse_wheel;
+            if (mouse && muted_.load()) return;
+            listener(e);
+        });
+    }
+    void remove_listener(uint32_t id) override { base_.remove_listener(id); }
+
+private:
+    platform::Input& base_;
+    const std::atomic<bool>& muted_;
+};
+
 std::string read_file(const fs::path& file) {
     std::ifstream in(file, std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -82,6 +120,7 @@ struct TouchHud::Impl {
     std::unique_ptr<platform::VirtualPadInput> pad_input;
     std::unique_ptr<GameTrace> trace;          // NFSU2_TOUCH_TRACE=1: the game's state in the log, once a frame
     std::unique_ptr<PointerGuardWindow> window;   // game_window()
+    std::unique_ptr<MouseMuteInput> mouse_mute;   // game_input(): no mouse for the game while the controls are on screen
 
     // The system's mouse pointer: hidden while the HUD is touch (menus included: a touch is still a click there, the pointer is not wanted),
     // given back when the HUD becomes classic. The game shows it again with ShowCursor at times, so it is hidden again twice a second.
@@ -247,7 +286,11 @@ platform::Window& TouchHud::game_window(platform::Window& base) {
 }
 
 platform::Input& TouchHud::game_input() {
-    return impl_->pad_input ? static_cast<platform::Input&>(*impl_->pad_input) : impl_->input;
+    if (!impl_->mouse_mute) {
+        platform::Input& inner = impl_->pad_input ? static_cast<platform::Input&>(*impl_->pad_input) : impl_->input;
+        impl_->mouse_mute = std::make_unique<MouseMuteInput>(inner, impl_->controls_shown);
+    }
+    return *impl_->mouse_mute;
 }
 
 void TouchHud::set_pad_sink(PadSink sink) {
