@@ -22,8 +22,8 @@ ScreenRect place_touch_element(const TouchElement& e, float width, float height,
 }
 
 std::vector<TouchElement> movement_touch_elements() {
-    // The art: hud_aaa/*.png in the touch assets folder (tools/gen_touch_hud_art.py), rest pictures; the pressed ones are for the touch step.
-    // The layout the user made in tools/touch_hud_editor.html (its touch_layout.ini, taken as it is), in 1200 x 800 reference units: the
+    // The art: hud_aaa/*.png in the touch assets folder (modules/touch_hud/tools/gen_touch_hud_art.py), rest pictures; the pressed ones are for the touch step.
+    // The layout the user made in modules/touch_hud/tools/touch_hud_editor.html (its touch_layout.ini, taken as it is), in 1200 x 800 reference units: the
     // steering ovals at the bottom left with their chevrons towards the outer ends; on the right the gas large under the speedometer (which,
     // moved up by the lab, ends 233 above the bottom and 292 from the right), sticking out past its left edge, the brake right of it, the
     // handbrake left of it, the nitro up and to the left; pause under the bank.
@@ -94,7 +94,7 @@ bool parse_touch_layout(const std::string& text, std::vector<TouchElement>& out,
 
 std::string touch_layout_text(const std::vector<TouchElement>& elements) {
     std::ostringstream t;
-    t << "; Touch HUD layout for nfsu2_launcher64 (tools/touch_hud_editor.html). Units: the 1200 x 800 reference screen.\n";
+    t << "; Touch HUD layout for nfsu2_launcher64 (modules/touch_hud/tools/touch_hud_editor.html). Units: the 1200 x 800 reference screen.\n";
     for (const TouchElement& e : elements)
         t << "\n[element " << e.id << "]\nimage=" << e.image << "\nx=" << e.x << "\ny=" << e.y << "\nw=" << e.w << "\nh=" << e.h << "\npad=" << e.pad
           << "\nopacity=" << e.opacity << "\n";

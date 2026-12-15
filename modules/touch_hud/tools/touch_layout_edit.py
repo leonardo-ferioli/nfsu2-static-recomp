@@ -2,16 +2,16 @@
 """Edits touch_layout.ini (the touch controls, 1200 x 800 reference units) from the command line: the lab's `touch` commands.
 
 A running game with the touch HUD watches the file and shows every change at once (TouchOverlay::watch_layout), so this is how the controls
-are moved and resized inside the game. Through tools/hudlab.py:
+are moved and resized inside the game. Through modules/touch_hud/tools/hudlab.py:
 
-    python tools/hudlab.py --assets "<touch assets folder>" touch list
-    python tools/hudlab.py --assets ... touch gas scale=1.2                    every size times 1.2, about each control's own centre
-    python tools/hudlab.py --assets ... touch nitro dx=-10 dy=5                move (reference units; y grows downwards)
-    python tools/hudlab.py --assets ... touch gas x=1010 y=630                 put the centre there
-    python tools/hudlab.py --assets ... touch gas h=170                        size (the other side keeps the aspect unless given too)
-    python tools/hudlab.py --assets ... touch gas,brake,nitro,handbrake around=gas scale=1.1
+    python modules/touch_hud/tools/hudlab.py --assets "<touch assets folder>" touch list
+    python modules/touch_hud/tools/hudlab.py --assets ... touch gas scale=1.2                    every size times 1.2, about each control's own centre
+    python modules/touch_hud/tools/hudlab.py --assets ... touch nitro dx=-10 dy=5                move (reference units; y grows downwards)
+    python modules/touch_hud/tools/hudlab.py --assets ... touch gas x=1010 y=630                 put the centre there
+    python modules/touch_hud/tools/hudlab.py --assets ... touch gas h=170                        size (the other side keeps the aspect unless given too)
+    python modules/touch_hud/tools/hudlab.py --assets ... touch gas,brake,nitro,handbrake around=gas scale=1.1
                                                                                the whole group bigger: sizes and distances from gas's centre
-    python tools/hudlab.py --assets ... touch all opacity=0.9
+    python modules/touch_hud/tools/hudlab.py --assets ... touch all opacity=0.9
 
 Controls are named by their id ([element ID]); several with commas, or `all`.
 """

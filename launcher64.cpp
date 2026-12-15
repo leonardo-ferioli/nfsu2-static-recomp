@@ -19,12 +19,7 @@
 #include "win32_facade_d3d9_nue.hpp"
 #include "mods_widescreen.hpp"
 #include "mods_detail.hpp"
-#include "hud_mode.hpp"
-#include "hud_mode_input.hpp"
-#include "touch_overlay.hpp"
-#ifndef __ANDROID__
-#include "hud_lab_glue.hpp"
-#endif
+#include "touch_hud.hpp"          // the touch HUD module (modules/touch_hud)
 #include "platform/nue/nue_platform.hpp"
 #include "platform/services.hpp"
 #include "platform/audio/dsound_install.hpp"
@@ -39,6 +34,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -55,7 +51,6 @@ extern const unsigned embedded_image_block_count;
 
 // (NUE exports NvOptimusEnablement and AmdPowerXpressRequestHighPerformance: on a laptop with two graphics processors the game runs on the fast one.)
 
-namespace nfsu2raw::mods { bool fe_in_race(); }   // mods_frontend.cpp: a race or free roam is on screen (the race HUD is drawn)
 
 using namespace nfsu2raw;
 using namespace nfsu2raw::launcher_ini;
@@ -80,7 +75,7 @@ const char* usage_text =
     "  --windowed           abre el juego en una ventana con borde (1280x720 salvo que se indique otra con --width/--height)\n"
     "  --hud auto|classic|touch          HUD de carrera: auto = clasico con teclado o mando conectado, tactil sin ninguno\n"
     "  --touch-assets CARPETA            imagenes de los controles tactiles (arrows/, pedals/...; por defecto touch junto al programa)\n"
-    "  --hud-lab            laboratorio de HUD: edita el HUD de carrera en vivo con comandos de texto (tools/hudlab.py); ver docs/HUD_LAB.md\n"
+    "  --hud-lab            laboratorio de HUD: edita el HUD de carrera en vivo con comandos de texto (modules/touch_hud/tools/hudlab.py); ver modules/touch_hud/HUD_LAB.md\n"
     "  --hud-lab-dir CARPETA  carpeta del laboratorio (disposiciones .ini, cmd.txt/reply.txt, capturas; por defecto hud_lab)\n"
     "  --hud-lab-layout NOMBRE disposicion que se carga al empezar (por defecto: original = el HUD del juego tal cual)\n"
     "  --world-detail original|high|max   distancia de los modelos detallados del escenario ([detail] world_detail)\n"
@@ -98,10 +93,7 @@ struct Config {
     bool trace = true, verify_only = false, info = false, help = false, version = false;
     WidescreenSettings widescreen;
     DetailSettings detail;
-    nfsu2::hud::HudSetting hud = nfsu2::hud::HudSetting::automatic;   // [touch] hud / --hud
-    fs::path touch_assets;                                            // [touch] assets / --touch-assets (empty: "touch" next to the program)
-    bool hud_lab = false;                                             // --hud-lab: the HUD lab (hud_lab.hpp)
-    std::string hud_lab_dir = "hud_lab", hud_lab_layout;
+    nfsu2::touchhud::TouchHudSettings touch;                          // [touch], --hud, --touch-assets, --hud-lab* (the touch HUD module)
     std::vector<std::string> notes;   // [launcher] keys of the 32-bit launcher that this one does not use (written to the log)
 };
 
@@ -138,21 +130,12 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
     else throw std::runtime_error(origin + ": unknown key " + key);
 }
 
-// [touch]: the race HUDs (hud_mode.hpp).
-void apply_touch_setting(Config& config, const std::string& key, const std::string& value, const std::string& origin) {
-    if (key == "hud") {
-        if (!nfsu2::hud::parse_hud_setting(value, config.hud)) throw std::runtime_error(origin + ": hud must be auto, classic or touch");
-    } else if (key == "assets") {
-        config.touch_assets = fs::absolute(utf8_path(value));
-    } else throw std::runtime_error(origin + ": unknown key " + key + " in [touch]");
-}
-
 void load_ini(const fs::path& file, Config& config, bool explicit_file) {
     const bool read = read_ini(file, [&](const IniLine& line) {
         if (is_widescreen_section(line.section)) { apply_widescreen_setting(config.widescreen, line.section, line.key, value_before_comment(line.value), line.origin); return; }
         if (line.section == "detail") { apply_detail_setting(config.detail, line.key, line.value, line.origin); return; }
         if (line.section == "speed") { config.notes.push_back(line.origin + ": [speed] is a section of the 32-bit launcher; not used here"); return; }
-        if (line.section == "touch") { apply_touch_setting(config, line.key, value_before_comment(line.value), line.origin); return; }
+        if (line.section == "touch") { nfsu2::touchhud::apply_touch_setting(config.touch, line.key, line.value, line.origin); return; }
         if (!line.section.empty() && line.section != "launcher") return;   // other sections belong to future components
         apply_setting(config, line.key, line.value, line.base, line.origin);
     });
@@ -195,9 +178,9 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--windowed") windowed_requested = true;
         else if (arg == "--hud") touch_overrides.emplace_back("hud", value());
         else if (arg == "--touch-assets") touch_overrides.emplace_back("assets", value());
-        else if (arg == "--hud-lab") config.hud_lab = true;
-        else if (arg == "--hud-lab-dir") config.hud_lab_dir = value();
-        else if (arg == "--hud-lab-layout") config.hud_lab_layout = value();
+        else if (arg == "--hud-lab") config.touch.lab = true;
+        else if (arg == "--hud-lab-dir") config.touch.lab_dir = value();
+        else if (arg == "--hud-lab-layout") config.touch.lab_layout = value();
         else throw std::runtime_error("opcion desconocida: " + arg);
     }
     if (windowed_requested) {
@@ -214,7 +197,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
     for (const auto& [key, value] : overrides) apply_setting(config, key, value, fs::current_path(), "command line");
     for (const auto& [key, value] : widescreen_overrides) apply_widescreen_setting(config.widescreen, "widescreen", key, value, "command line");
     for (const auto& [key, value] : detail_overrides) apply_detail_setting(config.detail, key, value, "command line");
-    for (const auto& [key, value] : touch_overrides) apply_touch_setting(config, key, value, "command line");
+    for (const auto& [key, value] : touch_overrides) nfsu2::touchhud::apply_touch_setting(config.touch, key, value, "command line");
     return config;
 }
 
@@ -286,7 +269,7 @@ std::string describe(const Config& config) {
     text << "settings: scenery " << world[config.detail.world < 0 || config.detail.world > 2 ? 0 : config.detail.world]
          << ", cars " << (config.detail.cars ? "max" : "original") << ", streamer look-ahead " << config.detail.streamer_lookahead << " s"
          << ", widescreen " << (w.enabled ? "on" : "off") << ", fps limit " << w.fps_limit << ", window mode " << w.windowed_mode
-         << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off") << ", hud " << nfsu2::hud::name(config.hud);
+         << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off") << ", hud " << config.touch.hud;
     return text.str();
 }
 
@@ -368,23 +351,8 @@ int run(int argc, char** argv) {
         return Exit::stopped;
     }
     nfsu2::platform::set_services({services.display.get(), services.window.get()});
-    // The race HUD (hud_mode.hpp): classic while a hardware keyboard or a gamepad is connected, touch while neither is; decided now and again whenever
-    // one is connected or disconnected. The listener runs on the thread that pumps the input (the game's window thread); the choice is published for
-    // the parts that draw the HUD.
-    auto* hud_input = services.input.get();
-    const auto keyboard_count = [hud_input] { return hud_input->keyboards(); };
-    const auto gamepad_count = [hud_input] { return uint32_t(hud_input->gamepads().size()); };
-    nfsu2::hud::HudModeSelector hud_selector(config.hud, keyboard_count(), gamepad_count());
-    nfsu2::hud::HudInputFeed hud_feed(hud_selector, keyboard_count, gamepad_count);
-    nfsu2::hud::set_current_hud_mode(hud_selector.mode());
-    logger.info(std::string("HUD: ") + nfsu2::hud::name(hud_selector.mode()) + " (setting " + nfsu2::hud::name(config.hud) + ", " + hud_selector.reason() +
-                ", keyboards " + std::to_string(hud_selector.keyboards()) + ", gamepads " + std::to_string(hud_selector.gamepads()) + ")");
-    const uint32_t hud_listener = services.input->add_listener([&](const nfsu2::platform::InputEvent& e) {
-        if (!hud_feed.feed(e)) return;
-        nfsu2::hud::set_current_hud_mode(hud_selector.mode());
-        logger.info(std::string("HUD: ") + nfsu2::hud::name(hud_selector.mode()) + " (" + hud_selector.reason() + ", keyboards " +
-                    std::to_string(hud_selector.keyboards()) + ", gamepads " + std::to_string(hud_selector.gamepads()) + ")");
-    });
+    // The touch HUD module (modules/touch_hud/touch_hud.hpp): the race HUD choice, the touch controls over the game and the HUD lab.
+    auto touch_hud = std::make_unique<nfsu2::touchhud::TouchHud>(config.touch, *services.input, program_dir, [](const std::string& text) { logger.info(text); });
     // nue_gfx on that window: bgfx on the platform's renderer, with the handle counts the Direct3D 9 layer needs for a race of this game.
     nue_gfx_desc gd;
     NUE_STRUCT_INIT(&gd);
@@ -393,7 +361,7 @@ int run(int argc, char** argv) {
     // The game asks for 16x anisotropic filtering on most draws. Without this flag bgfx resets every anisotropic sampler to 1x (on Direct3D 11:
     // MaxAnisotropy 1): far and grazing surfaces (road, map, traffic) blur, and the sharp top mip level only shows close to the camera.
     gd.flags = NUE_GFX_MAXANISOTROPY;
-    if (config.hud_lab) gd.flags |= NUE_GFX_CAPTURE;   // the lab's screenshots (the next presented frame)
+    gd.flags |= touch_hud->gfx_flags();
     gd.max_texture_handles = 16384; gd.max_buffer_handles = 16384; gd.max_framebuffer_handles = 1024;
     gd.transient_vertex_mb = 64; gd.transient_index_mb = 16;
     gd.shader_cache_dir = "cache:shaders/d3d9";
@@ -421,31 +389,7 @@ int run(int argc, char** argv) {
         options.window = services.window.get();
         options.display = services.display.get();
         options.d3d9_device = d3d9_device_on_nue_gfx(gfx);
-        // The touch controls over the game: the user's images, drawn while the HUD is touch and a race or free roam is on screen.
-        const fs::path touch_assets = config.touch_assets.empty() ? program_dir / "touch" : config.touch_assets;
-        // The controls: touch_layout.ini in the assets folder (written by tools/touch_hud_editor.html), or the built-in layout.
-        std::vector<nfsu2::hud::TouchElement> touch_elements = nfsu2::hud::movement_touch_elements();
-        const fs::path touch_layout_file = touch_assets / "touch_layout.ini";
-        if (std::error_code exists_error; fs::exists(touch_layout_file, exists_error)) {
-            std::string layout_error;
-            if (nfsu2::hud::parse_touch_layout(read_file(touch_layout_file), touch_elements, layout_error))
-                say("touch HUD: " + std::to_string(touch_elements.size()) + " controls from " + touch_layout_file.string());
-            else
-                say("touch HUD: " + touch_layout_file.string() + " not used (" + layout_error + "); built-in layout");
-        } else {
-            say("touch HUD: built-in layout (no " + touch_layout_file.string() + ")");
-        }
-        nfsu2::hud::TouchOverlay touch_overlay(touch_assets, touch_elements,
-                                               [] {
-            if (nfsu2::hud::current_hud_mode() != nfsu2::hud::HudMode::touch || !nfsu2raw::mods::fe_in_race()) return false;
-#ifndef __ANDROID__
-            if (nfsu2::hudlab::hud_lab_scene_busy()) return false;   // the lab's "scene" frames show the game alone
-#endif
-            return true;
-        }, say);
-        touch_overlay.watch_layout(touch_layout_file);   // edits to touch_layout.ini (the lab's touch commands, the editor) and to the art show at once
-        options.d3d9_overlay = [&touch_overlay](nue::d3d9::Device& device, uint32_t width, uint32_t height) { touch_overlay.draw(device, width, height); };
-        say("touch HUD: images from " + touch_assets.string());
+        options.d3d9_overlay = touch_hud->overlay();   // the touch controls over the game
         const fs::path settings_dir = game / "UserFiles", registry_file = settings_dir / "registry64.txt";
         if (fs::exists(registry_file)) options.registry_text = read_file(registry_file);
         Win32Facade facade(p, options, services.input.get());
@@ -464,15 +408,7 @@ int run(int argc, char** argv) {
 
         // The mods with the launcher.ini settings. The game's saves and settings go to UserFiles in the game folder: this host has no shell folders.
         if (config.widescreen.custom_user_directory.empty() || config.widescreen.custom_user_directory == "0") config.widescreen.custom_user_directory = "UserFiles";
-#ifndef __ANDROID__
-        if (config.hud_lab) {
-            // Before the widescreen layer: it installs the interface hooks the lab rides on. The game is not changed otherwise.
-            const std::string lab_error = nfsu2::hudlab::install_hud_lab(config.hud_lab_dir, config.hud_lab_layout, gfx);
-            say(lab_error.empty() ? "HUD lab: on, folder " + fs::absolute(utf8_path(config.hud_lab_dir)).string() + ", layout " + (config.hud_lab_layout.empty() ? "original" : config.hud_lab_layout) +
-                                  " (it edits the touch HUD: its changes show only while the HUD is touch, --hud touch on a PC)"
-                                  : "HUD lab: not started: " + lab_error);
-        }
-#endif
+        say(touch_hud->install(gfx));   // before the widescreen layer: the lab rides on the interface hooks it installs
         say(install_widescreen(config.widescreen));
         say(install_detail(config.detail));
 
@@ -496,7 +432,7 @@ int run(int argc, char** argv) {
         status = Exit::stopped;
     }
     arena.reset();
-    services.input->remove_listener(hud_listener);
+    touch_hud.reset();   // before the platform's services: it listens to their input
     nfsu2::platform::set_services({});
     nue_gfx_destroy(gfx);
     services = {};

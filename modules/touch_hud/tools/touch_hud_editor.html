@@ -7,7 +7,7 @@
 <!--
   Editor of the touch HUD of the NFSU2 64-bit port, outside the game. Open this file in a browser (no server, no network).
 
-  Scene: the HUD lab's "scene" command (nfsu2_launcher64 --hud-lab, tools/hudlab.py scene) writes hud_lab/scene/: clean.png (the game with
+  Scene: the HUD lab's "scene" command (nfsu2_launcher64 --hud-lab, modules/touch_hud/tools/hudlab.py scene) writes hud_lab/scene/: clean.png (the game with
   the whole HUD hidden), piece_<key>.png (each piece of the game's HUD cut out), scene.ini (where each piece is and how many interface units a
   pixel is) and layout.ini (the lab layout in use). Opening that folder shows the game still with every piece of its HUD as a layer.
 
@@ -128,7 +128,7 @@ textarea{width:100%;height:150px;font:12px/1.4 ui-monospace,Consolas,monospace;c
 <script>
 {
 const REF_W = 1200, REF_H = 800;
-// The touch controls as the game has them by default (touch_layout.cpp, movement_touch_elements): art from hud_aaa/ (tools/gen_touch_hud_art.py).
+// The touch controls as the game has them by default (touch_layout.cpp, movement_touch_elements): art from hud_aaa/ (modules/touch_hud/tools/gen_touch_hud_art.py).
 const centred = (id, image, cx, cy, w, h, share) => ({id, image, x: cx - w / 2, y: cy - h / 2, w, h, pad: h / 2 * (1 / share - 1), opacity: 1});
 // The layout the user made in the editor (its touch_layout.ini, taken as it is).
 const defaults = () => [
@@ -301,7 +301,7 @@ function render() {
 
 // ---- files: touch_layout.ini
 function toIni() {
-  let t = '; Touch HUD layout for nfsu2_launcher64 (tools/touch_hud_editor.html). Units: the 1200 x 800 reference screen.\n';
+  let t = '; Touch HUD layout for nfsu2_launcher64 (modules/touch_hud/tools/touch_hud_editor.html). Units: the 1200 x 800 reference screen.\n';
   t += '; Each control: top-left corner x, y and size w, h of the button; pad = transparent border of the image; opacity 0..1.\n';
   t += '; image: a file in the touch assets folder (a bare name is searched in its subfolders), or @disc, @disc_pressed, @chevron_left, @chevron_right, @chevron_left_double, @chevron_right_double.\n';
   for (const e of els) t += `\n[element ${e.id}]\nimage=${e.image}\nx=${num(e.x)}\ny=${num(e.y)}\nw=${num(e.w)}\nh=${num(e.h)}\npad=${num(e.pad)}\nopacity=${num(e.opacity)}\n`;
@@ -331,7 +331,7 @@ function hudIni() {
   const name = (scene && scene.layout && scene.layout !== 'original') ? scene.layout : 'tactil_v1';
   const groups = new Map(scene ? scene.groups : []);       // everything layout.ini had, pieces off screen included
   for (const p of pieces) groups.set(p.key, {name: p.name, dx: p.dx, dy: p.dy, scale: p.scale, hide: p.hide});
-  let t = '# NUE HUD lab layout. Units: virtual interface units of the original layout (480 tall). Written by tools/touch_hud_editor.html.\n';
+  let t = '# NUE HUD lab layout. Units: virtual interface units of the original layout (480 tall). Written by modules/touch_hud/tools/touch_hud_editor.html.\n';
   t += `[layout]\nname=${name}\nbased_on=${name}\n`;
   for (const [key, g] of [...groups].sort((a, b) => a[0] < b[0] ? -1 : 1)) {
     t += `\n[group ${key}]\n`;
@@ -600,7 +600,7 @@ $('savehud').onclick = () => {
   status(`guardado ${name}.ini: ponlo en hud_lab (sustituye al de antes)`);
 };
 
-// Everything bundled into this page by tools/make_hud_editor.py: the scene, the assets and touch_layout.ini, so nothing has to be opened.
+// Everything bundled into this page by modules/touch_hud/tools/make_hud_editor.py: the scene, the assets and touch_layout.ini, so nothing has to be opened.
 const pre = window.EDITOR_PRELOAD;
 if (pre) {
   for (const [name, url] of Object.entries(pre.assets || {})) images.set(name, url);

@@ -15,7 +15,7 @@ numbers to the touch HUD code (`touch_hud_layout.hpp`, owned by the touch-screen
   `mods_anchor.cpp`. Objects that touch each other are one *group* (a speedometer, the minimap, the nitro bar...). With `--hud-lab` every group gets a
   4-hex-digit **key** (a hash of where the game puts its first object) and the lab can add a translation / scale / hide on top of the widescreen layer's
   own placement (`mods_hud_lab_hook.hpp` is the only seam; with the lab off nothing changes).
-* Commands are text lines; `tools/hudlab.py` hands them to the running game through files in the lab folder (`cmd.txt` in, `reply.txt` out) and prints
+* Commands are text lines; `modules/touch_hud/tools/hudlab.py` hands them to the running game through files in the lab folder (`cmd.txt` in, `reply.txt` out) and prints
   the answer. The game looks about 10 times a second.
 * `snap` writes a PNG of the next presented frame with every group outlined and labelled with its key.
 
@@ -23,11 +23,11 @@ numbers to the touch HUD code (`touch_hud_layout.hpp`, owned by the touch-screen
 
 ```powershell
 nfsu2_launcher64.exe --hud-lab                      # folder hud_lab next to the working directory; --hud-lab-dir X / --hud-lab-layout NAME
-python tools/hudlab.py list                         # the groups seen in the last frames: key, box, override
-python tools/hudlab.py snap                         # hud_lab/snap_1.png with the outlines
-python tools/hudlab.py "name 3fa2 speedometer" "set speedometer dx=-60 dy=30 scale=0.8"
-python tools/hudlab.py "to speedometer 700 400"     # centre of the group at (700, 400) of the original 480-tall space
-python tools/hudlab.py save touch_v1                # hud_lab/touch_v1.ini (also: layouts, load NAME, copy A B, reset KEY|all, status)
+python modules/touch_hud/tools/hudlab.py list                         # the groups seen in the last frames: key, box, override
+python modules/touch_hud/tools/hudlab.py snap                         # hud_lab/snap_1.png with the outlines
+python modules/touch_hud/tools/hudlab.py "name 3fa2 speedometer" "set speedometer dx=-60 dy=30 scale=0.8"
+python modules/touch_hud/tools/hudlab.py "to speedometer 700 400"     # centre of the group at (700, 400) of the original 480-tall space
+python modules/touch_hud/tools/hudlab.py save touch_v1                # hud_lab/touch_v1.ini (also: layouts, load NAME, copy A B, reset KEY|all, status)
 ```
 
 Groups only exist while they are on screen: start a race (or any screen that draws the HUD), then `list`.
@@ -41,15 +41,15 @@ group's centre; `hide=1` collapses it. Layout files are plain text and safe to e
 ## The touch controls
 
 The touch HUD's controls are read from `touch_layout.ini` in the touch assets folder (`--touch-assets`). The running game watches that file and
-the images it names (about twice a second): a change shows at once, no restart. `tools/hudlab.py` edits the file:
+the images it names (about twice a second): a change shows at once, no restart. `modules/touch_hud/tools/hudlab.py` edits the file:
 
-    python tools/hudlab.py --assets "<touch assets>" touch list
-    python tools/hudlab.py --assets ... touch gas scale=1.2                                every size times 1.2, about the control's centre
-    python tools/hudlab.py --assets ... touch nitro dx=-10 dy=5                            move (1200 x 800 reference units)
-    python tools/hudlab.py --assets ... touch gas h=170                                    size, keeping the aspect
-    python tools/hudlab.py --assets ... touch gas,brake,nitro,handbrake around=gas scale=1.1   the group bigger, distances from gas too
+    python modules/touch_hud/tools/hudlab.py --assets "<touch assets>" touch list
+    python modules/touch_hud/tools/hudlab.py --assets ... touch gas scale=1.2                                every size times 1.2, about the control's centre
+    python modules/touch_hud/tools/hudlab.py --assets ... touch nitro dx=-10 dy=5                            move (1200 x 800 reference units)
+    python modules/touch_hud/tools/hudlab.py --assets ... touch gas h=170                                    size, keeping the aspect
+    python modules/touch_hud/tools/hudlab.py --assets ... touch gas,brake,nitro,handbrake around=gas scale=1.1   the group bigger, distances from gas too
 
-(`NFSU2_TOUCH_ASSETS` can stand for `--assets`.) The art (`tools/gen_touch_hud_art.py`, `--res 3` by default) is drawn three times larger than
+(`NFSU2_TOUCH_ASSETS` can stand for `--assets`.) The art (`modules/touch_hud/tools/gen_touch_hud_art.py`, `--res 3` by default) is drawn three times larger than
 its use, so a control made bigger in the game stays sharp; regenerating it while the game runs reloads the textures.
 
 ## What is verified

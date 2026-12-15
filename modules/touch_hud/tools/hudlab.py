@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """Sends commands to a running `nfsu2_launcher64 --hud-lab` and prints the answers (see hud_lab_glue.hpp for the protocol).
 
-    python tools/hudlab.py list
-    python tools/hudlab.py "set 3fa2 dx=-40 scale=0.8" "snap"
-    python tools/hudlab.py --dir hud_lab save touch_v1
+    python modules/touch_hud/tools/hudlab.py list
+    python modules/touch_hud/tools/hudlab.py "set 3fa2 dx=-40 scale=0.8" "snap"
+    python modules/touch_hud/tools/hudlab.py --dir hud_lab save touch_v1
 
 Every argument is one command. The game polls the folder a few times a second; the answer is printed when it arrives.
 
 The touch controls (touch_layout.ini in the touch assets folder; the running game shows each change at once):
 
-    python tools/hudlab.py --assets "<touch assets folder>" touch list
-    python tools/hudlab.py --assets ... touch gas scale=1.2
-    python tools/hudlab.py --assets ... touch gas,brake,nitro,handbrake around=gas scale=1.1
-(see tools/touch_layout_edit.py for every setting)
+    python modules/touch_hud/tools/hudlab.py --assets "<touch assets folder>" touch list
+    python modules/touch_hud/tools/hudlab.py --assets ... touch gas scale=1.2
+    python modules/touch_hud/tools/hudlab.py --assets ... touch gas,brake,nitro,handbrake around=gas scale=1.1
+(see modules/touch_hud/tools/touch_layout_edit.py for every setting)
 """
 import argparse
 import os

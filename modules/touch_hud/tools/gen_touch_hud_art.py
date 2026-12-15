@@ -1,7 +1,7 @@
 """Draws the touch HUD's buttons from scratch and writes them as PNG (RGBA, straight alpha), 4x the size they are shown at on the
 1200 x 800 reference screen. Pure Python (no image library): shapes are signed distances, antialiased over one pixel.
 
-    python tools/gen_touch_hud_art.py <output folder>
+    python modules/touch_hud/tools/gen_touch_hud_art.py <output folder>
 
 Style: dark translucent glass with a light rim that fades from the upper left, a soft sheen at the top, a soft shadow under the
 shape; white icons with a top-to-bottom gradient and a drop shadow. Monochrome: white, black and greys only (the user's choice). Every control has a rest and a pressed picture (nitro also an empty one), named <control>_<state>.png.

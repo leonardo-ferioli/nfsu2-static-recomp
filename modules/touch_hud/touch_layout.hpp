@@ -26,7 +26,7 @@ ScreenRect place_touch_element(const TouchElement& e, float width, float height,
 // The movement controls: steering arrows (left side, bottom) and the brake and gas pedals (right side), at rest.
 std::vector<TouchElement> movement_touch_elements();
 
-// touch_layout.ini, the file the external editor (tools/touch_hud_editor.html) writes into the touch assets folder: one [element NAME] section
+// touch_layout.ini, the file the external editor (modules/touch_hud/tools/touch_hud_editor.html) writes into the touch assets folder: one [element NAME] section
 // per control with image, x, y, w, h, pad, opacity; ';' and '#' start comments. False (and `error`) when the text has no element or a value is
 // not a number; unknown keys are ignored.
 bool parse_touch_layout(const std::string& text, std::vector<TouchElement>& out, std::string& error);

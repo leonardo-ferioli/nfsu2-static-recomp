@@ -110,26 +110,6 @@ if(NFSU2_WITH_NUE AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SO
     set_property(TARGET nue_platform_tests PROPERTY INCLUDE_DIRECTORIES "")
     target_link_libraries(nue_platform_tests PRIVATE nfsu2_platform_nue)
     add_test(NAME nue_platform COMMAND nue_platform_tests)
-    # The two race HUDs (classic, touch) and the live choice between them (hud_mode.hpp): plain logic, tested without a window.
-    add_library(nfsu2_hud STATIC hud_mode.cpp touch_layout.cpp)
-    set_property(TARGET nfsu2_hud PROPERTY INCLUDE_DIRECTORIES "")
-    target_include_directories(nfsu2_hud PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")
-    add_executable(hud_mode_tests hud_mode_tests.cpp)
-    set_property(TARGET hud_mode_tests PROPERTY INCLUDE_DIRECTORIES "")
-    target_link_libraries(hud_mode_tests PRIVATE nfsu2_hud)
-    add_test(NAME hud_mode COMMAND hud_mode_tests)
-    add_executable(touch_layout_tests touch_layout_tests.cpp)
-    set_property(TARGET touch_layout_tests PROPERTY INCLUDE_DIRECTORIES "")
-    target_link_libraries(touch_layout_tests PRIVATE nfsu2_hud)
-    add_test(NAME touch_layout COMMAND touch_layout_tests)
-    # The HUD lab (hud_lab.hpp): live editing of the race HUD groups, layouts, text commands and outlined screenshots; plain logic, tested without a window.
-    add_library(nfsu2_hud_lab STATIC hud_lab.cpp hud_lab_image.cpp)
-    set_property(TARGET nfsu2_hud_lab PROPERTY INCLUDE_DIRECTORIES "")
-    target_include_directories(nfsu2_hud_lab PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_executable(hud_lab_tests hud_lab_tests.cpp)
-    set_property(TARGET hud_lab_tests PROPERTY INCLUDE_DIRECTORIES "")
-    target_link_libraries(hud_lab_tests PRIVATE nfsu2_hud_lab)
-    add_test(NAME hud_lab COMMAND hud_lab_tests)
 else()
     message(STATUS "NUE left out of the 64-bit build: git submodule update --init --recursive third_party/nue-engine")
 endif()
@@ -368,6 +348,8 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
         target_compile_definitions(speed_fast64 PRIVATE NFSU2_RUNNER_AUDIO_NUE=1)
     endif()
     if(NFSU2_HAVE_NUE AND NFSU2_D3D9_GROUP)
+        # The touch HUD module (modules/touch_hud/touch_hud.hpp): its own folder, started by the launcher with one object; its tests run without a window.
+        add_subdirectory(modules/touch_hud)
         # The game in a NUE window (plan H5): NUE's window, input, audio and nue_gfx with NUE's Direct3D 9 layer. Opens a window: not a ctest.
         add_executable(nfsu2_play64 play64.cpp)
         set_property(TARGET nfsu2_play64 PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")   # NUE's headers, not the in-tree copy
@@ -383,18 +365,18 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
             DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_image.py" "${CMAKE_CURRENT_SOURCE_DIR}/generated/platform_image.inc" ${IMAGE_BLOCK_FILES64} VERBATIM)
         if(ANDROID)
             # Android: the app's native library, libmain.so, which SDL's activity loads and calls through SDL_main (nue::entry -> nue_main); 16 KB pages.
-            add_library(nfsu2_launcher64 SHARED launcher64.cpp launcher_ini.cpp touch_overlay.cpp "${IMAGE_DATA64_CPP}")
+            add_library(nfsu2_launcher64 SHARED launcher64.cpp launcher_ini.cpp "${IMAGE_DATA64_CPP}")
             set_target_properties(nfsu2_launcher64 PROPERTIES OUTPUT_NAME main)
             # SDL_main (nue::entry's main, renamed by SDL_main.h) is in a static library and nothing in the program calls it: the activity looks it up
             # by name, so the linker is told to keep it.
             target_link_options(nfsu2_launcher64 PRIVATE -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -Wl,--undefined=SDL_main)
             target_link_libraries(nfsu2_launcher64 PRIVATE log android)
         else()
-            add_executable(nfsu2_launcher64 WIN32 launcher64.cpp launcher_ini.cpp hud_lab_glue.cpp touch_overlay.cpp "${IMAGE_DATA64_CPP}")
+            add_executable(nfsu2_launcher64 WIN32 launcher64.cpp launcher_ini.cpp "${IMAGE_DATA64_CPP}")
         endif()
         set_property(TARGET nfsu2_launcher64 PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")
         set_source_files_properties("${IMAGE_DATA64_CPP}" PROPERTIES COMPILE_OPTIONS "-Wno-c23-extensions;-Wno-c++-extensions")
-        target_link_libraries(nfsu2_launcher64 PRIVATE nue::entry nfsu2_platform_nue nfsu2_audio_nue nfsu2_fast64 nfsu2_hud nfsu2_hud_lab)
+        target_link_libraries(nfsu2_launcher64 PRIVATE nue::entry nfsu2_platform_nue nfsu2_audio_nue nfsu2_fast64 nfsu2_touch_hud)
         if(TARGET Python3::Interpreter)
             add_test(NAME launcher64_cli COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_launcher64.py" $<TARGET_FILE:nfsu2_launcher64> "${GAME_DIR}")
         endif()

@@ -107,7 +107,7 @@ void NUE_CALL on_capture(void* user, int32_t width, int32_t height, int32_t pitc
     if (--s.pending_snaps <= 0) write_reply_locked(s);
 }
 
-// ---- scene: the game's HUD in layers, for tools/touch_hud_editor.html
+// ---- scene: the game's HUD in layers, for modules/touch_hud/tools/touch_hud_editor.html
 //   clean.png        the frame with the whole HUD hidden (and no touch controls)
 //   piece_<key>.png  each piece of the HUD alone, cut out of its frame against the clean one (straight alpha), at the size it is shown now
 //   scene.ini        the frame size, where the interface sits in it, how many interface units a pixel is, and for each piece its picture,
@@ -139,7 +139,7 @@ void finish_scene_locked(Session& s) {
     const PixelBox area = fit_area(sc.vw, sc.vh, sc.clean.width, sc.clean.height);
     const float px_per_unit = sc.vw > 0 ? float(area.x1 - area.x0) / sc.vw : 1.0f;
     std::ofstream ini(sc.folder / "scene.ini", std::ios::binary);
-    ini << "; A still of the game for tools/touch_hud_editor.html, written by the HUD lab's \"scene\" command.\n"
+    ini << "; A still of the game for modules/touch_hud/tools/touch_hud_editor.html, written by the HUD lab's \"scene\" command.\n"
         << "; units_per_pixel: interface units (what dx / dy in a lab layout count) per pixel of this frame moved on screen.\n"
         << "[scene]\nwidth=" << sc.clean.width << "\nheight=" << sc.clean.height << "\nlayout=" << s.lab->layout_name()
         << "\nvirtual_width=" << num_text(sc.vw) << "\nvirtual_height=" << num_text(sc.vh) << "\nhud_scale=" << num_text(sc.fe_scale)

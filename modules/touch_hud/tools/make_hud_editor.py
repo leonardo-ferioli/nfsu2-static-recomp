@@ -1,7 +1,7 @@
-"""Builds one HTML file: the touch HUD editor (tools/touch_hud_editor.html) with a scene of the game, the touch assets and
+"""Builds one HTML file: the touch HUD editor (modules/touch_hud/tools/touch_hud_editor.html) with a scene of the game, the touch assets and
 touch_layout.ini inside it, so it opens with everything loaded (a browser cannot open files by itself).
 
-    python tools/make_hud_editor.py --scene <hud_lab>/scene --assets "<touch assets folder>" --out <file.html>
+    python modules/touch_hud/tools/make_hud_editor.py --scene <hud_lab>/scene --assets "<touch assets folder>" --out <file.html>
 
 --scene: the folder the HUD lab's "scene" command wrote (scene.ini, layout.ini, clean.png, piece_*.png); optional.
 --assets: the touch assets folder (arrows/, pedals/, buttons/ ... and touch_layout.ini); optional. Folders of textures taken from the
