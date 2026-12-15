@@ -281,7 +281,10 @@ struct TouchHud::Impl {
     void on_finger(const platform::InputEvent& e) {
         using platform::InputEventKind;
         if (!controls_shown.load()) {
-            menu_finger(e);
+            // A screen of the game with the controls hidden. In a race (an SMS, a message, the intro: the game is not paused) the click has no
+            // pointer motion, so the mouse look does not turn the camera; in menus and the pause it moves the pointer as before.
+            if (e.kind == InputEventKind::finger_down) menu_finger(e, game_mouse && game_mouse->muted());
+            else menu_finger(e, tap_in_race);
             return;
         }
         if (tap_finger != UINT32_MAX && !tap_in_race && game_mouse) {   // the controls came up with a finger still on a menu: let the click go
