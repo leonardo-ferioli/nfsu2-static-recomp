@@ -62,21 +62,74 @@ private:
     platform::Window& base_;
 };
 
-// The input the game reads, without the mouse while the touch controls are on screen: Windows turns touches into mouse moves and clicks, and
-// in a race those would turn the camera (the widescreen fix's mouse look) and show the pointer. The fingers reach the touch controls on
-// their own (TouchHud listens to the platform's input directly). In menus and pause the mouse goes through: a touch is a click there.
-class MouseMuteInput final : public platform::Input {
+// The input the game reads. With the touch HUD no touch is ever made into a system mouse (NUE's touch-to-mouse emulation is off: a system
+// mouse moved by fingers shows the Windows pointer and, in a race, turns the camera through the widescreen fix's mouse look). Instead:
+//  - in a race (and with the controls on screen) the game gets no mouse at all: the fingers drive the touch controls;
+//  - in menus, pause and loading a finger is a click for the game alone, made here: the pointer at the finger, the left button held while it
+//    stays down (the menus read the pointer with GetCursorPos and click with the left button). A real mouse still works as it is.
+class GameMouseInput final : public platform::Input {
 public:
-    MouseMuteInput(platform::Input& base, const std::atomic<bool>& controls_shown) : base_(base), shown_(controls_shown) {}
+    GameMouseInput(platform::Input& base, const std::atomic<bool>& controls_shown) : base_(base), shown_(controls_shown) {
+        forwarder_ = base_.add_listener([this](const platform::InputEvent& e) {
+            using platform::InputEventKind;
+            const bool mouse = e.kind == InputEventKind::mouse_button || e.kind == InputEventKind::mouse_motion || e.kind == InputEventKind::mouse_wheel;
+            if (mouse) {
+                if (muted()) return;
+                std::lock_guard<std::mutex> lock(m_);
+                tap_owns_pointer_ = false;            // the real mouse moved or clicked: its pointer again
+            }
+            deliver(e);
+        });
+    }
+    ~GameMouseInput() override { base_.remove_listener(forwarder_); }
+
+    // A finger in a menu (window pixels): the click the game sees.
+    void tap(bool down, float x, float y, int64_t time_ns) {
+        if (muted()) return;
+        bool changed = false;
+        float dx = 0, dy = 0;
+        {
+            std::lock_guard<std::mutex> lock(m_);
+            changed = down != tap_down_;
+            if (down) { dx = x - tap_x_; dy = y - tap_y_; }
+            tap_down_ = down;
+            if (down) { tap_x_ = x; tap_y_ = y; }
+            tap_owns_pointer_ = true;
+        }
+        if (dx != 0 || dy != 0) {                        // the pointer moves to the finger first (the menus light the item under it)
+            platform::InputEvent m;
+            m.kind = platform::InputEventKind::mouse_motion;
+            m.time_ns = time_ns;
+            m.value = int32_t(dx);
+            m.value2 = int32_t(dy);
+            deliver(m);
+        }
+        if (!changed) return;                            // the finger moved: the pointer follows, no new click
+        platform::InputEvent e;
+        e.kind = platform::InputEventKind::mouse_button;
+        e.time_ns = time_ns;
+        e.code = 1;                                     // the left button
+        e.value = down ? 1 : 0;
+        deliver(e);
+    }
+
     void pump() override { base_.pump(); }
     const uint8_t* key_state() override { return base_.key_state(); }
     uint32_t mouse_state(float* x, float* y) override {
         const uint32_t buttons = base_.mouse_state(x, y);
-        return muted() ? 0u : buttons;
+        if (muted()) return 0u;
+        std::lock_guard<std::mutex> lock(m_);
+        if (!tap_owns_pointer_) return buttons;
+        if (x) *x = tap_x_;
+        if (y) *y = tap_y_;
+        return tap_down_ ? 1u : 0u;
     }
     uint32_t mouse_relative(float* dx, float* dy) override {
         const uint32_t buttons = base_.mouse_relative(dx, dy);   // consumed either way
-        if (!muted()) return buttons;
+        if (!muted()) {
+            std::lock_guard<std::mutex> lock(m_);
+            return tap_owns_pointer_ ? (tap_down_ ? 1u : 0u) : buttons;
+        }
         if (dx) *dx = 0;
         if (dy) *dy = 0;
         return 0;
@@ -86,21 +139,39 @@ public:
     std::vector<platform::GamepadInfo> gamepads() override { return base_.gamepads(); }
     bool gamepad_state(platform::GamepadId id, platform::GamepadState& out) override { return base_.gamepad_state(id, out); }
     uint32_t add_listener(Listener listener) override {
-        return base_.add_listener([this, listener = std::move(listener)](const platform::InputEvent& e) {
-            using platform::InputEventKind;
-            const bool mouse = e.kind == InputEventKind::mouse_button || e.kind == InputEventKind::mouse_motion || e.kind == InputEventKind::mouse_wheel;
-            if (mouse && muted()) return;
-            listener(e);
-        });
+        std::lock_guard<std::mutex> lock(listeners_m_);
+        const uint32_t id = next_listener_++;
+        listeners_.emplace_back(id, std::move(listener));
+        return id;
     }
-    void remove_listener(uint32_t id) override { base_.remove_listener(id); }
+    void remove_listener(uint32_t id) override {
+        std::lock_guard<std::mutex> lock(listeners_m_);
+        for (auto it = listeners_.begin(); it != listeners_.end(); ++it)
+            if (it->first == id) { listeners_.erase(it); return; }
+    }
+
+    // In a race (not the pause) with the touch HUD, or with the controls on screen: no mouse for the game.
+    bool muted() const { return shown_.load() || (hud::current_hud_mode() == hud::HudMode::touch && nfsu2raw::mods::fe_in_race()); }
 
 private:
-    // Muted with the controls on screen, and with the touch HUD in any race moment that is not the pause (the game's HUD may be hidden, the
-    // intro may be on: a touch must still not turn the camera).
-    bool muted() const { return shown_.load() || (hud::current_hud_mode() == hud::HudMode::touch && nfsu2raw::mods::fe_in_race()); }
+    void deliver(const platform::InputEvent& e) {
+        std::vector<Listener> now;
+        {
+            std::lock_guard<std::mutex> lock(listeners_m_);
+            for (const auto& [id, l] : listeners_) now.push_back(l);
+        }
+        for (const auto& l : now) l(e);
+    }
+
     platform::Input& base_;
     const std::atomic<bool>& shown_;
+    uint32_t forwarder_ = 0;
+    std::mutex m_;
+    bool tap_down_ = false, tap_owns_pointer_ = false;
+    float tap_x_ = 0, tap_y_ = 0;
+    std::mutex listeners_m_;
+    std::vector<std::pair<uint32_t, Listener>> listeners_;
+    uint32_t next_listener_ = 1;
 };
 
 std::string read_file(const fs::path& file) {
@@ -123,7 +194,8 @@ struct TouchHud::Impl {
     std::unique_ptr<platform::VirtualPadInput> pad_input;
     std::unique_ptr<GameTrace> trace;          // NFSU2_TOUCH_TRACE=1: the game's state in the log, once a frame
     std::unique_ptr<PointerGuardWindow> window;   // game_window()
-    std::unique_ptr<MouseMuteInput> mouse_mute;   // game_input(): no mouse for the game while the controls are on screen
+    std::unique_ptr<GameMouseInput> game_mouse;   // game_input(): no mouse in races, a finger is a click in menus
+    platform::Window* real_window = nullptr;      // game_window()'s base: its client size turns finger positions into pixels
 
     // The system's mouse pointer: hidden while the HUD is touch (menus included: a touch is still a click there, the pointer is not wanted),
     // given back when the HUD becomes classic. The game shows it again with ShowCursor at times, so it is hidden again twice a second.
@@ -133,7 +205,12 @@ struct TouchHud::Impl {
         const bool hide = hud::current_hud_mode() == hud::HudMode::touch;
         if (int(hide) == pointer_hidden && !(hide && ++pointer_frames >= 30)) return;
         pointer_frames = 0;
-        if (int(hide) != pointer_hidden) say(hide ? "touch HUD: the mouse pointer is hidden" : "touch HUD: the mouse pointer is back");
+        if (int(hide) != pointer_hidden) {
+            say(hide ? "touch HUD: the mouse pointer is hidden; touches are not made into a mouse (menus: a touch is a click for the game)"
+                     : "touch HUD: the mouse pointer is back; touches are the mouse again");
+            // With the touch HUD no touch is a system mouse: GameMouseInput makes menu taps clicks for the game itself.
+            nue_touch_set_mouse_emulation(hide ? NUE_FALSE : NUE_TRUE);
+        }
         pointer_hidden = int(hide);
         nue_cursor_set_visible(hide ? NUE_FALSE : NUE_TRUE);
     }
@@ -167,10 +244,38 @@ struct TouchHud::Impl {
         last_output = now;
         if (pad_sink) pad_sink(now);
     }
+    // A finger in a menu (the controls not on screen, the HUD touch): a click for the game alone, by the first finger down.
+    uint32_t tap_finger = UINT32_MAX;
+    void menu_finger(const platform::InputEvent& e) {
+        using platform::InputEventKind;
+        if (!game_mouse || !real_window || hud::current_hud_mode() != hud::HudMode::touch) return;
+        const platform::Rect r = real_window->client_rect();
+        const float w = float(r.right - r.left), h = float(r.bottom - r.top);
+        if (w <= 0 || h <= 0) return;
+        const float x = float(e.value) / float(platform::kFingerUnit) * w, y = float(e.value2) / float(platform::kFingerUnit) * h;
+        if (e.kind == InputEventKind::finger_down && tap_finger == UINT32_MAX) {
+            tap_finger = e.code;
+            game_mouse->tap(true, x, y, e.time_ns);
+        } else if (e.code == tap_finger && e.kind == InputEventKind::finger_motion) {
+            game_mouse->tap(true, x, y, e.time_ns);
+        } else if (e.code == tap_finger && e.kind == InputEventKind::finger_up) {
+            tap_finger = UINT32_MAX;
+            game_mouse->tap(false, x, y, e.time_ns);
+        }
+    }
+
     void on_finger(const platform::InputEvent& e) {
         using platform::InputEventKind;
+        if (!controls_shown.load()) {
+            menu_finger(e);
+            return;
+        }
+        if (tap_finger != UINT32_MAX && game_mouse) {   // the controls came up with a finger still on a menu: let the click go
+            tap_finger = UINT32_MAX;
+            game_mouse->tap(false, 0, 0, e.time_ns);
+        }
         std::lock_guard<std::mutex> lock(touch_mutex);
-        if (!controls_shown.load() || screen_w <= 0) return;
+        if (screen_w <= 0) return;
         const float x = float(e.value) / float(platform::kFingerUnit) * screen_w, y = float(e.value2) / float(platform::kFingerUnit) * screen_h;
         bool changed = false;
         if (e.kind == InputEventKind::finger_down) changed = controls.finger_down(e.code, x, y);
@@ -253,8 +358,8 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
         m.trace = std::make_unique<GameTrace>(m.say);
         m.say("touch HUD: NFSU2_TOUCH_TRACE on: the game's state goes to this log when it changes");
     }
-    // The fingers act on the controls as they are drawn: same layout, same screen size. While the controls are on screen a touch is a finger on them,
-    // not the left mouse button NUE makes of it for the menus (nue_touch_set_mouse_emulation; NUE cannot keep it for some fingers only).
+    // The fingers act on the controls as they are drawn: same layout, same screen size. While the controls are on screen a touch is a finger on
+    // them; otherwise (menus, pause) it is a click for the game, made by GameMouseInput.
     m.overlay->set_touch_side(
         [&m](size_t element) {
             std::lock_guard<std::mutex> lock(m.touch_mutex);
@@ -273,8 +378,7 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
                 if (!shown && m.controls.release_all()) m.publish();
                 if (!shown) m.publish();
             }
-            nue_touch_set_mouse_emulation(shown ? NUE_FALSE : NUE_TRUE);
-            m.say(shown ? "touch HUD: controls on screen (touches drive the car)" : "touch HUD: controls hidden (touches are the mouse)");
+            m.say(shown ? "touch HUD: controls on screen (touches drive the car)" : "touch HUD: controls hidden (a touch is a click in menus)");
         });
     m.say("touch HUD: images from " + assets.string());
 }
@@ -285,15 +389,16 @@ TouchHud::~TouchHud() {
 
 platform::Window& TouchHud::game_window(platform::Window& base) {
     if (!impl_->window) impl_->window = std::make_unique<PointerGuardWindow>(base);
+    impl_->real_window = &base;
     return *impl_->window;
 }
 
 platform::Input& TouchHud::game_input() {
-    if (!impl_->mouse_mute) {
+    if (!impl_->game_mouse) {
         platform::Input& inner = impl_->pad_input ? static_cast<platform::Input&>(*impl_->pad_input) : impl_->input;
-        impl_->mouse_mute = std::make_unique<MouseMuteInput>(inner, impl_->controls_shown);
+        impl_->game_mouse = std::make_unique<GameMouseInput>(inner, impl_->controls_shown);
     }
-    return *impl_->mouse_mute;
+    return *impl_->game_mouse;
 }
 
 void TouchHud::set_pad_sink(PadSink sink) {
