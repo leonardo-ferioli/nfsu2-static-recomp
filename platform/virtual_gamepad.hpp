@@ -53,6 +53,7 @@ public:
     uint32_t mouse_state(float* x, float* y) override { return base_.mouse_state(x, y); }
     uint32_t mouse_relative(float* dx, float* dy) override { return base_.mouse_relative(dx, dy); }
     bool mouse_present() override { return base_.mouse_present(); }
+    uint32_t keyboards() override { return base_.keyboards(); }
     std::vector<GamepadInfo> gamepads() override;
     bool gamepad_state(GamepadId id, GamepadState& out) override;
     uint32_t add_listener(Listener listener) override;
