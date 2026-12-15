@@ -9,6 +9,22 @@ the PC's code, which is the same source compiled for PC.
 The way to find one: take a texture only a console's code names (its hash as a constant in default.xbe), decompile the function around it
 (tools/ghidra_xbe), then find the PC's twin of that function by the constants both share and compare the branch.
 
+## The Xbox inventory (complete for what the code names)
+
+Every texture whose name says its platform (115 of them across the three builds' packs) was looked for in default.xbe, at any alignment.
+Only four are named by the Xbox code: `3RDPERSON_DPAD_XBOX` (three sites), `LOADING_CONTROLLER_XBOX`, `LOADING_CONTROLLER_PS2_` and
+`Loading_controller_ps2` (the two functions that pick the pad drawing). The other platform textures it uses are in data: the nineteen
+`XBOX_*` button icons, about 145 times, in the input-to-icon records the help bars are drawn from. And the screens it opens differ from the
+PC's by name. So the Xbox details are of three kinds:
+
+| kind | what | PC side | how |
+| --- | --- | --- | --- |
+| a value at a PC site | the street HUD's d-pad icon | three sites, below | hook: push the console's texture instead |
+| data the PC lacks | the help bars' button icons (A, B, X, Y...) | no such records (two, empty) | the module supplies the records and the icons |
+| screens the PC never opens | `Loading.fng` + `Loading_Controller.fng`, `UI_OptionsController.fng`, `MU_Main.fng` | `PC_Loading.fng`, `UI_Options_PC_Controller.fng` (+ `PC_JoyPad_Config`, `PC_Keyboard_Config`, `PC_Wheel_Config`), `MU_Main_PC.fng` | the PC executable does not even name them, so their logic is not in it: open the console screen and supply its behaviour from the module |
+
+The Xbox Live screens (`UI_OLX_*`) and the PC's online and LAN ones differ too; online play is not part of this.
+
 ## Found so far
 
 ### The engage / SMS widget of the street HUD
@@ -24,7 +40,18 @@ Xbox, `FUN_000e09c0` (and `FUN_000c5970`, its twin), a state machine on the widg
 | 4 | goes to 3 | goes to 3 (0x4c8b9a) |
 | 6 | `ENGAGE_CINGULAR_ICON`, animation static | the same (0x4c8d10) |
 
-So the Xbox detail is one value at one place of the PC's code: the texture pushed at 0x4c8c6a while the widget is in state 3. The
+There are three such widgets on the Xbox and four on the PC. All five Xbox code sites of `ENGAGE_PHONE_ICON` were looked at: three are
+state 2 of the three widgets, and the other two belong to a small function that never shows the d-pad, whose PC twin is `FUN_004aba30`
+(two phone sites too), left as it is. The PC sites to hook, each checked against its jump table:
+
+| PC site | PC function, jump table | which state | Xbox twin |
+| --- | --- | --- | --- |
+| `PUSH 0x6fff0767` at 0x4c8c6a | `FUN_004c8b80`, 0x4c8db4 | 3 | `FUN_000e09c0` |
+| `PUSH 0x6fff0767` at 0x4c8ea3 | `FUN_004c8dd0`, 0x4c9010 | 3 | `FUN_000e0bc0` |
+| `PUSH 0x6fff0767` at 0x4abb13 | `FUN_004abaf0`, 0x4abe34 | 2 and 3 share it: replace only when the widget's first byte is 3 | `FUN_000c5970` |
+
+The value: `3RDPERSON_DPAD_XBOX` (0x718741F7) while the configuration type is below 5, `3RDPERSON_DPAD_XBOX_LEFT` (0xEA84017E) from 5 up
+(Xbox reads it from the player's settings, `DAT_00406d2c + player * 40`; on the PC the module's own scheme holds it). The
 PlayStation 2 one is, by its textures' names, `3rdperson_DPAD_PS2` / `3RDPERSON_DPAD_PS2_LEFT`; its code is MIPS and is not read yet
 (MIPS builds a 32-bit constant from two halves, so searching for the hash as one word finds nothing).
 
