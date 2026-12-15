@@ -5,11 +5,11 @@ set(NFSU2_ROOT "${PROJECT_SOURCE_DIR}")
 set(TOUCH_HUD_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}" "${NFSU2_ROOT}" "${NFSU2_ROOT}/third_party/nue-engine/src/legacy/d3d9/include")
 
 # Plain logic, tested without a window or the game.
-add_library(nfsu2_touch_hud_logic STATIC hud_mode.cpp touch_layout.cpp hud_lab.cpp hud_lab_image.cpp race_hud.cpp touch_settings.cpp touch_controls.cpp)
+add_library(nfsu2_touch_hud_logic STATIC hud_mode.cpp touch_layout.cpp hud_lab.cpp hud_lab_image.cpp race_hud.cpp touch_settings.cpp touch_controls.cpp game_actions.cpp)
 set_property(TARGET nfsu2_touch_hud_logic PROPERTY INCLUDE_DIRECTORIES "")   # NUE's headers, not the in-tree copy
 target_include_directories(nfsu2_touch_hud_logic PUBLIC ${TOUCH_HUD_INCLUDES})
 
-foreach(test hud_mode touch_layout hud_lab race_hud touch_settings touch_controls)
+foreach(test hud_mode touch_layout hud_lab race_hud touch_settings touch_controls game_actions)
     add_executable(${test}_tests ${test}_tests.cpp)
     set_property(TARGET ${test}_tests PROPERTY INCLUDE_DIRECTORIES "")
     target_link_libraries(${test}_tests PRIVATE nfsu2_touch_hud_logic)

@@ -33,9 +33,9 @@ public:
     TouchHud& operator=(const TouchHud&) = delete;
 
     uint32_t gfx_flags() const;               // NUE_GFX_CAPTURE when the lab runs (its screenshots), else 0
-    // The input to give the Win32 layer (and so the game): with the touch HUD on at start, the platform's input plus the touch controls' virtual
-    // gamepad (platform/virtual_gamepad.hpp), which DirectInput lists to the game as a joystick; otherwise the platform's input as it is. While
-    // the touch controls are on screen the game gets no mouse from it (Windows makes mouse moves of the touches: the camera would turn).
+    // The input to give the Win32 layer (and so the game): the platform's input, with no mouse for the game in a race while the HUD is touch
+    // (a touch is not a mouse; menu taps are clicks made here). On every poll of it the touch controls hold the game's own actions
+    // (game_actions.hpp: the keyboard device's action mask, as the game itself sets it for a key), no emulated joystick.
     platform::Input& game_input();
     // The window to give the Win32 layer: the platform's, except that while the HUD is touch the game's ShowCursor cannot show the mouse
     // pointer (a touch screen has none to show; the game calls ShowCursor whenever it likes). Valid while this object lives.
@@ -43,8 +43,8 @@ public:
     Overlay overlay();                        // for Win32LayerOptions::d3d9_overlay; valid while this object lives
     std::string install(nue_gfx gfx);         // the lab when asked for; one line for the log
 
-    // Where the fingers' controller state goes (the virtual gamepad the game reads as a joystick). Called on the input thread whenever it changes,
-    // and with a neutral state when the controls go away. Without one, the fingers still press the controls on screen.
+    // Also told the fingers' controller state (for a trace or a test): called on the input thread whenever it changes, and with a neutral
+    // state when the controls go away. The game gets the touch controls through its own actions either way.
     using PadSink = std::function<void(const PadOutput& state)>;
     void set_pad_sink(PadSink sink);
 

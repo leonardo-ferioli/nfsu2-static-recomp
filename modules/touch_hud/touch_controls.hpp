@@ -3,7 +3,8 @@
 //
 // Every finger belongs to the control it first touched; a finger that started on a steering pad steers with whichever steering pad it is on now
 // (sliding from left to right without lifting works), and lets go when it leaves both. Several fingers at once (gas and steering) are the point.
-// A control is pressed while at least one finger holds it.
+// A finger on gas, nitro or brake takes whichever of the three it slides onto without lifting (it keeps the last one in the gaps between
+// them); the nitro is gas and nitro at once. A control is pressed while at least one finger holds it.
 // The game's own HUD: the phone (an invisible area over it) is slid: up is the phone's "up" (events to take on), right its "right" (the text
 // messages), held while the finger stays down after sliding; the map area is pressed while a finger is on it (a tap opens the map).
 #pragma once

@@ -29,10 +29,10 @@ std::vector<TouchElement> movement_touch_elements() {
     // handbrake left of it, the nitro up and to the left; pause under the bank.
     // Each: top-left x, y, size w, h, pad (the picture's transparent border), opacity.
     return {
-        {"steer_left_pad", "hud_aaa/steer_pad_left_rest.png", 60.731f, 599.946f, 168.0f, 150.0f, 10.23f, 1.0f},
-        {"steer_right_pad", "hud_aaa/steer_pad_right_rest.png", 172.86f, 599.946f, 168.0f, 150.0f, 10.23f, 1.0f},
-        {"steer_left", "hud_aaa/steer_left_rest.png", 87.401f, 634.946f, 66.67f, 80.0f, 0.0f, 1.0f},
-        {"steer_right", "hud_aaa/steer_right_rest.png", 247.53f, 634.946f, 66.67f, 80.0f, 0.0f, 1.0f},
+        {"steer_left_pad", "hud_aaa/steer_pad_left_rest.png", 40.731f, 599.946f, 168.0f, 150.0f, 10.23f, 1.0f},
+        {"steer_right_pad", "hud_aaa/steer_pad_right_rest.png", 215.441f, 599.946f, 168.0f, 150.0f, 10.23f, 1.0f},
+        {"steer_left", "hud_aaa/steer_left_rest.png", 67.401f, 634.946f, 66.67f, 80.0f, 0.0f, 1.0f},
+        {"steer_right", "hud_aaa/steer_right_rest.png", 290.111f, 634.946f, 66.67f, 80.0f, 0.0f, 1.0f},
         {"brake", "hud_aaa/brake_rest.png", 1044.614f, 660.131f, 69.966f, 62.719f, 7.84f, 1.0f},
         {"gas", "hud_aaa/gas_rest.png", 900.637f, 606.151f, 88.341f, 159.646f, 10.884f, 1.0f},
         {"handbrake", "hud_aaa/handbrake_rest.png", 767.722f, 648.69f, 65.646f, 65.646f, 8.206f, 1.0f},

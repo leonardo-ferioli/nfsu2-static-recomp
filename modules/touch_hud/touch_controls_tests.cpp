@@ -45,7 +45,7 @@ int main() {
 
     t.finger_down(3, bx, by); t.finger_down(4, hx, hy); t.finger_down(5, nx, ny);
     const PadOutput o = t.output();
-    check(o.brake == 1.0f && o.handbrake && o.nitro && o.gas == 0.0f, "brake, handbrake and nitro at once");
+    check(o.brake == 1.0f && o.handbrake && o.nitro && o.gas == 1.0f, "brake, handbrake and nitro at once (the nitro accelerates)");
     check(!t.finger_motion(4, gx, gy) && t.pressed(Control::handbrake) && !t.pressed(Control::gas), "a button stays held where the finger went down");
     check(t.release_all() && t.output() == PadOutput{}, "release_all: everything lets go");
 
@@ -100,6 +100,21 @@ int main() {
         check(!g.finger_up(22), "and lifting it changes nothing");
         check(g.finger_down(23, mx, my) && g.output().map, "a finger on the map presses it");
         check(g.finger_up(23) && !g.output().map, "and lets go when it lifts (a tap)");
+    }
+
+    // Gas, nitro and brake: one finger slides between them; the nitro accelerates too.
+    {
+        TouchControls p;
+        p.set_layout(elements, 1200, 800);
+        float gx, gy, nx, ny, bx, by;
+        check(centre("gas", gx, gy) && centre("nitro", nx, ny) && centre("brake", bx, by), "the built-in layout has gas, nitro and brake");
+        check(p.finger_down(30, gx, gy) && p.output().gas == 1.0f && !p.output().nitro, "gas");
+        check(p.finger_motion(30, nx, ny) && p.output().nitro && p.output().gas == 1.0f, "slid onto the nitro: nitro and gas, without lifting");
+        check(!p.finger_motion(30, 0.5f * (nx + bx), -500) && p.output().nitro, "off the pedals: it keeps the last one");
+        check(p.finger_motion(30, bx, by) && p.output().brake == 1.0f && p.output().gas == 0.0f && !p.output().nitro, "slid onto the brake: brake only");
+        check(p.finger_motion(30, gx, gy) && p.output().gas == 1.0f && p.output().brake == 0.0f, "and back to the gas");
+        check(p.finger_up(30) && p.output() == PadOutput{}, "lifted: nothing held");
+        check(p.finger_down(31, nx, ny) && p.output().gas == 1.0f && p.output().nitro, "the nitro alone accelerates too");
     }
 
     if (failures == 0) std::printf("PASS touch_controls\n");

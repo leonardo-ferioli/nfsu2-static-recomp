@@ -474,7 +474,7 @@ int run(int argc, char** argv) {
         if (fs::exists(registry_file)) options.registry_text = read_file(registry_file);
         const std::string registry_before = options.registry_text;   // the saved resolution, if this run forces another (keep_saved_resolution)
         options.registry_text = apply_game_settings(std::move(options.registry_text), config.detail);   // motion blur, depth of field, fog: what the command line / launcher.ini ask
-        Win32Facade facade(p, options, &touch_hud->game_input());   // the platform's input, plus the touch controls' gamepad when on
+        Win32Facade facade(p, options, &touch_hud->game_input());   // the platform's input; the touch controls hold the game's own actions through it
 
         // DirectSound on NUE's audio device (NUE is already running: the sink does not start it again); no device -> a silent real-time output.
         pa::register_nue_host_sink(false);
