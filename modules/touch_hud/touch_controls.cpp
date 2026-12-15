@@ -1,0 +1,111 @@
+#include "touch_controls.hpp"
+
+#include <cmath>
+#include <limits>
+
+namespace nfsu2::touchhud {
+
+const char* name(Control c) {
+    switch (c) {
+        case Control::steer_left: return "steer_left";
+        case Control::steer_right: return "steer_right";
+        case Control::gas: return "gas";
+        case Control::brake: return "brake";
+        case Control::handbrake: return "handbrake";
+        case Control::nitro: return "nitro";
+        case Control::pause: return "pause";
+        default: return "none";
+    }
+}
+
+Control control_of(const std::string& id) {
+    if (id == "steer_left_pad" || id == "steer_left") return Control::steer_left;
+    if (id == "steer_right_pad" || id == "steer_right") return Control::steer_right;
+    if (id == "gas") return Control::gas;
+    if (id == "brake") return Control::brake;
+    if (id == "handbrake") return Control::handbrake;
+    if (id == "nitro") return Control::nitro;
+    if (id == "pause") return Control::pause;
+    return Control::none;
+}
+
+void TouchControls::set_layout(const std::vector<hud::TouchElement>& elements, float width, float height) {
+    areas_.clear();
+    element_controls_.clear();
+    for (const auto& e : elements) {
+        const Control c = control_of(e.id);
+        element_controls_.push_back(c);
+        if (c != Control::none) areas_.push_back({c, hud::place_touch_element(e, width, height)});   // the button, not its picture's margin
+    }
+}
+
+Control TouchControls::hit(float x, float y) const {
+    Control best = Control::none;
+    float best_d = std::numeric_limits<float>::max();
+    for (const Area& a : areas_) {
+        const hud::ScreenRect& r = a.rect;
+        if (x < r.x0 || x > r.x1 || y < r.y0 || y > r.y1) continue;
+        const float dx = x - 0.5f * (r.x0 + r.x1), dy = y - 0.5f * (r.y0 + r.y1);
+        const float d = dx * dx + dy * dy;
+        if (d < best_d) { best_d = d; best = a.control; }
+    }
+    return best;
+}
+
+static bool steering(Control c) { return c == Control::steer_left || c == Control::steer_right; }
+
+bool TouchControls::finger_down(uint32_t finger, float x, float y) {
+    if (fingers_.count(finger)) finger_up(finger);        // a down for a finger already held: start it again
+    const Control c = hit(x, y);
+    if (c == Control::none) return false;                 // not on a control: the finger is ignored until it lifts
+    fingers_[finger] = c;
+    hold(c, +1);
+    return true;
+}
+
+bool TouchControls::finger_motion(uint32_t finger, float x, float y) {
+    const auto it = fingers_.find(finger);
+    if (it == fingers_.end()) return false;
+    const Control now = it->second;
+    if (!steering(now)) return false;                     // a button stays held where the finger went down
+    const Control under = hit(x, y);
+    const Control next = steering(under) ? under : Control::none;
+    if (next == now) return false;
+    hold(now, -1);
+    if (next == Control::none) { fingers_.erase(it); return true; }   // slid off the steering: lets go
+    it->second = next;
+    hold(next, +1);
+    return true;
+}
+
+bool TouchControls::finger_up(uint32_t finger) {
+    const auto it = fingers_.find(finger);
+    if (it == fingers_.end()) return false;
+    hold(it->second, -1);
+    fingers_.erase(it);
+    return true;
+}
+
+bool TouchControls::release_all() {
+    const bool any = !fingers_.empty();
+    fingers_.clear();
+    held_.fill(0);
+    return any;
+}
+
+PadOutput TouchControls::output() const {
+    PadOutput o;
+    o.steer = float(pressed(Control::steer_right)) - float(pressed(Control::steer_left));   // both held: straight on
+    o.gas = pressed(Control::gas) ? 1.0f : 0.0f;
+    o.brake = pressed(Control::brake) ? 1.0f : 0.0f;
+    o.handbrake = pressed(Control::handbrake);
+    o.nitro = pressed(Control::nitro);
+    o.pause = pressed(Control::pause);
+    return o;
+}
+
+bool TouchControls::element_pressed(size_t element) const {
+    return element < element_controls_.size() && element_controls_[element] != Control::none && pressed(element_controls_[element]);
+}
+
+}  // namespace nfsu2::touchhud
