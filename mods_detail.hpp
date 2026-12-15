@@ -23,7 +23,14 @@ struct DetailSettings {
     // menu), 0 turns it off, 1 on. The 64-bit launcher writes the choice into the game's saved settings before the game reads them
     // (launcher_ini::apply_game_settings); the 32-bit launcher does not use these.
     int motion_blur = -1, depth_of_field = -1, fog = -1;
+    // Full map ([detail] full_map=on, mods_fullmap.cpp, a port of NFSU2 ForceLOD 2 by LUCENT): the whole region streamed in and activated in
+    // the loading screen, the far stand-ins replaced by the real sections (drawn by ForceLOD 2's per-region rule tables), LOD A everywhere
+    // (an instance whose LOD A is not in memory is culled, never drawn as LOD B), and the streamer's fixed limits raised. Off: the game as it
+    // is. With it on, world_sections=loaded and extreme's "every loaded section drawn" give way to the rule tables.
+    bool full_map = false;
 };
 // Applies the settings (before the translated entry point runs); returns a description for the log.
 std::string install_detail(const DetailSettings& settings);
+// The full map (mods_fullmap.cpp); install_detail calls it when settings.full_map is on, after the scenery pixel limit is set.
+std::string install_full_map();
 }

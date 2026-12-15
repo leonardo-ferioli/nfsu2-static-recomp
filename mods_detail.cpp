@@ -215,7 +215,9 @@ std::string install_detail(const DetailSettings& settings) {
             report += text;
         }
     }
-    if (settings.draw_loaded_sections || level == 4) {
+    if (settings.full_map) {
+        report += "; " + install_full_map();   // its rule tables decide which loaded sections are drawn (it takes the hook visible_sections)
+    } else if (settings.draw_loaded_sections || level == 4) {
         install_hook("visible_sections", visible_sections);
         report += ", every loaded section drawn";
     }

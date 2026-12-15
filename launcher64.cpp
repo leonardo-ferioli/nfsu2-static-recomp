@@ -85,6 +85,7 @@ const char* usage_text =
     "  --fog game|on|off                  niebla y niebla del horizonte del propio juego ([detail] fog)\n"
     "  --car-detail original|max          coches y ruedas siempre con su modelo detallado ([detail] car_detail)\n"
     "  --world-sections visible|loaded   secciones del escenario que se dibujan: las que el mapa marca visibles (como el juego) o todas las cargadas ([detail] world_sections)\n"
+    "  --full-map on|off                 mapa completo (port de NFSU2 ForceLOD 2 de LUCENT, MIT): toda la region cargada y activada en la pantalla de carga, las secciones reales en lugar de los decorados lejanos, siempre el modelo detallado (LOD A); por defecto off ([detail] full_map)\n"
     "  --streamer-lookahead SEGUNDOS      el cargador de la pista carga tambien lo que hay SEGUNDOS por delante del coche (0 = no; experimental)\n"
     "  --vsync              fuerza la sincronizacion vertical (sin desgarro de imagen); sin ella se sigue la opcion VSync del juego ([launcher] vsync)\n"
     "  --power performance|sustained|off  pide al sistema rendimiento (por defecto), rendimiento estable (sesiones largas) o nada ([launcher] power)\n"
@@ -199,6 +200,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--fps-limit") overrides["fps_limit"] = value();
         else if (arg == "--world-detail") detail_overrides.emplace_back("world_detail", value());
         else if (arg == "--world-sections") detail_overrides.emplace_back("world_sections", value());
+        else if (arg == "--full-map") detail_overrides.emplace_back("full_map", value());
         else if (arg == "--car-detail") detail_overrides.emplace_back("car_detail", value());
         else if (arg == "--streamer-lookahead") detail_overrides.emplace_back("streamer_lookahead", value());
         else if (arg == "--motion-blur") detail_overrides.emplace_back("motion_blur", value());
@@ -304,7 +306,8 @@ std::string describe(const Config& config) {
          << ", widescreen " << (w.enabled ? "on" : "off") << ", fps limit " << w.fps_limit << ", window mode " << w.windowed_mode
          << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off")
          << ", motion blur " << treatment(config.detail.motion_blur) << ", depth of field " << treatment(config.detail.depth_of_field) << ", fog " << treatment(config.detail.fog)
-         << ", vsync " << (config.vsync ? "on" : "game") << ", power " << config.power << ", frame wait " << (config.frame_wait_sleep ? "sleep" : "spin") << ", hud " << config.touch.hud;
+         << ", vsync " << (config.vsync ? "on" : "game") << ", power " << config.power << ", frame wait " << (config.frame_wait_sleep ? "sleep" : "spin") << ", hud " << config.touch.hud
+         << ", full map " << (config.detail.full_map ? "on" : "off");
     return text.str();
 }
 

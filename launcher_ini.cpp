@@ -162,6 +162,10 @@ void apply_detail_setting(DetailSettings& detail, const std::string& key, const 
         if (value == "visible") detail.draw_loaded_sections = false;
         else if (value == "loaded") detail.draw_loaded_sections = true;
         else throw std::runtime_error(origin + ": world_sections is visible or loaded");
+    } else if (key == "full_map") {   // the whole region streamed in and drawn as real geometry in LOD A (mods_fullmap.cpp, a port of NFSU2 ForceLOD 2)
+        if (value == "on") detail.full_map = true;
+        else if (value == "off") detail.full_map = false;
+        else throw std::runtime_error(origin + ": full_map is on or off");
     } else if (key == "car_detail") {
         if (value == "original") detail.cars = false;
         else if (value == "max") detail.cars = true;

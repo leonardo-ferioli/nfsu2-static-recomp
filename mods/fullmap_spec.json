@@ -1,0 +1,377 @@
+{
+ "vars": [
+  {
+   "name": "full_map_wanted_offset",
+   "default": 668
+  },
+  {
+   "name": "full_map_deferred_offset",
+   "default": 392
+  },
+  {
+   "name": "hook_full_map_heap_built",
+   "default": 0
+  },
+  {
+   "name": "full_map_draw_list_start",
+   "default": 8875488
+  },
+  {
+   "name": "full_map_draw_list_end",
+   "default": 8925888
+  },
+  {
+   "name": "full_map_poly_bytes",
+   "default": 409600
+  },
+  {
+   "name": "full_map_replay_alloc",
+   "default": 94696
+  },
+  {
+   "name": "full_map_replay_size",
+   "default": 94208
+  },
+  {
+   "name": "hook_full_map_new_slot_pool",
+   "default": 0
+  },
+  {
+   "name": "hook_full_map_wanted_built",
+   "default": 0
+  },
+  {
+   "name": "hook_full_map_loader_step",
+   "default": 0
+  },
+  {
+   "name": "full_map_vertex_buffers_at_load",
+   "default": 0
+  },
+  {
+   "name": "hook_full_map_list_buffer",
+   "default": 0
+  },
+  {
+   "name": "hook_full_map_list_ready",
+   "default": 0
+  },
+  {
+   "name": "hook_full_map_list_entry",
+   "default": 0
+  },
+  {
+   "name": "hook_full_map_list_done",
+   "default": 0
+  },
+  {
+   "name": "full_map_booboo_precull",
+   "default": 0
+  },
+  {
+   "name": "hook_full_map_lod_a",
+   "default": 0
+  }
+ ],
+ "immediates": [
+  {
+   "insn": 6119119,
+   "byte": 6119121,
+   "value": 668,
+   "var": "full_map_wanted_offset",
+   "note": "TrackStreamer+0x29C: the wanted list (256 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6119599,
+   "byte": 6119601,
+   "value": 668,
+   "var": "full_map_wanted_offset",
+   "note": "TrackStreamer+0x29C: the wanted list (256 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6119847,
+   "byte": 6119849,
+   "value": 668,
+   "var": "full_map_wanted_offset",
+   "note": "TrackStreamer+0x29C: the wanted list (256 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6138181,
+   "byte": 6138183,
+   "value": 668,
+   "var": "full_map_wanted_offset",
+   "note": "TrackStreamer+0x29C: the wanted list (256 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6139000,
+   "byte": 6139003,
+   "value": 668,
+   "var": "full_map_wanted_offset",
+   "note": "TrackStreamer+0x29C: the wanted list (256 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6139197,
+   "byte": 6139200,
+   "value": 668,
+   "var": "full_map_wanted_offset",
+   "note": "TrackStreamer+0x29C: the wanted list (256 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6139638,
+   "byte": 6139640,
+   "value": 668,
+   "var": "full_map_wanted_offset",
+   "note": "TrackStreamer+0x29C: the wanted list (256 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6156650,
+   "byte": 6156652,
+   "value": 668,
+   "var": "full_map_wanted_offset",
+   "note": "TrackStreamer+0x29C: the wanted list (256 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6156685,
+   "byte": 6156688,
+   "value": 668,
+   "var": "full_map_wanted_offset",
+   "note": "TrackStreamer+0x29C: the wanted list (256 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6157729,
+   "byte": 6157731,
+   "value": 668,
+   "var": "full_map_wanted_offset",
+   "note": "TrackStreamer+0x29C: the wanted list (256 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6158151,
+   "byte": 6158153,
+   "value": 668,
+   "var": "full_map_wanted_offset",
+   "note": "TrackStreamer+0x29C: the wanted list (256 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6185590,
+   "byte": 6185592,
+   "value": 668,
+   "var": "full_map_wanted_offset",
+   "note": "TrackStreamer+0x29C: the wanted list (256 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6194182,
+   "byte": 6194184,
+   "value": 668,
+   "var": "full_map_wanted_offset",
+   "note": "TrackStreamer+0x29C: the wanted list (256 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6194411,
+   "byte": 6194413,
+   "value": 668,
+   "var": "full_map_wanted_offset",
+   "note": "TrackStreamer+0x29C: the wanted list (256 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6138111,
+   "byte": 6138113,
+   "value": 392,
+   "var": "full_map_deferred_offset",
+   "note": "TrackStreamer+0x188: the deferred list (64 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6138977,
+   "byte": 6138979,
+   "value": 392,
+   "var": "full_map_deferred_offset",
+   "note": "TrackStreamer+0x188: the deferred list (64 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6156607,
+   "byte": 6156610,
+   "value": 392,
+   "var": "full_map_deferred_offset",
+   "note": "TrackStreamer+0x188: the deferred list (64 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6192370,
+   "byte": 6192372,
+   "value": 392,
+   "var": "full_map_deferred_offset",
+   "note": "TrackStreamer+0x188: the deferred list (64 entries -> 1024 of the mod)"
+  },
+  {
+   "insn": 6199860,
+   "byte": 6199861,
+   "value": 8875488,
+   "var": "full_map_draw_list_start",
+   "note": "scenery draw list start"
+  },
+  {
+   "insn": 6199887,
+   "byte": 6199893,
+   "value": 8925888,
+   "var": "full_map_draw_list_end",
+   "note": "scenery draw list end"
+  },
+  {
+   "insn": 4771169,
+   "byte": 4771170,
+   "value": 409600,
+   "var": "full_map_poly_bytes",
+   "note": "ePoly / FrameMalloc buffer size"
+  },
+  {
+   "insn": 4771179,
+   "byte": 4771180,
+   "value": 409600,
+   "var": "full_map_poly_bytes",
+   "note": "ePoly / FrameMalloc buffer size"
+  },
+  {
+   "insn": 4771216,
+   "byte": 4771217,
+   "value": 409600,
+   "var": "full_map_poly_bytes",
+   "note": "ePoly / FrameMalloc buffer size"
+  },
+  {
+   "insn": 4771228,
+   "byte": 4771234,
+   "value": 409600,
+   "var": "full_map_poly_bytes",
+   "note": "ePoly / FrameMalloc buffer size"
+  },
+  {
+   "insn": 5738638,
+   "byte": 5738639,
+   "value": 94696,
+   "var": "full_map_replay_alloc",
+   "note": "replay snapshot allocation"
+  },
+  {
+   "insn": 5738661,
+   "byte": 5738667,
+   "value": 94208,
+   "var": "full_map_replay_size",
+   "note": "replay snapshot data size"
+  }
+ ],
+ "addresses": [],
+ "nops": [],
+ "hooks": [
+  {
+   "name": "full_map_heap_built",
+   "begin": 6180572,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "full_map_new_slot_pool",
+   "begin": 4460016,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "full_map_wanted_built",
+   "begin": 6192113,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "full_map_loader_step",
+   "begin": 5765654,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "full_map_list_buffer",
+   "begin": 6199761,
+   "end": 6199771,
+   "mode": "replace",
+   "pop": 0
+  },
+  {
+   "name": "full_map_list_ready",
+   "begin": 6199776,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "full_map_list_entry",
+   "begin": 6199792,
+   "end": 6199797,
+   "mode": "replace",
+   "pop": 0
+  },
+  {
+   "name": "full_map_list_done",
+   "begin": 6199837,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "full_map_lod_a",
+   "begin": 6121046,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  }
+ ],
+ "data": [
+  {
+   "name": "stream_pool_sizes",
+   "address": 7986260,
+   "byte": 7986260
+  },
+  {
+   "name": "fn_add_sections_to_load",
+   "address": 6139056,
+   "byte": 6139056
+  },
+  {
+   "name": "fn_block_until_loaded",
+   "address": 6191568,
+   "byte": 6191568
+  },
+  {
+   "name": "lod_model_chosen",
+   "address": 6121274,
+   "byte": 6121274
+  },
+  {
+   "name": "lod_culled",
+   "address": 6121889,
+   "byte": 6121889
+  },
+  {
+   "name": "fn_find_solid",
+   "address": 4775824,
+   "byte": 4775824
+  },
+  {
+   "name": "fn_model_set_solid",
+   "address": 4773760,
+   "byte": 4773760
+  }
+ ],
+ "retargets": [],
+ "force_jumps": [
+  {
+   "insn": 6079421,
+   "flag": "full_map_vertex_buffers_at_load",
+   "target": 6079449
+  },
+  {
+   "insn": 6200154,
+   "flag": "full_map_booboo_precull",
+   "target": 6200158
+  }
+ ]
+}

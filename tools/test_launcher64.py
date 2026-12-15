@@ -131,6 +131,25 @@ class Launcher64(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("settings: scenery ultra,", self.log())
 
+    def test_full_map_is_off_unless_asked(self):
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", full map off", self.log())
+        result = run(["--verify-only", "--config", str(self.write_ini("[detail]\nfull_map = on ; ForceLOD 2's full map\n")), "--game-dir", str(GAME),
+                      "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", full map on", self.log())
+        result = run(["--verify-only", "--config", str(self.write_ini("[detail]\nfull_map=on\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs),
+                      "--full-map", "off"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", full map off", self.log())   # the command line wins over the file
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs), "--full-map", "on"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(", full map on", self.log())
+        self.assertEqual(run(["--full-map", "maybe"]).returncode, 2)
+        result = run(["--verify-only", "--config", str(self.write_ini("[detail]\nfull_map=yes\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+
     def test_vertical_sync_follows_the_game_unless_forced(self):
         result = run(["--verify-only", "--config", str(self.write_ini("[launcher]\nvsync=off\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

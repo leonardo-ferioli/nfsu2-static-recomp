@@ -76,7 +76,9 @@ int main(int argc,char** argv){
             if(const char* mods=std::getenv("NFSU2_BOOT64_MODS")){
                 WidescreenSettings settings;
                 if(std::string(mods)=="all"){settings.windowed_mode=1;settings.console_gamma=true;settings.custom_user_directory="UserFiles";}   // every mod that touches the window, the registry and the device
-                std::cout<<install_widescreen(settings)<<std::endl<<install_detail(DetailSettings{})<<std::endl;
+                // NFSU2_BOOT64_FULL_MAP=1: also the full map ([detail] full_map=on, mods_fullmap.cpp), to check that the game still starts with it.
+                DetailSettings detail;const char* full_map=std::getenv("NFSU2_BOOT64_FULL_MAP");detail.full_map=full_map && *full_map && *full_map!='0';
+                std::cout<<install_widescreen(settings)<<std::endl<<install_detail(detail)<<std::endl;
             }   // opt-in: the engine comparison (fast64_boot) runs the unmodded game
             // NFSU2_BOOT64_FRAME_WAIT=1: the end-of-frame wait sleeps (mods_pacing.hpp) instead of the game's loop on QueryPerformanceCounter, to compare
             // the CPU a run costs with and without it.

@@ -39,6 +39,12 @@ int main() {
     check(throws(d, "fog", "maybe") && throws(d, "motion_blur", "1"), "anything else is an error");
     apply_detail_setting(d, "world_detail", "max", "test");
     check(d.world == 2, "the other keys still work");
+    check(!d.full_map, "the full map is off by default");
+    apply_detail_setting(d, "full_map", "On ; ForceLOD 2's full map", "test");
+    check(d.full_map, "full_map on (a comment after it, any case)");
+    apply_detail_setting(d, "full_map", "off", "test");
+    check(!d.full_map, "full_map off");
+    check(throws(d, "full_map", "yes") && !d.full_map, "full_map is on or off");
 
     // ---- the saved settings: nothing asked, nothing touched
     const std::string saved = std::string(kMain) + "g_MotionBlurEnable=4|01000000\n" + kMain + "g_FSAALevel=4|00000000\n" + kFallback + "g_MotionBlurEnable=4|01000000\n";
