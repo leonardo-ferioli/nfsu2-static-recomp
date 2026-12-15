@@ -1,5 +1,9 @@
 #include "touch_hud.hpp"
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <atomic>
 #include <fstream>
 #include <iterator>
@@ -207,8 +211,32 @@ struct TouchHud::Impl {
     GameActions game_actions;
     std::atomic<uint64_t> held_actions_now{0};
     bool actions_reported = false;
+    // A swipe in a menu: the game's own menu direction (its keyboard map's actions 27 up, 28 down, 29 left, 30 right), held for a moment.
+    std::atomic<uint64_t> pulse_actions{0};
+    std::atomic<int64_t> pulse_until_ns{0};
+    static int64_t now_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+    void pulse(uint8_t action) {
+        pulse_actions = uint64_t(1) << action;
+        pulse_until_ns = now_ns() + 90'000'000;     // a few of the game's polls
+    }
+    // NFSU2_TOUCH_TRACE: after a tap, what the game's mouse object (0x8763d0) read: x, y (its 640 x 480 screen), left held, left pressed.
+    int tap_trace_polls = 0;
+    void trace_game_mouse() {
+        if (!trace || tap_trace_polls <= 0) return;
+        --tap_trace_polls;
+        const GuestReader r = live_guest_reader();
+        const auto x = r.u32(0x8763d4), y = r.u32(0x8763d8);
+        const auto held = r.u8(0x8763f1), pressed = r.u8(0x8763f2);
+        char text[160];
+        std::snprintf(text, sizeof text, "touch tap: the game's mouse reads x %d y %d, left held %d pressed %d", x ? int32_t(*x) : -1, y ? int32_t(*y) : -1,
+                      held ? int(*held) : -1, pressed ? int(*pressed) : -1);
+        say(text);
+    }
     void apply_actions() {
-        const uint64_t held = hud::current_hud_mode() == hud::HudMode::touch ? held_actions_now.load() : 0;
+        trace_game_mouse();
+        uint64_t held = hud::current_hud_mode() == hud::HudMode::touch ? held_actions_now.load() : 0;
+        if (pulse_actions.load() && now_ns() < pulse_until_ns.load()) held |= pulse_actions.load();
+        else pulse_actions = 0;
         if (held == 0 && game_actions.applied() == 0) return;
         const bool ok = game_actions.apply(live_guest_memory(), held);
         if (ok && !actions_reported) {
@@ -257,24 +285,55 @@ struct TouchHud::Impl {
     }
     // A finger in a menu (the controls not on screen, the HUD touch): a click for the game alone, by the first finger down. In a race, a finger
     // that goes down on no touch control is the same click for the game's own buttons (race = true: no pointer motion, no camera turn).
+    // With the controls hidden (menus, pause, the game's screens in a race) a finger is a tap or a swipe: lifted without moving far, a click
+    // where it went down (pressed and released then: the game's DirectInput reports the press once); moved far, the game's menu direction,
+    // once per step of the swipe (the carousels' arrows, the lists), and no click.
     uint32_t tap_finger = UINT32_MAX;
-    bool tap_in_race = false;
-    void menu_finger(const platform::InputEvent& e, bool race = false) {
+    bool tap_in_race = false, tap_on_release = false;
+    float tap_x0 = 0, tap_y0 = 0, swipe_x = 0, swipe_y = 0;
+    bool swiped = false;
+    void menu_finger(const platform::InputEvent& e, bool race = false, bool click_on_down = false) {
         using platform::InputEventKind;
         if (!game_mouse || !real_window || hud::current_hud_mode() != hud::HudMode::touch) return;
         const platform::Rect r = real_window->client_rect();
         const float w = float(r.right - r.left), h = float(r.bottom - r.top);
         if (w <= 0 || h <= 0) return;
         const float x = float(e.value) / float(platform::kFingerUnit) * w, y = float(e.value2) / float(platform::kFingerUnit) * h;
+        const float step = 0.07f * std::min(w, h);      // a swipe step
         if (e.kind == InputEventKind::finger_down && tap_finger == UINT32_MAX) {
             tap_finger = e.code;
             tap_in_race = race;
-            game_mouse->tap(true, x, y, e.time_ns, race);
+            tap_on_release = !click_on_down;
+            tap_x0 = swipe_x = x;
+            tap_y0 = swipe_y = y;
+            swiped = false;
+            if (!tap_on_release) game_mouse->tap(true, x, y, e.time_ns, race);
+            if (trace) say("touch tap: finger down at " + std::to_string(int(x)) + "," + std::to_string(int(y)) + " of " + std::to_string(int(w)) + "x" +
+                           std::to_string(int(h)) + (race ? " (in a race: no pointer motion)" : ""));
         } else if (e.code == tap_finger && e.kind == InputEventKind::finger_motion) {
-            if (!tap_in_race) game_mouse->tap(true, x, y, e.time_ns);   // in a race the click stays where it went down
+            if (!tap_on_release) return;                  // a click held on the game's button in a race stays where it went down
+            const float dx = x - swipe_x, dy = y - swipe_y;
+            if (std::max(std::fabs(dx), std::fabs(dy)) < step) return;
+            uint8_t action;
+            if (std::fabs(dx) >= std::fabs(dy)) action = dx < 0 ? 29 : 30;   // finger to the left: the item on the left (the left arrow)
+            else action = dy < 0 ? 27 : 28;
+            pulse(action);
+            swiped = true;
+            swipe_x = x;
+            swipe_y = y;
+            if (trace) say("touch tap: swipe, the game's menu action " + std::to_string(action));
         } else if (e.code == tap_finger && e.kind == InputEventKind::finger_up) {
             tap_finger = UINT32_MAX;
-            game_mouse->tap(false, x, y, e.time_ns, tap_in_race);
+            if (tap_on_release) {
+                if (!swiped) {
+                    game_mouse->tap(true, tap_x0, tap_y0, e.time_ns, tap_in_race);
+                    game_mouse->tap(false, tap_x0, tap_y0, e.time_ns, tap_in_race);
+                    tap_trace_polls = 6;
+                }
+            } else {
+                game_mouse->tap(false, x, y, e.time_ns, tap_in_race);
+                tap_trace_polls = 6;
+            }
         }
     }
 
@@ -307,7 +366,7 @@ struct TouchHud::Impl {
             if (changed) publish();
         }
         // A finger down on no touch control: a click for whatever button of the game is there (out of the lock: the game's input gets it).
-        if (e.kind == InputEventKind::finger_down && !on_control) menu_finger(e, true);
+        if (e.kind == InputEventKind::finger_down && !on_control) menu_finger(e, true, true);
     }
 
     static hud::HudSetting setting_of(const std::string& text) {
