@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""JDLZ, the compression the game's bundles use.
+
+A JDLZ stream is 'JDLZ', a version, the size once unpacked and the size packed, then a body of literal bytes and
+back-references driven by two bit streams: one says literal or reference, the other says which of the two shapes a
+reference takes (a short, near one or a longer, far one). The bits of each stream arrive a byte at a time, lowest bit
+first, refilled when spent.
+
+The bundles nest it: a frontend bundle is itself a JDLZ stream, and each screen package inside it is another one.
+"""
+
+from __future__ import annotations
+
+import struct
+
+MAGIC = b"JDLZ"
+HEADER = 16
+
+
+class JdlzError(Exception):
+    pass
+
+
+def is_jdlz(data: bytes, offset: int = 0) -> bool:
+    return data[offset : offset + 4] == MAGIC
+
+
+def unpacked_size(data: bytes, offset: int = 0) -> int:
+    """What the header says the stream unpacks to."""
+    if not is_jdlz(data, offset):
+        raise JdlzError("no empieza por JDLZ")
+    return struct.unpack_from("<I", data, offset + 8)[0]
+
+
+def decompress(data: bytes, offset: int = 0) -> bytes:
+    """Unpacks a JDLZ stream. Raises if the header and the body do not agree."""
+    if not is_jdlz(data, offset):
+        raise JdlzError("no empieza por JDLZ")
+    size = struct.unpack_from("<I", data, offset + 8)[0]
+    out = bytearray()
+
+    def need(at: int, count: int) -> None:
+        """The body must still hold `count` bytes, or the stream is shorter than its header claims."""
+        if at + count > len(data):
+            raise JdlzError(f"el cuerpo se acaba antes de los {size} bytes que anuncia la cabecera")
+
+    need(offset + HEADER, 2)
+    position = offset + HEADER + 2
+    kind_bits = data[offset + HEADER]        # literal (0) or reference (1)
+    kind_left = 8
+    shape_bits = data[offset + HEADER + 1]   # near (1) or far (0), read only for a reference
+    shape_left = 8
+
+    while len(out) < size:
+        is_reference = kind_bits & 1
+        kind_bits >>= 1
+        kind_left -= 1
+        used_shape = False
+
+        if not is_reference:
+            need(position, 1)
+            out.append(data[position])
+            position += 1
+        else:
+            need(position, 2)
+            first, second = data[position], data[position + 1]
+            position += 2
+            near = shape_bits & 1
+            shape_bits >>= 1
+            shape_left -= 1
+            used_shape = True
+            if near:
+                count = (((first & 0xF0) << 4) | second) + 3
+                distance = (first & 0x0F) + 1
+            else:
+                count = (first & 0x1F) + 3
+                distance = (((first & 0xE0) << 3) | second) + 17
+            if distance > len(out):
+                raise JdlzError(f"una referencia mira {distance} bytes atras y solo hay {len(out)}")
+            for _ in range(count):
+                out.append(out[-distance])
+
+        if len(out) >= size:
+            break
+        if kind_left == 0:
+            need(position, 1)
+            kind_bits = data[position]
+            position += 1
+            kind_left = 8
+        if used_shape and shape_left == 0:
+            need(position, 1)
+            shape_bits = data[position]
+            position += 1
+            shape_left = 8
+
+    return bytes(out[:size])
+
+
+def unpack_if_needed(data: bytes) -> bytes:
+    """The bundles are sometimes packed and sometimes not; this takes either."""
+    return decompress(data) if is_jdlz(data) else data
