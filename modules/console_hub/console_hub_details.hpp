@@ -8,6 +8,7 @@
 // Plain logic: no game memory. The values are texture hashes as the game's packs name them.
 #pragma once
 #include <cstdint>
+#include <string_view>
 
 #include "console_profile.hpp"
 
@@ -30,5 +31,22 @@ uint32_t engage_dpad_texture(ConsolePlatform, int configuration);
 void set_detail_state(ConsolePlatform, int configuration);
 // engage_dpad_texture for the state in force: the function handed to install_console_hub_details.
 uint32_t engage_dpad_now();
+
+// The game's language ids (the PC's table at 0x7f7020, the Xbox's the same): the ones some Xbox icons change with.
+constexpr int kLanguageFrench = 1;
+constexpr int kLanguageItalian = 3;
+constexpr int kLanguageSwedish = 6;
+// ICON_SPACER: what the renderer draws for $ICON_SPACER$, a blank the width of an icon; never replaced.
+constexpr uint32_t kIconSpacer = 0xBCA80379;
+
+// The icon a console draws for a $event$ token of the texts ("JOY_EVENT_FENG_SELECT" -> XBOX_A / PS2_CROSS), as each console's own
+// table holds it (console_help_glyphs.inc, from tools/console_help_glyphs.py), with the Xbox's per-language triggers and sticks
+// (FUN_0017bc40: French, Italian, Swedish). 0 for the PC's set, for an event the console has no icon for, or for anything else.
+uint32_t help_glyph(GlyphSet, std::string_view event, int language);
+
+// The glyphs the help tokens draw in: the connected pad's (pad_family.hpp, GlyphChooser), not necessarily the profile's.
+void set_glyph_state(GlyphSet);
+// help_glyph for the glyphs in force: the function handed to install_console_hub_details.
+uint32_t help_glyph_now(const char* event, int language);
 
 }  // namespace nfsu2::consolehub

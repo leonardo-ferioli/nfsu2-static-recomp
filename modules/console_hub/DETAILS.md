@@ -14,13 +14,13 @@ The way to find one: take a texture only a console's code names (its hash as a c
 Every texture whose name says its platform (115 of them across the three builds' packs) was looked for in default.xbe, at any alignment.
 Only four are named by the Xbox code: `3RDPERSON_DPAD_XBOX` (three sites), `LOADING_CONTROLLER_XBOX`, `LOADING_CONTROLLER_PS2_` and
 `Loading_controller_ps2` (the two functions that pick the pad drawing). The other platform textures it uses are in data: the nineteen
-`XBOX_*` button icons, about 145 times, in the input-to-icon records the help bars are drawn from. And the screens it opens differ from the
+`XBOX_*` button icons in the input records the texts' button tokens are drawn from. And the screens it opens differ from the
 PC's by name. So the Xbox details are of three kinds:
 
 | kind | what | PC side | how |
 | --- | --- | --- | --- |
 | a value at a PC site | the street HUD's d-pad icon | three sites, below | hook: push the console's texture instead |
-| data the PC lacks | the help bars' button icons (A, B, X, Y...) | no such records (two, empty) | the module supplies the records and the icons |
+| data the PC lacks | the texts' button icons (A, B, X, Y...) | the same input records, every icon 0 | hook: the console's icon for the token's event |
 | screens the PC never opens | `Loading.fng` + `Loading_Controller.fng`, `UI_OptionsController.fng`, `MU_Main.fng` | `PC_Loading.fng`, `UI_Options_PC_Controller.fng` (+ `PC_JoyPad_Config`, `PC_Keyboard_Config`, `PC_Wheel_Config`), `MU_Main_PC.fng` | the PC executable does not even name them, so their logic is not in it: open the console screen and supply its behaviour from the module |
 
 The Xbox Live screens (`UI_OLX_*`) and the PC's online and LAN ones differ too; online play is not part of this.
@@ -73,32 +73,54 @@ The PC's executable does not name object 0x922A39C4 at all, so its loading scree
 
 What the user sees: "Ⓐ Select Car  Ⓨ Help" on the Xbox, "✕ Install  □ Test N2O Purge  ○ Help" on the PlayStation 2.
 
-Both consoles keep a table of 32-byte records mapping an input event to a physical button and its icon (layout read by the
-console-ps2-details work, the same on both): `+0x00` u8[8] contexts (0xFF = all, 0 ends the list), `+0x08` JOY_EVENT id, `+0x0C` handler,
-`+0x10` physical input, `+0x14` flags, `+0x18` the icon's texture hash, `+0x1C` 0. Xbox: from VA 0x3a5fd0, 145 records with an icon.
-PlayStation 2: VA 0x51e8c0, 335 records, looked up by event at 0x2e52e8. The JOY_EVENT ids are the PC's too (FENG_SELECT 37,
-FENG_HELP 41...; the names are `{id, char*}` pairs in each executable).
+The icons are not in the screens: they are in the texts. The language files carry inline tokens, the same 1239 in all three builds
+(`$JOY_EVENT_FENG_SELECT$`, `$JOY_EVENT_FENG_CANCEL$`, `$ICON_SPACER$`... twelve kinds), and the text renderer turns each into the icon of
+the button bound to that event. The token function is the same code in the Xbox (`FUN_001183e0`) and the PC (`FUN_0050bb10`):
+
+1. copy the name between the dollars, in ASCII;
+2. `ICON_SPACER` -> 0xBCA80379, a blank the width of an icon;
+3. otherwise the event's input record -> the icon's texture hash at +0x18 (Xbox `FUN_0017bc40` -> `FUN_0017bbc0`, PC `FUN_00572190` ->
+   `FUN_00572120`);
+4. draw it inline (Xbox `FUN_000a1580(icon, 1, 0)`, PC `FUN_004901d0`).
+
+The input records are 32 bytes: `+0x00` u8[8] contexts (0xFF = any, 0 ends the list), `+0x08` JOY_EVENT id, `+0x0C` handler, `+0x10`
+physical input, `+0x14` flags, `+0x18` the icon, `+0x1C`. The lookup takes the first record of the event whose contexts hold 0xFF or the
+context in force. Xbox: 213 records from 0x3a5f90, the count stored right after them (0x3a7a30). PlayStation 2: 335 from 0x51e8c0. PC: 83
+from 0x7fdd10, **every icon 0**: the same input table with no icons, so on the PC the tokens draw nothing. The JOY_EVENT ids and names are
+the same in all three (`{id, char*}` pairs; Xbox 0x3a40f8, PlayStation 2 0x518600).
+
+`tools/console_help_glyphs.py` reads both consoles' tables into `console_help_glyphs.inc`:
 
 | front-end event | Xbox | PlayStation 2 |
 | --- | --- | --- |
-| FENG_SELECT (37) | XBOX_A | PS2_CROSS |
-| FENG_CANCEL (39) | XBOX_B | PS2_TRIANGLE |
-| FENG_HELP (41) | XBOX_Y | PS2_CIRCLE |
-| FENG_BUTTON0 (31) | XBOX_BLACK_BUTTON | PS2_SELECT |
-| FENG_BUTTON1 (32) | XBOX_X | PS2_SQUARE |
-| FENG_BUTTON2 (33) | XBOX_WHITE_BUTTON | PS2_L2 |
-| FENG_BUTTON3 (34) | XBOX_BLACK_BUTTON | PS2_R2 |
-| FENG_LTRIGGER (35) / FENG_RTRIGGER (36) | XBOX_LEFT_TRIGGER / XBOX_RIGHT_TRIGGER | PS2_L1 / PS2_R1 |
-| FENG_START (30) | XBOX_START | PS2_START |
-| FENG_PAD_UP / DOWN / LEFT / RIGHT (42-45) | XBOX_DPAD_UP_DOWN / XBOX_DPAD_LEFT_RIGHT | PS2_DPADU / D / L / R |
+| FENG_SELECT | XBOX_A | PS2_CROSS |
+| FENG_CANCEL | XBOX_B | PS2_TRIANGLE |
+| FENG_HELP | XBOX_Y | PS2_CIRCLE |
+| FENG_BUTTON0 / FENG_BUTTON3 | XBOX_BLACK_BUTTON | PS2_SELECT / PS2_R2 |
+| FENG_BUTTON1 | XBOX_X | PS2_SQUARE |
+| FENG_BUTTON2 | XBOX_WHITE_BUTTON | PS2_L2 |
+| FENG_LTRIGGER / FENG_RTRIGGER | XBOX_LEFT_TRIGGER / XBOX_RIGHT_TRIGGER | PS2_L1 / PS2_R1 |
+| FENG_START | XBOX_START | PS2_START |
+| FENG_PAD_UP, _DOWN / _LEFT, _RIGHT | XBOX_DPAD_UP_DOWN / XBOX_DPAD_LEFT_RIGHT | PS2_DPADU, D, L, R |
+| FENG_PAD_UP/DOWN/LEFT_ALTERNATE, _RIGHT_ALTERNATE | XBOX_LEFTANALOG, XBOX_RIGHTANALOG | PS2_LEFTANALOG, PS2_RIGHTANALOG |
 | FENG_CANCEL_ALTERNATE | XBOX_BACK | -- |
 
 The user's captures agree: "Ⓐ Select Car / Ⓨ Help" is FENG_SELECT / FENG_HELP on the Xbox, "✕ Install / □ Test N2O Purge / ○ Help" is
 FENG_SELECT / FENG_BUTTON1 / FENG_HELP on the PlayStation 2.
 
-The PC has no such records (a search with this layout finds nothing but chance matches): its help bar is its own, with clickable PC
-buttons and key icons. So the hook goes where the PC fills a help bar item for an event, and sets the console's icon for that event; which
-function that is, and which object of a console screen takes the icon, comes from the console code that calls the lookup.
+Two details on top:
+
+- **The Xbox swaps four icons by language** (`FUN_0017bc40`, on the language id `FUN_00110560` returns): the triggers and the sticks have
+  French (1), Italian (3) and Swedish (6) versions (`XBOX_LEFT_TRIGGER_FRENCH`...), all in its glyph pack. The PC's language ids are the
+  same (its table at 0x7f7020; the id in force at 0x7f70d0, what `FUN_004ff970` returns). The PlayStation 2 has no such names.
+- **The PlayStation 2's stick events depend on the context**: they have no any-context record, only records for given contexts, most of
+  them the left stick (the right stick for `_RIGHT_ALTERNATE`), a few with `ICON_SPACER`. The table takes the first record; which context the
+  front end is in is not read yet.
+
+The hook (`tools/mods/console_hub.py`): right after `FUN_0050bb10`'s call to the record lookup (`add esp, 8` at 0x50bbea), where `[esp]` is
+the event's name and `eax` the PC's icon (0), the module puts the console's icon in `eax`. It is reached only for a real token. Which
+console's icons: the glyph set in force (`[console_hub] glyphs`, the connected pad's when automatic), not the profile, so both hub folders
+carry both consoles' glyph packs (`console_frontend_port.py --glifos-de`).
 
 ## How they will be applied
 

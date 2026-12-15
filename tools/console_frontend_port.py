@@ -15,7 +15,7 @@ same name. A screen only the PC has (LAN, PC controller) is kept, since the PC c
 is left out, since nothing on the PC asks for it. Every other chunk keeps its position modulo 128, which the texture packs' inner padding is
 computed against, by padding chunks (id 0, which the game skips; its own bundles are full of them). A .lzc comes out JDLZ-packed, a .bun raw.
 
-    python tools/console_frontend_port.py "<PC game folder>" "assets console/xbox" "assets console/xbox/pc_ready"
+    python tools/console_frontend_port.py "<PC game folder>" "assets console/xbox" "console hubs/xbox" --glifos-de "assets console/ps2" ps2
 
 The output is built from the discs' data: it stays out of the repository.
 """
@@ -148,9 +148,11 @@ PackBuilder = Callable[[bytes | None, bytes, str, int], bytes]
 
 
 def build_hybrid(pc: bytes, console: bytes, bundle: str = "", pack_builder: PackBuilder | None = None,
-                 platform: str = "") -> tuple[bytes, Report]:
+                 platform: str = "", guest_packs: dict[str, tuple[bytes, str]] | None = None) -> tuple[bytes, Report]:
     """The PC bundle with its screens replaced by the console's and, given a pack builder, its texture packs by the console's
-    textures in the PC's format. Both bundles are taken unpacked."""
+    textures in the PC's format. Both bundles are taken unpacked. `guest_packs` are packs of another console's same bundle, by path,
+    each with its platform: added like the console's own platform packs (the other console's button icons, for a pad of that console
+    on this console's screens), unless the PC or this console has a pack of that path."""
     report = Report(bundle, pc_size=len(pc))
     console_screens = screens_of(console)
     console_packs = packs_of(console) if pack_builder else {}
@@ -158,7 +160,10 @@ def build_hybrid(pc: bytes, console: bytes, bundle: str = "", pack_builder: Pack
     pc_paths = [pack_path(p) for cid, _, p in pc_chunks if cid == TEXTURE_PACK]
     # Packs only the console has (its own Global\GlobalTextures<PLATFORM>.tpk, the button icons) go in whole, after the PC's own platform
     # pack (...PC.tpk), which stays for the PC-only screens; with no such pack, after the PC's last pack.
-    console_only = [path for path in console_packs if path not in pc_paths]
+    console_only = [(path, console_packs[path], platform) for path in console_packs if path not in pc_paths]
+    if pack_builder is not None:
+        console_only += [(path, payload, guest) for path, (payload, guest) in (guest_packs or {}).items()
+                         if path not in pc_paths and path not in console_packs]
     insert_after = next((p for p in pc_paths if p and p.endswith("PC.TPK")), pc_paths[-1] if pc_paths else None)
     used: set[str] = set()
     out = bytearray()
@@ -193,9 +198,9 @@ def build_hybrid(pc: bytes, console: bytes, bundle: str = "", pack_builder: Pack
                 report.packs_kept.append(path or "?")
         append(chunk_id, payload, want)
         if chunk_id == TEXTURE_PACK and pack_builder is not None and path == insert_after:
-            for only in console_only:
-                append(TEXTURE_PACK, pack_builder(None, console_packs[only], platform, 0), 0)   # a new chunk: its payload starts 128-aligned
-                report.packs_added.append(only)
+            for only, payload, its_platform in console_only:
+                append(TEXTURE_PACK, pack_builder(None, payload, its_platform, 0), 0)   # a new chunk: its payload starts 128-aligned
+                report.packs_added.append(only if its_platform == platform else f"{only} ({its_platform})")
     report.left_out = sorted(set(console_screens) - used)
     report.out_size = len(out)
     return bytes(out), report
@@ -221,6 +226,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("out", help="carpeta de salida, que el launcher monta delante de la del juego")
     parser.add_argument("--platform", choices=("ps2", "xbox"), help="la consola del disco (por defecto, se deduce del nombre de la carpeta)")
     parser.add_argument("--solo-pantallas", action="store_true", help="no convertir texturas aunque tools/console_tpk_pc.py este disponible")
+    parser.add_argument("--glifos-de", nargs=2, metavar=("CARPETA", "PLATAFORMA"),
+                        help="la otra consola extraida y su plataforma: sus packs propios (los iconos de sus botones) se anaden tambien, para"
+                             " que un mando de esa consola muestre los suyos en estas pantallas")
     args = parser.parse_args(argv)
 
     platform = args.platform or next((p for p in ("ps2", "xbox") if p in os.path.basename(os.path.normpath(args.console)).lower()), "")
@@ -233,6 +241,8 @@ def main(argv: list[str] | None = None) -> int:
             print("  tools/console_tpk_pc.py no esta: solo las pantallas, con las texturas del PC")
     if pack_builder is not None and not platform:
         parser.error("hace falta --platform ps2 o xbox para convertir las texturas")
+    if args.glifos_de and args.glifos_de[1] not in ("ps2", "xbox"):
+        parser.error("--glifos-de: la plataforma es ps2 o xbox")
 
     written = 0
     if streamed_builder is not None:
@@ -263,8 +273,15 @@ def main(argv: list[str] | None = None) -> int:
             pc_packed = handle.read()
         with open(console_path, "rb") as handle:
             console_packed = handle.read()
+        guest_packs = {}
+        if args.glifos_de:
+            guest_path = find(args.glifos_de[0], relative)
+            if guest_path is not None:
+                with open(guest_path, "rb") as handle:
+                    guest_packs = {path: (payload, args.glifos_de[1]) for path, payload in packs_of(unpack_if_needed(handle.read())).items()}
         try:
-            hybrid, report = build_hybrid(unpack_if_needed(pc_packed), unpack_if_needed(console_packed), relative, pack_builder, platform)
+            hybrid, report = build_hybrid(unpack_if_needed(pc_packed), unpack_if_needed(console_packed), relative, pack_builder, platform,
+                                          guest_packs)
         except PortError as exc:
             print(f"  {relative}: no se puede construir: {exc}", file=sys.stderr)
             return 2

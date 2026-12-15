@@ -24,6 +24,7 @@
 #include "mods_pacing.hpp"
 #include "touch_hud.hpp"          // the touch HUD module (modules/touch_hud)
 #include "console_hub_folders.hpp"   // the console hub module (modules/console_hub): the PlayStation / Xbox front end
+#include "pad_family.hpp"
 #include "console_hub_details.hpp"   // ...and its answers where the game's code picks a detail the consoles pick differently
 #include "mods_console_hub.hpp"
 #include "platform/nue/nue_platform.hpp"
@@ -636,10 +637,14 @@ int run(int argc, char** argv) {
         // QueryPerformanceCounter, which keeps a core busy for the whole wait.
         say(install_frame_wait(config.frame_wait_sleep ? +[](int64_t ns) { nue_sleep_ns(ns, NUE_SLEEP_PRECISE); } : nullptr));
         // The console hub module: the details the console's code picks (DETAILS.md), answered for the profile in force. The configuration type
-        // starts at 1, the console's own default.
+        // starts at 1, the console's own default. The texts' button icons follow the glyphs ([console_hub] glyphs): the pad's when automatic,
+        // which until a pad is seen are the profile's own.
         if (config.console_hub.enabled) {
-            nfsu2::consolehub::set_detail_state(config.console_hub.profile, 1);
-            say(install_console_hub_details(nfsu2::consolehub::engage_dpad_now));
+            namespace ch = nfsu2::consolehub;
+            ch::set_detail_state(config.console_hub.profile, 1);
+            const ch::GlyphChooser glyphs(config.console_hub.glyphs, ch::glyphs_of(config.console_hub.profile));
+            ch::set_glyph_state(glyphs.glyphs());
+            say(install_console_hub_details({ch::engage_dpad_now, ch::help_glyph_now}));
         }
 
         const fs::path trace = config.trace ? config.log_dir / "native_trace.log" : fs::path();

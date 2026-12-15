@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, __file__.rsplit("tools", 1)[0] + "tools")
 
-from console_frontend_port import ALIGN, build_hybrid, chunks, screens_of  # noqa: E402
+from console_frontend_port import ALIGN, build_hybrid, chunks, pack_path, screens_of  # noqa: E402
 from jdlz import compress_stored, decompress  # noqa: E402
 
 FAILURES: list[str] = []
@@ -115,6 +115,23 @@ def main() -> int:
     check("el anadido va justo detras del del PC", b"teclas PC" in packs_out[1][1] and packs_out[2][1].startswith(b"convertido"), True)
     check("el anadido empieza alineado a 128", (packs_out[2][0] + 8) % ALIGN, 0)
     check("las pantallas siguen despues", "UI_OTHER.FNG" in screens_of(hybrid), True)
+
+    # ---- the other console's own packs (its button icons), for a pad of that console: added with their own platform; a pack the PC or
+    # this console has (the common one) is not taken from it
+    ps2_bundle = chunk(0xB3300000, pack("GLOBAL", "Global\\GlobalTextures.tpk", b"comun PS2"))
+    ps2_bundle += chunk(0xB3300000, pack("GLOBAL", "Global\\GlobalTexturesPSX2.tpk", b"glifos PS2"))
+    guest = {pack_path(pl): (pl, "ps2") for cid, _, pl in chunks(ps2_bundle) if cid == 0xB3300000}
+    calls.clear()
+    hybrid, report = build_hybrid(pc_bundle, console_bundle, "packs", fake_builder, "xbox", guest)
+    check("se anaden los glifos de las dos consolas", report.packs_added,
+          ["GLOBAL\\GLOBALTEXTURESXBOX.TPK", "GLOBAL\\GLOBALTEXTURESPSX2.TPK (ps2)"])
+    check("cada pack anadido con su plataforma", [c[2] for c in calls if not c[0]], ["xbox", "ps2"])
+    check("el comun de la otra consola no entra", sum(1 for c in calls if c[0]), 1)
+    packs_out = [(pos, pl) for cid, pos, pl in chunks(hybrid) if cid == 0xB3300000]
+    check("cuatro packs", len(packs_out), 4)
+    check("el de la otra consola tambien alineado a 128", (packs_out[3][0] + 8) % ALIGN, 0)
+    _, report = build_hybrid(pc_bundle, console_bundle, "packs", None, "xbox", guest)
+    check("sin constructor de texturas no se anade nada", report.packs_added, [])
 
     if FAILURES:
         print("FALLOS:")

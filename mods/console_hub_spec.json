@@ -11,6 +11,14 @@
   {
    "name": "hook_console_hub_engage_icon_3",
    "default": 0
+  },
+  {
+   "name": "hook_console_hub_help_glyph",
+   "default": 0
+  },
+  {
+   "name": "console_hub_language_global",
+   "default": 8351952
   }
  ],
  "immediates": [],
@@ -34,6 +42,13 @@
   {
    "name": "console_hub_engage_icon_3",
    "begin": 4897561,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "console_hub_help_glyph",
+   "begin": 5290986,
    "end": null,
    "mode": "before",
    "pop": 0

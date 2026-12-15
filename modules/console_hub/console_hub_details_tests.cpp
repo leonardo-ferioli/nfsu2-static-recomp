@@ -46,6 +46,36 @@ int main() {
     set_detail_state(ConsolePlatform::pc, 2);
     check(engage_dpad_now() == 0, "de vuelta a PC");
 
+    // The help tokens: the consoles' own icons for the front-end events, as the user's captures show them ("A Select Car  Y Help" on the
+    // Xbox, "X Install  [] Test N2O Purge  O Help" on the PlayStation 2).
+    check(help_glyph(GlyphSet::xbox, "JOY_EVENT_FENG_SELECT", 0) == 0x8522E0A0u, "Xbox: seleccionar es A");
+    check(help_glyph(GlyphSet::xbox, "JOY_EVENT_FENG_HELP", 0) == hash("XBOX_Y"), "Xbox: ayuda es Y");
+    check(help_glyph(GlyphSet::xbox, "JOY_EVENT_FENG_CANCEL", 0) == hash("XBOX_B"), "Xbox: atras es B");
+    check(help_glyph(GlyphSet::playstation, "JOY_EVENT_FENG_SELECT", 0) == hash("PS2_CROSS"), "PS2: seleccionar es X");
+    check(help_glyph(GlyphSet::playstation, "JOY_EVENT_FENG_BUTTON1", 0) == hash("PS2_SQUARE"), "PS2: boton 1 es cuadrado");
+    check(help_glyph(GlyphSet::playstation, "JOY_EVENT_FENG_HELP", 0) == hash("PS2_CIRCLE"), "PS2: ayuda es circulo");
+    check(help_glyph(GlyphSet::playstation, "JOY_EVENT_FENG_CANCEL", 0) == hash("PS2_TRIANGLE"), "PS2: atras es triangulo");
+    // The Xbox's triggers and sticks by language; the rest, and the PlayStation 2, the same in all.
+    check(help_glyph(GlyphSet::xbox, "JOY_EVENT_FENG_LTRIGGER", 0) == hash("XBOX_LEFT_TRIGGER"), "Xbox: gatillo, ingles");
+    check(help_glyph(GlyphSet::xbox, "JOY_EVENT_FENG_LTRIGGER", kLanguageFrench) == hash("XBOX_LEFT_TRIGGER_FRENCH"), "Xbox: gatillo, frances");
+    check(help_glyph(GlyphSet::xbox, "JOY_EVENT_FENG_RTRIGGER", kLanguageItalian) == hash("XBOX_RIGHT_TRIGGER_ITALIAN"), "Xbox: gatillo, italiano");
+    check(help_glyph(GlyphSet::xbox, "JOY_EVENT_FENG_PAD_UP_ALTERNATE", kLanguageSwedish) == hash("XBOX_LEFTANALOG_SWEDISH"), "Xbox: stick, sueco");
+    check(help_glyph(GlyphSet::xbox, "JOY_EVENT_FENG_SELECT", kLanguageFrench) == hash("XBOX_A"), "Xbox: A no cambia con el idioma");
+    check(help_glyph(GlyphSet::playstation, "JOY_EVENT_FENG_LTRIGGER", kLanguageFrench) == hash("PS2_L1"), "PS2: L1 en cualquier idioma");
+    // The PC's set, unknown events and the spacer: nothing to replace.
+    check(help_glyph(GlyphSet::pc, "JOY_EVENT_FENG_SELECT", 0) == 0, "PC: no se toca");
+    check(help_glyph(GlyphSet::xbox, "JOY_EVENT_NO_EXISTE", 0) == 0, "evento desconocido");
+    check(help_glyph(GlyphSet::xbox, "ICON_SPACER", 0) == 0, "el hueco no se toca");
+    check(hash("ICON_SPACER") != kIconSpacer, "el hueco no es un hash de nombre");
+    // The state the hook reads follows the pad's glyphs, independently of the profile.
+    check(help_glyph_now("JOY_EVENT_FENG_SELECT", 0) == 0, "arranca con los del PC");
+    set_glyph_state(GlyphSet::playstation);
+    check(help_glyph_now("JOY_EVENT_FENG_SELECT", 0) == hash("PS2_CROSS"), "mando de PlayStation");
+    set_glyph_state(GlyphSet::xbox);
+    check(help_glyph_now("JOY_EVENT_FENG_SELECT", 0) == hash("XBOX_A"), "mando de Xbox");
+    check(help_glyph_now(nullptr, 0) == 0, "sin nombre");
+    set_glyph_state(GlyphSet::pc);
+
     if (failures == 0) std::printf("console_hub_details: todo pasa\n");
     return failures == 0 ? 0 : 1;
 }
