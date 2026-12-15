@@ -74,10 +74,10 @@ constexpr uint32_t kHandleBias = 0x00C00000u;   // the library's handles live ab
 
 struct Win32Facade::Impl {
     Impl(GuestPlatform& p, const Win32LayerOptions& o)
-        : platform(p), options(o), clock(plat::stdlib::make_clock()), threads(plat::stdlib::make_threads()), system(plat::stdlib::make_system()), storage(make_game_storage(p)),
+        : platform(p), options(o), clock(plat::stdlib::make_clock()), threads(plat::stdlib::make_threads()), system(plat::stdlib::make_system()), storage(make_game_storage(p, o)),
           handles(kHandleBias), time(*clock), text(system->info().ansi_code_page, system->info().oem_code_page, system->info().user_lcid),
           sync(*threads, *clock, handles), space(make_space(o, space_backing)), heaps(*space), process(*system, handles, process_config(*system)),
-          files(*storage, handles, file_config(p)) {}
+          files(*storage, handles, file_config(p, *storage)) {}
 
     // The address space the library's heaps and VirtualAlloc run in: the process' own on the 32-bit Windows host (identity); on a 64-bit host a window of the guest arena
     // (committed here, so the processor's Cpu::pointer reaches it), whose Win32 region rules are the library's.
@@ -125,31 +125,44 @@ struct Win32Facade::Impl {
     }
     // Without a real Windows the guest's world is the game's folder: it is the storage root "data" and the guest's drive C: and current directory (the game opens its
     // files relative to where it was started, and checks that its disc is in).
-    static std::unique_ptr<plat::Storage> make_game_storage(GuestPlatform& p) {
+    // The folder the game takes for its local application data (Win32LayerOptions::app_data_path) is the storage root "appdata" and the guest's drive U:.
+    static std::unique_ptr<plat::Storage> make_game_storage(GuestPlatform& p, const Win32LayerOptions& o) {
         auto storage = plat::stdlib::make_storage();
 #ifndef NFSU2_FACADE_REAL_OS
         if (!p.game_directory().empty()) {
             plat::MountDesc mount;
             mount.root = "data";
-            mount.native_path = p.game_directory().string();
+            const std::u8string native = p.game_directory().u8string();
+            mount.native_path.assign(native.begin(), native.end());
             storage->mount(mount);
         }
+        if (!o.app_data_path.empty()) {
+            plat::MountDesc mount;
+            mount.root = "appdata";
+            mount.native_path = o.app_data_path;
+            mount.create_directory = true;
+            if (storage->mount(mount) != plat::Status::ok) p.log_line("Win32 layer: the app-data folder " + o.app_data_path + " cannot be used; SHGetFolderPathA will fail");
+        }
 #else
-        (void)p;
+        (void)p; (void)o;
 #endif
         return storage;
     }
-    static lw::FileSystemConfig file_config(GuestPlatform& p) {
+    static lw::FileSystemConfig file_config(GuestPlatform& p, plat::Storage& storage) {
         lw::FileSystemConfig c;
 #ifdef NFSU2_FACADE_REAL_OS
         char cwd[MAX_PATH];
         const DWORD n = GetCurrentDirectoryA(MAX_PATH, cwd);
         c.current_directory = n ? std::string(cwd, n) : "C:\\";
         c.logical_drives_mask = GetLogicalDrives();
-        (void)p;
+        (void)p; (void)storage;
         return c;                                   // no drive mapping: every path is a native path
 #else
         if (!p.game_directory().empty()) c.drives['C'] = "data:";
+        if (storage.has_root("appdata")) {
+            c.drives[Win32LayerOptions::kAppDataDrive] = "appdata:";
+            c.logical_drives_mask |= 1u << (Win32LayerOptions::kAppDataDrive - 'A');
+        }
         return c;
 #endif
     }

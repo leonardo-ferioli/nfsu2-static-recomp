@@ -4,7 +4,7 @@
 //   resources  FindResourceA/W, LoadResource, LockResource, SizeofResource over the PE resource directory of the guest image. The data stays in the image: an HRSRC is
 //              the guest address of the IMAGE_RESOURCE_DATA_ENTRY, the HGLOBAL of LoadResource the guest address of the bytes.
 //   system     CreateFileW, file mappings (CreateFileMappingA / MapViewOfFile / UnmapViewOfFile: a view is a block of the guest's VirtualAlloc space that is copied back
-//              when it is unmapped), the toolhelp process list, the drive queries, and the shell services of a machine that has none (SHGetFolderPathA fails, ShellExecuteA
+//              when it is unmapped), the toolhelp process list, the drive queries, and the shell services of a machine that has none (SHGetFolderPathA names only the folder of the saves, ShellExecuteA
 //              reports "file not found").
 #include "win32_facade_internal.hpp"
 #include "legacy_win32/resources.hpp"
@@ -180,10 +180,22 @@ void Win32Facade::Impl::install_system() {
         return 1u;
     });
 
-    // ---- the shell of a machine that has none
+    // ---- the shell of a machine that has none, but for the folder of the saves
+    // The game asks once, for CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE (save_location.hpp). With an app-data folder (Win32LayerOptions::app_data_path)
+    // the local and the roaming application data are the root of its drive ("U:\", a drive root keeps its separator as on Windows); the
+    // flags of the high byte (CSIDL_FLAG_CREATE...) only ask to create it, and the mount already did. Every other folder: E_FAIL.
     on("SHGetFolderPathA", 5, [this](Cpu& c) -> uint32_t {
-        if (arg(c, 4)) *ptr<char>(arg(c, 4)) = 0;                                        // no folder: an empty path and E_FAIL, the caller falls back
-        platform.log_line("SHGetFolderPathA(csidl=" + std::to_string(arg(c, 1)) + "): no shell folders on this host, answered E_FAIL");
+        constexpr uint32_t kAppData = 0x1a, kLocalAppData = 0x1c;
+        const uint32_t csidl = arg(c, 1) & 0xFFu;
+        char* out = arg(c, 4) ? ptr<char>(arg(c, 4)) : nullptr;
+        if ((csidl == kAppData || csidl == kLocalAppData) && storage->has_root("appdata")) {
+            const char folder[] = {Win32LayerOptions::kAppDataDrive, ':', '\\', 0};
+            if (out) std::memcpy(out, folder, sizeof folder);
+            platform.log_line("SHGetFolderPathA(csidl=" + std::to_string(arg(c, 1)) + "): " + folder + " = " + options.app_data_path);
+            return 0;                                                                   // S_OK
+        }
+        if (out) *out = 0;                                                              // no folder: an empty path and E_FAIL, the caller falls back
+        platform.log_line("SHGetFolderPathA(csidl=" + std::to_string(arg(c, 1)) + "): no such shell folder on this host, answered E_FAIL");
         return kEFail;
     });
     on("ShellExecuteA", 6, [this](Cpu& c) -> uint32_t {
