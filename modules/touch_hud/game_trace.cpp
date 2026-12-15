@@ -20,8 +20,9 @@ bool readable(uint32_t address, uint32_t size) {
     if (address == 0 || uint64_t(address) + size > nfsu2::guest::g_arena_size) return false;
 #ifndef NFSU2_GUEST_IDENTITY
     // Inside the arena only committed pages can be read (a pointer the trace follows may land on reserved memory: an access violation).
-    // The arena's page table answers, as for the game's IsBadReadPtr.
-    if (nfsu2::guest::AddressSpace* space = nfsu2::guest::current_address_space()) return space->readable(address, size);
+    // The arena's page table answers through host(), its path without the lock (readable() takes the arena's lock on every call; the trace
+    // reads many words a frame while the game's other threads commit and free).
+    if (nfsu2::guest::AddressSpace* space = nfsu2::guest::current_address_space()) return space->host(address, size) != nullptr;
 #endif
     return true;
 }
