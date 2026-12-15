@@ -85,7 +85,11 @@ public:
 
     // A finger in a menu (window pixels): the click the game sees.
     void tap(bool down, float x, float y, int64_t time_ns) {
-        if (muted()) return;
+        if (down && muted()) return;                     // a release always goes through: a tap that ended the pause lifts in the race
+        if (!down) {
+            std::lock_guard<std::mutex> lock(m_);
+            if (!tap_down_) return;
+        }
         bool changed = false;
         float dx = 0, dy = 0;
         {
