@@ -60,7 +60,7 @@ public:
             std::lock_guard lock(handles_mutex_);
             handles_.clear();
         }
-        if (!mount_root_.empty()) nue_vfs_unmount(mount_root_.c_str(), nullptr);
+        for (const auto& root : mount_roots_) nue_vfs_unmount(root.c_str(), nullptr);
         if (ctx_) nue_assets_context_destroy(ctx_);
     }
 
@@ -71,36 +71,50 @@ public:
         cd.flags = NUE_ASSETS_CTX_NO_BUDGET;    // the cache has a budget of its own; the engine's import staging budget is meant for the tools
         if (nue_assets_context_create(&cd, &ctx_) < 0) return fail(std::string("nue_assets_context_create: ") + nue_get_last_error_message());
         static std::atomic<uint32_t> instance{1};
-        mount_root_ = "nfsu2-pk-" + std::to_string(instance.fetch_add(1));
-        nue_mount_desc md;
-        NUE_STRUCT_INIT(&md);
-        md.root = mount_root_.c_str();
-        md.native_path = options_.package_root.c_str();
-        md.flags = NUE_MOUNT_READ_ONLY;
-        if (nue_vfs_mount(&md) < 0) { mount_root_.clear(); return fail("cannot mount the package root '" + options_.package_root + "': " + nue_get_last_error_message()); }
-        std::vector<std::string> pending{""};
-        while (!pending.empty()) {
-            const std::string dir = pending.back();
-            pending.pop_back();
-            struct Found { std::string name; bool directory; };
-            std::vector<Found> found;
-            const std::string where = mount_root_ + ":" + dir;
-            const nue_result r = nue_vfs_list(where.c_str(), [](void* user, const nue_dir_entry* e) -> nue_bool {
-                static_cast<std::vector<Found>*>(user)->push_back({e->name, e->kind == NUE_ENTRY_DIRECTORY});
-                return NUE_TRUE;
-            }, &found);
-            if (r < 0) { if (dir.empty()) return fail("cannot list the package root '" + options_.package_root + "'"); continue; }
-            for (const auto& f : found) {
-                const std::string rel = dir.empty() ? f.name : dir + "/" + f.name;
-                if (f.directory) { pending.push_back(rel); continue; }
-                if (!ends_with_folded(f.name, kSuffix)) continue;
-                auto entry = std::make_shared<Entry>();
-                entry->vfs_path = mount_root_ + ":" + rel;
-                entry->display = rel.substr(0, rel.size() - std::strlen(kSuffix));
-                packages_[path::fold(entry->display)] = entry;
-                add_to_tree(entry->display);
+        std::vector<std::string> roots = options_.package_roots;
+        if (roots.empty() && !options_.package_root.empty()) roots.push_back(options_.package_root);
+        if (roots.empty()) return fail("no package root given");
+        std::string first_problem;
+        bool any_root = false;
+        for (const std::string& native : roots) {   // the first root wins for a file that several have (patch before main)
+            const std::string mount_root = "nfsu2-pk-" + std::to_string(instance.fetch_add(1));
+            nue_mount_desc md;
+            NUE_STRUCT_INIT(&md);
+            md.root = mount_root.c_str();
+            md.native_path = native.c_str();
+            md.flags = NUE_MOUNT_READ_ONLY;
+            if (nue_vfs_mount(&md) < 0) { if (first_problem.empty()) first_problem = "cannot mount the package root '" + native + "': " + nue_get_last_error_message(); continue; }
+            mount_roots_.push_back(mount_root);
+            std::vector<std::string> pending{""};
+            bool listed = false;
+            while (!pending.empty()) {
+                const std::string dir = pending.back();
+                pending.pop_back();
+                struct Found { std::string name; bool directory; };
+                std::vector<Found> found;
+                const std::string where = mount_root + ":" + dir;
+                const nue_result r = nue_vfs_list(where.c_str(), [](void* user, const nue_dir_entry* e) -> nue_bool {
+                    static_cast<std::vector<Found>*>(user)->push_back({e->name, e->kind == NUE_ENTRY_DIRECTORY});
+                    return NUE_TRUE;
+                }, &found);
+                if (r < 0) { if (dir.empty() && first_problem.empty()) first_problem = "cannot list the package root '" + native + "'"; continue; }
+                if (dir.empty()) listed = true;
+                for (const auto& f : found) {
+                    const std::string rel = dir.empty() ? f.name : dir + "/" + f.name;
+                    if (f.directory) { pending.push_back(rel); continue; }
+                    if (!ends_with_folded(f.name, kSuffix)) continue;
+                    const std::string display = rel.substr(0, rel.size() - std::strlen(kSuffix));
+                    if (packages_.count(path::fold(display))) continue;   // an earlier root has it
+                    auto entry = std::make_shared<Entry>();
+                    entry->vfs_path = mount_root + ":" + rel;
+                    entry->display = display;
+                    packages_[path::fold(entry->display)] = entry;
+                    add_to_tree(entry->display);
+                }
             }
+            any_root = any_root || listed;
         }
+        if (!any_root) return fail(first_problem.empty() ? "no readable package root" : first_problem);
         stats_.packages = packages_.size();
         return true;
     }
@@ -420,7 +434,7 @@ private:
     PackOptions options_;
     std::string game_root_;
     nue_assets_context ctx_ = nullptr;
-    std::string mount_root_;
+    std::vector<std::string> mount_roots_;
     std::map<std::string, std::shared_ptr<Entry>> packages_;        // folded relative path of the game's file -> its package
     std::map<std::string, std::vector<Child>> tree_;                 // folded folder -> what the packages put in it
     std::mutex cache_mutex_;

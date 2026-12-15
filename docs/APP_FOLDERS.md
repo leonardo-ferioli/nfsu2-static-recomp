@@ -1,0 +1,86 @@
+# The app's folders, the load order and the first-start conversion
+
+One set of folders per game, the same layout on every host. Code: `platform/app_folders.*` (where the folders are), `platform/nue/nue_overlay_storage.*` (mods),
+`platform/nue/nue_pack_storage.*` (packages), `platform/nue/pack_convert.*` (conversion), wired in `launcher64.cpp`. `<game>` is one constant, `[launcher] game_id=`
+(default `nfsu2`; letters, digits, `-`, `_`).
+
+```
+<app data>/<game>/
+    saves/          profiles and settings            (the saves session: how the game's own "NFS Underground 2" folder maps onto it is save_location.hpp's job)
+    mods/           ASSET mods: loose files in the game's own folder layout, they win over the packages
+    packs/main/     the converted assets (.nuepack), the equivalent of the OBB
+    packs/patch/    updates: same layout, win over main
+<documents>/NUE Recomp/<game>/     the user's copy of the PC game (GLOBAL, CARS, TRACKS...): read only for the app, never modified, never deleted
+```
+
+`mods/` are asset mods, not the launcher's native mods (widescreen, detail, pacing...): those are compiled in and configured in `launcher.ini`.
+
+## Where, per host (`platform/app_folders.cpp`, tested with a made-up environment in `app_folders_tests`)
+
+| host | `<app data>` | `<documents>` |
+|---|---|---|
+| Windows | `%LOCALAPPDATA%\NUE Recomp\<game>` | `%USERPROFILE%\Documents\NUE Recomp\<game>` |
+| macOS | `~/Library/Application Support/NUE Recomp/<game>` | `~/Documents/NUE Recomp/<game>` |
+| Linux | `$XDG_DATA_HOME` (`~/.local/share`)`/NUE Recomp/<game>` | `$XDG_DOCUMENTS_DIR` (`~/Documents`)`/NUE Recomp/<game>` |
+| Android | NUE's `user` root = `Android/data/<package>/files/<game>` | shared storage `Documents/NUE Recomp/<game>` (`/storage/emulated/0/Documents/...`), needs the user's grant |
+| iOS | NUE's `user` root = the app's Application Support `/<game>` | the app's `Documents/NUE Recomp/<game>` (visible in Files) |
+
+The user's two folders can be named with `--app-data-dir DIR` / `app_data_dir=` (the folder that holds `saves/`, `mods/`, `packs/`) and `--source-dir DIR` / `source_dir=`
+(the PC copy). `--game-dir` still names the game folder directly (a developer's install); without it the game folder is looked for in the program's folder, the working
+directory, the user's copy (`<documents>/NUE Recomp/<game>`) and last `<app data>`.
+
+Not decided here, to be settled with the saves session and nue-core:
+* The Windows saves of the original game live in `%LOCALAPPDATA%\NFS Underground 2`; whether the port moves them under `saves/` is the saves session's decision (`save_location.hpp`).
+* NUE has no `documents` root (`nue/storage.h`: data, user, cache, settings, temp). Until it has one, Documents is derived from the environment (Windows: `%USERPROFILE%\Documents`,
+  which a OneDrive-redirected Documents folder makes wrong: the real folder needs `SHGetKnownFolderPath`; macOS and Linux: `HOME`/XDG; Android: a constant; iOS: nothing). The
+  launcher already asks NUE for a root called `documents` first (`nue_vfs_has_root("documents")`), so adding one in the engine needs no change here. Requested from nue-core.
+
+## Load order
+
+For a file the game asks for (`data:GLOBAL/GLOBALB.BUN`), first match wins:
+
+1. `mods/` (loose file)
+2. `packs/patch` (package)
+3. `packs/main` (package)
+4. the user's copy of the PC game (the unconverted loose file, the fallback)
+
+Writes (saves) go to the lower layer, never into `mods/` or a package. `--pack-dir DIR` (a developer's folder of packages) goes in front of patch; `--pack-policy loose`
+swaps 3 and 4 (the loose file before the packages). A package NUE cannot rebuild falls back to the loose file. See `docs/NUEPACK_STORAGE.md` for what a package serves
+(original bytes of `.BUN`/`.BIN`; a `.LZC` compressed again).
+
+## First start: converting the user's copy
+
+`convert_assets` in `launcher64.cpp`, after nue_gfx exists (the GPU decides the variant), before the game starts:
+
+* **What for.** On a GPU without BC (Mali, Adreno, Apple) a package holds the textures the way the GPU samples them (ASTC, ETC2, PVRTC): `nue_pack_variant_for_caps` over
+  `nue_gfx_get_tex_caps`. On a BC GPU (Windows, Linux, Mac) nothing is converted: the loose files are read as they are. `--convert-assets auto|on|off` (`convert_packs=`),
+  `--pack-variants astc,etc2` (`pack_variants=`, default auto = the GPU's).
+* **What is read.** The `.BUN/.LZC/.BIN` files of the user's copy (not `UserFiles`, not `VINYLS.BIN`: 640 MB a car, no GPU format to gain). The folder is only read.
+* **Verified.** Each file is checked against `assets/game_manifest.txt` (SHA-256 and size of every resource file of the game the port was made for, compiled into the program;
+  `tools/make_game_manifest.py`) before it is converted. A file that differs is reported and not converted (the loose file stays the fallback); a file the manifest does not know
+  is left alone; a file the manifest lists and the folder lacks is reported.
+* **Resumable.** A package is written as `X.nuepack.part` and renamed when whole; `packs/main/convert_state.txt` records every finished file (size, time, variants). A run that
+  is cut short (the phone locked, the app closed) continues with the files that are left; a changed source or another variant set converts that file again; a package that was
+  deleted is made again. Workers: `pack_jobs=` (default 2) files at the same time, biggest first.
+* **Progress.** The launcher log (`nfsu2_launcher64.log`): every two seconds "N / M files, P% of the bytes (file)". A screen is the NUE UI's job when there is one.
+* **Cost** (Windows x64 measured with `nue_pack`: 768 files, 18.9 minutes of CPU in total at 2 jobs x 4 threads before; here one thread per file) and **memory**: the builder
+  holds a whole container and its packages in memory; the two streaming tracks (118 and 120 MB) are the peak (about 3x their size).
+* The packages made hold the `source` variant too (a pack that the game can be rebuilt from, `PackStorage`), so `packs/main` is about 60% of the size of the PC copy (1.2 GB for 1.9 GB, ASTC only).
+
+Quick tests on a device, skipping the conversion (Android, `<package>` is the app's):
+
+```
+adb push nuepack/.  /sdcard/Android/data/<package>/files/<game>/packs/main/      # the packages made on a PC (tools/make_nuepack.py --platform mali): no conversion on the phone
+adb push my_file.BIN /sdcard/Android/data/<package>/files/<game>/mods/GLOBAL/    # one changed file, no rebuild of anything
+```
+
+## Android and iOS: how the user's copy is read (design; nothing here ran on a device)
+
+* Android 11 and later: an app cannot read `Documents/NUE Recomp/<game>` by path unless it holds all-files access; the supported way is the Storage Access Framework. First
+  start: NUE's `nue_import_start` with `NUE_IMPORT_SOURCE_PICKER` (the user picks the folder once; NUE keeps the persistent grant) copies the files (`NUE_IMPORT_SKIP_EXISTING |
+  NUE_IMPORT_VERIFY`, with the manifest: resumable and verified) into a staging folder of the app, `convert_assets` converts from there, and the staging folder is deleted when
+  the packages are complete. The user's files in Documents are only read by the copy. Staging needs the free space of the PC copy (1.9 GB) until the conversion ends; the
+  alternative of reading through file descriptors needs a descriptor-based reading API in NUE's assets module.
+* `packs/main` can also be an OBB (`Android/obb/<package>/`) mounted as a package root; `PackStorage` takes any NUE-readable folder.
+* iOS: the user copies the PC files into the app's `Documents/NUE Recomp/<game>` with Files or Finder (`UIFileSharingEnabled`, `LSSupportsOpeningDocumentsInPlace`); the app reads
+  them directly, no picker. macOS builds run only on GitHub Actions: nothing of the macOS or iOS paths has been run.

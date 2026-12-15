@@ -110,7 +110,7 @@ class Launcher64(unittest.TestCase):
         result = run(["--verify-only", "--config", str(self.write_ini("[launcher]\npack_policy=pack\npack_cache_mb=64\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs),
                       "--pack-dir", str(packs)])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("packages: 1 found in", self.log())
+        self.assertIn("packages: 1 in 1 folder(s)", self.log())
         self.assertIn("(package first, cache 64 MB)", self.log())
         missing = run(["--verify-only", "--game-dir", str(GAME), "--log-dir", str(self.logs), "--pack-dir", str(self.tmp / "no_packs")])
         self.assertEqual(missing.returncode, 4)
@@ -125,7 +125,7 @@ class Launcher64(unittest.TestCase):
         (game / "SOUND").mkdir(parents=True)
         result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(game), "--log-dir", str(self.logs), "--pack-dir", str(packs)])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("packages: 0 found in", self.log())
+        self.assertNotIn("cannot be used", self.log())
         # without the package folder the same game folder is not a game folder
         self.assertEqual(run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(game), "--log-dir", str(self.logs)]).returncode, 3)
         # the packages cover everything but SOUND: that folder is still reported
@@ -133,6 +133,24 @@ class Launcher64(unittest.TestCase):
         result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(game), "--log-dir", str(self.logs), "--pack-dir", str(packs)])
         self.assertEqual(result.returncode, 3)
         self.assertIn("SOUND", self.log())
+
+    def test_the_apps_folders_are_made_and_the_users_copy_is_the_game_folder(self):
+        app = self.tmp / "app"
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--source-dir", str(GAME), "--app-data-dir", str(app), "--log-dir", str(self.logs)], cwd=self.tmp)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for folder in ("saves", "mods", "packs/main", "packs/patch"):
+            self.assertTrue((app / folder).is_dir(), folder)
+        log = self.log()
+        self.assertIn("app folders (command line / launcher.ini)", log)
+        self.assertIn("game directory:", log)
+        self.assertIn("asset mods folder:", log)
+        self.assertEqual(sorted(p.name for p in GAME.iterdir() if p.name in ("saves", "mods", "packs")), [], "nothing is made in the user's copy")
+
+    def test_conversion_options_are_validated(self):
+        self.assertEqual(run(["--convert-assets", "maybe"]).returncode, 2)
+        self.assertEqual(run(["--app-data-dir"]).returncode, 2)
+        self.assertEqual(run(["--verify-only", "--config", str(self.write_ini("[launcher]\ngame_id=../x\n")), "--game-dir", str(GAME)]).returncode, 2)
+        self.assertIn("--convert-assets", run(["--help"]).stdout)
 
     def test_package_options_are_validated(self):
         self.assertEqual(run(["--pack-policy", "both"]).returncode, 2)

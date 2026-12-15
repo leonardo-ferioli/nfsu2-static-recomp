@@ -9,7 +9,9 @@
 //   ... --strict                                                    a package NUE cannot rebuild (47 of 768 today) is a failure instead of a note
 //   nue_pack_real_tests <game dir> <package dir> --measure REL      one file in this process only, for its time and memory: REL = "TRACKS/STREAML4RD.BUN"
 // Without a game folder or a package folder it says so and passes.
+#include "platform/nue/game_manifest.hpp"
 #include "platform/nue/nue_pack_storage.hpp"
+#include "platform/nue/pack_convert.hpp"
 #include "platform/nue/nue_storage.hpp"
 #include "nue/assets.h"
 #include "nue/nue.h"
@@ -155,13 +157,16 @@ int main(int argc, char** argv) {
     std::error_code ec;
     if (!fs::is_directory(game / "GLOBAL", ec) || !fs::is_directory(package_dir / "GLOBAL", ec)) { std::puts("nue_pack_real_tests: skipped (no game folder or no packages)"); return 0; }
     bool all = false, big = false, strict = false;
-    std::string measure;
+    std::string measure, convert_to, only, variants_text = "astc";
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--all") all = true;
         else if (a == "--big") big = true;
         else if (a == "--strict") strict = true;
         else if (a == "--measure" && i + 1 < argc) measure = argv[++i];
+        else if (a == "--convert-to" && i + 1 < argc) convert_to = argv[++i];
+        else if (a == "--only" && i + 1 < argc) only = argv[++i];
+        else if (a == "--variants" && i + 1 < argc) variants_text = argv[++i];
     }
     nue_init_desc init;
     NUE_STRUCT_INIT(&init);
@@ -173,6 +178,7 @@ int main(int argc, char** argv) {
     init.user_data_path = user_text.c_str();
     if (nue_init(&init) != NUE_OK) { std::fprintf(stderr, "nue_init: %s\n", nue_get_last_error_message()); return 1; }
     int status = 0;
+    std::string error;
     {
         nue_assets_context ctx = nullptr;
         nue_assets_context_create(nullptr, &ctx);
@@ -186,11 +192,84 @@ int main(int argc, char** argv) {
         o.package_root = package_dir.string();
         o.policy = nue_backend::PackPolicy::pack_first;
         o.cache_bytes = 0;      // every file is rebuilt: the numbers are the cost of a rebuild
-        std::string error;
         auto packs = nue_backend::make_pack_storage(std::move(inner), o, &error);
         if (!packs) { std::fprintf(stderr, "make_pack_storage: %s\n", error.c_str()); return 1; }
         std::printf("packages found: %llu\n", (unsigned long long)packs->stats().packages);
         Totals totals;
+        if (!convert_to.empty()) {
+            // The first-start conversion on the real game folder (the packages go to <convert-to>/main): converts, checks that what was made rebuilds the originals, converts
+            // again to see that it resumes. `--only TEXT` limits the files; `--variants astc,etc2`.
+            namespace nb = nue_backend;
+            nb::ConvertOptions co;
+            co.source_folder = game.string();
+            co.packs_folder = (fs::path(convert_to) / "main").string();
+            co.manifest_text = nb::game_manifest_text();
+            co.only = only;
+            co.jobs = 2;
+            std::string rest = variants_text;
+            for (size_t pos; !rest.empty();) {
+                pos = rest.find(',');
+                const std::string name = rest.substr(0, pos);
+                co.variants |= 1u << nue_pack_variant_from_name(name.c_str());
+                rest = pos == std::string::npos ? std::string() : rest.substr(pos + 1);
+            }
+            std::printf("to convert: %u file(s)\n", nb::files_to_convert(co));
+            auto last = std::chrono::steady_clock::now();
+            co.progress = [&](const nb::ConvertProgress& p) {
+                if (seconds_since(last) < 5) return true;
+                last = std::chrono::steady_clock::now();
+                std::printf("  %u/%u files, %.0f MB of %.0f MB (%s)  working set %.0f MB\n", p.files_done + p.files_skipped + p.files_failed, p.files_total, double(p.bytes_done) / 1048576.0, double(p.bytes_total) / 1048576.0, p.current.c_str(), memory_now().working_mb);
+                return true;
+            };
+            const auto t = std::chrono::steady_clock::now();
+            const nb::ConvertResult r = nb::convert_game(co);
+            const double took = seconds_since(t);
+            std::printf("converted: %u done (%u resumed), %u skipped, %u failed in %.1f s; peak working set %.0f MB, peak commit %.0f MB\n", r.progress.files_done, r.progress.files_resumed, r.progress.files_skipped, r.progress.files_failed, took, memory_now().peak_working_mb, memory_now().peak_commit_mb);
+            for (const auto& pr : r.problems) std::printf("  problem: %s\n", pr.c_str());
+            uint64_t pack_bytes = 0, source_bytes = 0;
+            for (const auto& rel : nb::list_sources(co.source_folder, false)) {
+                if (!only.empty() && rel.find(only) == std::string::npos) continue;
+                std::error_code e2;
+                source_bytes += fs::file_size(game / rel, e2);
+                pack_bytes += fs::exists(fs::path(co.packs_folder) / (rel + ".nuepack"), e2) ? fs::file_size(fs::path(co.packs_folder) / (rel + ".nuepack"), e2) : 0;
+            }
+            std::printf("source %.1f MB -> packages %.1f MB\n", double(source_bytes) / 1048576.0, double(pack_bytes) / 1048576.0);
+            const auto t2 = std::chrono::steady_clock::now();
+            co.progress = nullptr;
+            const nb::ConvertResult again = nb::convert_game(co);
+            std::printf("second run: %u resumed, %u done, %.2f s\n", again.progress.files_resumed, again.progress.files_done, seconds_since(t2));
+            status = (r.complete() || (!strict && r.progress.files_failed == 0)) ? 0 : 1;
+            // the packages rebuild the originals
+            nb::PackOptions po;
+            po.package_root = co.packs_folder;
+            po.policy = nb::PackPolicy::pack_first;
+            auto inner2 = nue_backend::make_nue_storage();
+            MountDesc m2;
+            m2.root = "data";
+            m2.native_path = game.string();
+            inner2->mount(m2);
+            auto ps = nb::make_pack_storage(std::move(inner2), po, &error);
+            if (ps) {
+                uint32_t checked = 0, bad = 0;
+                for (const auto& rel : nb::list_sources(co.source_folder, false)) {
+                    if (!only.empty() && rel.find(only) == std::string::npos) continue;
+                    if (!ps->has_package("data:" + rel)) continue;
+                    std::vector<uint8_t> served;
+                    const uint64_t fails = ps->stats().failures;
+                    if (!read_all(*ps, "data:" + rel, served) || ps->stats().failures != fails) { std::printf("  cannot rebuild %s (NUE's exporter; the loose file is served instead)\n", rel.c_str()); if (strict) ++bad; continue; }
+                    const bool lzc = rel.size() > 4 && (rel.substr(rel.size() - 4) == ".lzc" || rel.substr(rel.size() - 4) == ".LZC");
+                    ++checked;
+                    if (lzc) continue;   // the content check of .LZC is the sample above
+                    uint8_t a[32], b[32];
+                    uint64_t n = 0;
+                    if (!hash_loose(game / rel, a, n)) { ++bad; continue; }
+                    nue_sha256(served.data(), served.size(), b);
+                    if (n != served.size() || std::memcmp(a, b, 32) != 0) { std::printf("  DIFFERENT %s\n", rel.c_str()); ++bad; }
+                }
+                std::printf("rebuilt from the new packages: %u file(s) checked, %u wrong\n", checked, bad);
+                if (bad) status = 1;
+            }
+        } else
         if (!measure.empty()) {
             const Memory before = memory_now();
             std::vector<uint8_t> bytes;

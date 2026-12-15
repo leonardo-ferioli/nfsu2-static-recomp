@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace nfsu2::platform::nue_backend {
 
@@ -24,6 +25,7 @@ enum class PackPolicy : uint8_t { loose_first, pack_first };
 
 struct PackOptions {
     std::string package_root;                   // native folder (or NUE VFS path) holding the packages, in the game's folder layout
+    std::vector<std::string> package_roots;     // several, highest priority first (packs/patch, packs/main); a root that is missing is skipped while another is readable; replaces package_root when not empty
     std::string game_root = "data";             // the root of the inner storage the packages stand for
     PackPolicy policy = PackPolicy::loose_first;
     uint64_t cache_bytes = 256ull << 20;        // rebuilt files kept for the next open; one bigger than this is rebuilt on every open

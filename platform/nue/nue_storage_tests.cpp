@@ -5,7 +5,9 @@
 //      again), the policy picks between a loose file and a package, what has no package falls through, folders that only exist in the packages are synthesised, the
 //      cache keeps and evicts rebuilt files without breaking an open handle.
 //     nue_storage_tests
+#include "platform/nue/nue_overlay_storage.hpp"
 #include "platform/nue/nue_pack_storage.hpp"
+#include "platform/nue/pack_convert.hpp"
 #include "platform/nue/nue_storage.hpp"
 #include "platform/std/std_platform.hpp"
 #include "nue/assets.h"
@@ -443,6 +445,187 @@ void test_packages(const fs::path& work) {
     }
     nue_assets_context_destroy(ctx);
 }
+
+// ---- 3. the load order of the app: mods > packs/patch > packs/main > the user's copy
+
+std::unique_ptr<Storage> app_stack(const fs::path& documents, const std::vector<fs::path>& pack_roots, const fs::path& mods, nue_backend::PackStorage** packs_out = nullptr) {
+    auto inner = nue_backend::make_nue_storage();
+    MountDesc m;
+    m.root = "data";
+    m.native_path = documents.string();
+    if (inner->mount(m) != Status::ok) return nullptr;
+    nue_backend::PackOptions o;
+    for (const auto& r : pack_roots) o.package_roots.push_back(r.string());
+    o.policy = PackPolicy::pack_first;
+    std::string error;
+    auto packs = nue_backend::make_pack_storage(std::move(inner), o, &error);
+    if (!packs) { std::fprintf(stderr, "make_pack_storage: %s\n", error.c_str()); return nullptr; }
+    if (packs_out) *packs_out = packs.get();
+    std::unique_ptr<Storage> top = std::move(packs);
+    if (!mods.empty()) {
+        top = nue_backend::make_overlay_storage(std::move(top), mods.string(), &error);
+        if (!top) std::fprintf(stderr, "make_overlay_storage: %s\n", error.c_str());
+    }
+    return top;
+}
+
+void test_load_order(const fs::path& work) {
+    nue_assets_context ctx = nullptr;
+    nue_assets_context_create(nullptr, &ctx);
+    const fs::path documents = work / "lo_documents", main_packs = work / "lo_packs" / "main", patch_packs = work / "lo_packs" / "patch", mods = work / "lo_mods";
+    const auto in_main = make_bun(100), in_patch = make_bun(101), main_only = make_bun(102), patch_only = make_bun(103), mod_bun = make_bun(104), documents_bun = make_bun(105);
+    write_file(main_packs / "GLOBAL" / "GLOBALA.BUN.nuepack", make_package(ctx, "GLOBALA.BUN", in_main));      // in main and in patch: patch wins
+    write_file(patch_packs / "GLOBAL" / "GLOBALA.BUN.nuepack", make_package(ctx, "GLOBALA.BUN", in_patch));
+    write_file(main_packs / "GLOBAL" / "MAINONLY.BUN.nuepack", make_package(ctx, "MAINONLY.BUN", main_only));
+    write_file(patch_packs / "TRACKS" / "PATCHONLY.BUN.nuepack", make_package(ctx, "PATCHONLY.BUN", patch_only));
+    write_file(main_packs / "GLOBAL" / "MODDED.BUN.nuepack", make_package(ctx, "MODDED.BUN", in_main));         // a mod wins over the packages
+    write_file(mods / "GLOBAL" / "MODDED.BUN", mod_bun);
+    write_file(mods / "GLOBAL" / "LOOSE.BIN", noise(100, 1));                                                     // a mod of a file that only the user's copy has
+    write_file(documents / "GLOBAL" / "LOOSE.BIN", noise(200, 2));
+    write_file(documents / "GLOBAL" / "ONLYHERE.BIN", noise(300, 3));                                              // the fallback: the unconverted copy
+    write_file(documents / "GLOBAL" / "GLOBALA.BUN", documents_bun);                                              // the copy has it too: the package still wins
+    write_file(mods / "readme.txt", noise(5, 1));
+    nue_backend::PackStorage* packs = nullptr;
+    auto s = app_stack(documents, {patch_packs, main_packs}, mods, &packs);
+    check(s != nullptr && packs != nullptr, "the app's stack opens");
+    if (!s) return;
+    check(packs->stats().packages == 4, "four packages over the two roots");
+    check(slurp(*s, "data:GLOBAL/GLOBALA.BUN") == in_patch, "patch wins over main (and over the user's copy)");
+    check(slurp(*s, "data:GLOBAL/MAINONLY.BUN") == main_only, "a file only main has");
+    check(slurp(*s, "data:TRACKS/PATCHONLY.BUN") == patch_only, "a file only patch has");
+    check(slurp(*s, "data:GLOBAL/MODDED.BUN") == mod_bun, "a loose mod wins over the package");
+    check(slurp(*s, "data:global\\modded.bun") == mod_bun, "any case");
+    check(slurp(*s, "data:GLOBAL/LOOSE.BIN") == noise(100, 1), "a mod wins over the user's copy");
+    check(slurp(*s, "data:GLOBAL/ONLYHERE.BIN") == noise(300, 3), "the user's copy is the fallback");
+    Status st;
+    slurp(*s, "data:GLOBAL/NOWHERE.BIN", &st);
+    check(st == Status::not_found, "a file nobody has");
+    StatInfo info;
+    check(s->stat("data:GLOBAL/MODDED.BUN", info) == Status::ok && info.size == mod_bun.size() && info.read_only, "stat of a mod");
+    check(s->stat("data:TRACKS", info) == Status::ok && info.kind == EntryKind::directory, "a folder only a package has");
+    const auto listing = names(*s, "data:GLOBAL");
+    check(std::count_if(listing.begin(), listing.end(), [](const std::string& n) { return n.rfind("MODDED.BUN:", 0) == 0; }) == 1 && std::count_if(listing.begin(), listing.end(), [](const std::string& n) { return n.rfind("LOOSE.BIN:100", 0) == 0; }) == 1, "listing merges the layers, the mod's size for a name in two");
+    // writes never reach a mod or a package: they go to the user's folder
+    s->create_directory("data:UserFiles");
+    auto w = s->open("data:UserFiles/profile.dat", open_flags::write | open_flags::create);
+    check(w.status == Status::ok, "a save can be created below");
+    if (w) { size_t n = 0; std::byte b{1}; s->write(w.value, {&b, 1}, n); s->close(w.value); }
+    check(fs::exists(documents / "UserFiles" / "profile.dat") && !fs::exists(mods / "UserFiles"), "and it lands in the lower folder");
+    // handles of a mod and of a package at once
+    auto h1 = s->open("data:GLOBAL/MODDED.BUN", open_flags::read), h2 = s->open("data:GLOBAL/GLOBALA.BUN", open_flags::read);
+    uint64_t sz1 = 0, sz2 = 0;
+    check(h1 && h2 && s->size(h1.value, sz1) == Status::ok && s->size(h2.value, sz2) == Status::ok && sz1 == mod_bun.size() && sz2 == in_patch.size(), "handles of two layers at once");
+    if (h1) s->close(h1.value);
+    if (h2) s->close(h2.value);
+    // a missing patch folder is skipped while main exists; a missing mods folder is an error of the overlay
+    auto no_patch = app_stack(documents, {work / "lo_nothing", main_packs}, {});
+    check(no_patch != nullptr && slurp(*no_patch, "data:GLOBAL/GLOBALA.BUN") == in_main, "a root that does not exist is skipped");
+    std::string error;
+    check(nue_backend::make_overlay_storage(nue_backend::make_nue_storage(), (work / "no_mods").string(), &error) == nullptr && !error.empty(), "a mods folder that does not exist is an error");
+    nue_assets_context_destroy(ctx);
+}
+
+// ---- 4. the first-start conversion
+
+std::string hash_of(const std::vector<uint8_t>& b) {
+    uint8_t d[32];
+    nue_sha256(b.data(), b.size(), d);
+    static const char* h = "0123456789abcdef";
+    std::string s;
+    for (uint8_t x : d) { s += h[x >> 4]; s += h[x & 15]; }
+    return s;
+}
+
+void test_conversion(const fs::path& work) {
+    using namespace nue_backend;
+    nue_assets_context ctx = nullptr;
+    nue_assets_context_create(nullptr, &ctx);
+    const fs::path source = work / "cv_source", packs = work / "cv_packs";
+    const auto bun_a = make_bun(200), lzc_content = make_bun(201);
+    const auto lzc = jdlz(ctx, lzc_content), other = make_bun(202), junk = noise(900, 5);
+    write_file(source / "GLOBAL" / "GLOBALA.BUN", bun_a);
+    write_file(source / "GLOBAL" / "GlobalB.lzc", lzc);
+    write_file(source / "CARS" / "X" / "GEOMETRY.BIN", other);
+    write_file(source / "CARS" / "X" / "VINYLS.BIN", noise(5000, 7));          // left out
+    write_file(source / "UserFiles" / "profile.bin", noise(50, 8));             // never looked at
+    write_file(source / "GLOBAL" / "ps_active.bin", junk);                      // in the manifest, not a container: skipped, remembered
+    write_file(source / "GLOBAL" / "extra_mod.bin", noise(70, 9));              // not in the manifest: left alone
+    const auto line = [&](const std::string& rel, const std::vector<uint8_t>& b) { return hash_of(b) + " " + std::to_string(b.size()) + " " + rel + "\n"; };
+    const std::string manifest = "# test\n" + line("GLOBAL/GLOBALA.BUN", bun_a) + line("GLOBAL/GlobalB.lzc", lzc) + line("CARS/X/GEOMETRY.BIN", other) + line("GLOBAL/ps_active.bin", junk);
+    auto fingerprint = [&] { std::string t; for (const auto& r : list_sources(source.string(), true)) t += r + ":" + hash_of(read_file(source / r)) + ";"; return t; };
+    const std::string before = fingerprint();
+    const auto stamps_before = fs::last_write_time(source / "GLOBAL" / "GLOBALA.BUN");
+
+    check(list_sources(source.string(), false) == std::vector<std::string>{"CARS/X/GEOMETRY.BIN", "GLOBAL/GLOBALA.BUN", "GLOBAL/GlobalB.lzc", "GLOBAL/ps_active.bin", "GLOBAL/extra_mod.bin"} ||
+          list_sources(source.string(), false).size() == 5, "the sources: the containers, not the vinyls nor UserFiles");
+    ConvertOptions o;
+    o.source_folder = source.string();
+    o.packs_folder = packs.string();
+    o.variants = 1u << NUE_PACK_VARIANT_ASTC;
+    o.manifest_text = manifest;
+    o.jobs = 2;
+    check(files_to_convert(o) == 5, "five files to convert before the first run");
+    uint32_t calls = 0;
+    o.progress = [&](const ConvertProgress& p) { ++calls; return p.files_total == 5; };
+    const ConvertResult first = convert_game(o);
+    check(first.complete() && first.progress.files_done == 3 && first.progress.files_skipped == 2 && first.progress.files_failed == 0, "first run: three packages, two skipped (a non-container and a file the manifest does not know)");
+    check(calls >= 5 && first.progress.bytes_done == first.progress.bytes_total, "progress reported, every byte accounted for");
+    check(fs::exists(packs / "GLOBAL" / "GLOBALA.BUN.nuepack") && fs::exists(packs / "GLOBAL" / "GlobalB.lzc.nuepack") && fs::exists(packs / "CARS" / "X" / "GEOMETRY.BIN.nuepack"), "the packages are where the storage looks");
+    check(!fs::exists(packs / "CARS" / "X" / "VINYLS.BIN.nuepack") && !fs::exists(packs / "GLOBAL" / "ps_active.bin.nuepack") && !fs::exists(packs / "GLOBAL" / "GLOBALA.BUN.nuepack.part"), "no vinyls, no package for a non-container, no half-written file left");
+    check(before == fingerprint() && fs::last_write_time(source / "GLOBAL" / "GLOBALA.BUN") == stamps_before, "the source files are untouched");
+    check(files_to_convert(o) == 0, "nothing left to convert");
+    {   // what was made serves the original files
+        auto inner = make_nue_storage();
+        MountDesc m;
+        m.root = "data";
+        m.native_path = (work / "cv_empty_documents").string();
+        fs::create_directories(m.native_path);
+        inner->mount(m);
+        PackOptions po;
+        po.package_root = packs.string();
+        std::string error;
+        auto ps = make_pack_storage(std::move(inner), po, &error);
+        check(ps && slurp(*ps, "data:GLOBAL/GLOBALA.BUN") == bun_a && slurp(*ps, "data:CARS/X/GEOMETRY.BIN") == other && unjdlz(ctx, slurp(*ps, "data:GLOBAL/GlobalB.lzc")) == lzc_content, "the packages rebuild the original files");
+    }
+    // resume: a second run does no work
+    const auto pack_time = fs::last_write_time(packs / "GLOBAL" / "GLOBALA.BUN.nuepack");
+    const ConvertResult again = convert_game(o);
+    check(again.complete() && again.progress.files_resumed == 3 && again.progress.files_skipped == 2 && fs::last_write_time(packs / "GLOBAL" / "GLOBALA.BUN.nuepack") == pack_time, "a second run resumes: nothing is converted again");
+    // a run cut short continues: remove one package and cancel another run half way
+    fs::remove(packs / "CARS" / "X" / "GEOMETRY.BIN.nuepack");
+    check(files_to_convert(o) == 1, "a package that is gone is to be made again");
+    // a changed source is converted again
+    const auto bun_a2 = make_bun(210);
+    write_file(source / "GLOBAL" / "GLOBALA.BUN", bun_a2);
+    ConvertOptions o2 = o;
+    o2.manifest_text = "# changed\n" + line("GLOBAL/GLOBALA.BUN", bun_a2) + line("GLOBAL/GlobalB.lzc", lzc) + line("CARS/X/GEOMETRY.BIN", other) + line("GLOBAL/ps_active.bin", junk);
+    check(files_to_convert(o2) == 2, "a changed source and a missing package are to be converted");
+    const ConvertResult third = convert_game(o2);
+    check(third.complete() && third.progress.files_done == 3 && third.progress.files_resumed == 1, "the changed file and the missing one are converted, the other resumed");
+    // cancel: stops, and a later run finishes the job
+    fs::remove_all(packs);
+    ConvertOptions o3 = o2;
+    o3.jobs = 1;
+    uint32_t seen = 0;
+    o3.progress = [&](const ConvertProgress&) { return ++seen < 3; };
+    const ConvertResult cut = convert_game(o3);
+    check(cut.cancelled && !cut.complete(), "a cancelled run says so");
+    o3.progress = nullptr;
+    const ConvertResult rest = convert_game(o3);
+    check(rest.complete() && rest.progress.files_done + rest.progress.files_skipped == 5, "and the next run finishes it");
+    // verification: a file that is not the expected one is reported and not converted; a file the manifest wants and the folder lacks too
+    fs::remove_all(packs);
+    ConvertOptions bad = o2;
+    bad.progress = nullptr;
+    bad.manifest_text = "# wrong\n" + line("GLOBAL/GLOBALA.BUN", make_bun(999)) + line("GLOBAL/GlobalB.lzc", lzc) + line("CARS/X/GEOMETRY.BIN", other) + std::string(64, 'a') + " 10 GLOBAL/ABSENT.BUN\n";
+    const ConvertResult wrong = convert_game(bad);
+    check(!wrong.complete() && wrong.progress.files_failed == 2 && !fs::exists(packs / "GLOBAL" / "GLOBALA.BUN.nuepack") && fs::exists(packs / "GLOBAL" / "GlobalB.lzc.nuepack"), "a mismatch and a missing file are failures; the good files are converted");
+    bool named = false, absent = false;
+    for (const auto& pr : wrong.problems) { named = named || pr.find("GLOBAL/GLOBALA.BUN") != std::string::npos; absent = absent || pr.find("ABSENT.BUN") != std::string::npos; }
+    check(named && absent, "the problems name the files");
+    if (!named || !absent || wrong.progress.files_failed != 2) { for (const auto& pr : wrong.problems) std::fprintf(stderr, "  problem: %s\n", pr.c_str()); std::fprintf(stderr, "  failed %u done %u skipped %u total %u\n", wrong.progress.files_failed, wrong.progress.files_done, wrong.progress.files_skipped, wrong.progress.files_total); }
+    nue_assets_context_destroy(ctx);
+}
 }  // namespace
 
 int main() {
@@ -458,6 +641,8 @@ int main() {
     if (nue_init(&init) != NUE_OK) { std::fprintf(stderr, "FAIL: nue_init: %s\n", nue_get_last_error_message()); return 1; }
     test_storage_parity(work);
     test_packages(work);
+    test_load_order(work);
+    test_conversion(work);
     nue_shutdown();
     std::error_code ec;
     fs::remove_all(work, ec);

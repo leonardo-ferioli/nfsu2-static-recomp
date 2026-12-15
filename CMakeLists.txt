@@ -113,7 +113,12 @@ if(NFSU2_WITH_NUE AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SO
     # The game's files through NUE's virtual file system (platform/nue/nue_storage.hpp) and from .nuepack packages (platform/nue/nue_pack_storage.hpp, docs/NUEPACK_STORAGE.md).
     # Their tests run on NUE's null backend with synthetic files; nue_pack_real_tests reads the real game folder and a folder of packages (see NFSU2_NUEPACK_DIR below).
     set(NUE_ASSETS_TOOLS OFF CACHE BOOL "" FORCE)
-    add_library(nfsu2_storage_nue STATIC platform/nue/nue_storage.cpp platform/nue/nue_pack_storage.cpp platform/storage_path.cpp)
+    # The manifest of the game's resource files, compiled in: the first-start conversion checks the user's files against it.
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/assets/game_manifest.txt" NFSU2_MANIFEST_TEXT)
+    configure_file(platform/nue/game_manifest_data.cpp.in "${CMAKE_BINARY_DIR}/game_manifest_data.cpp" @ONLY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/game_manifest.txt")
+    add_library(nfsu2_storage_nue STATIC platform/nue/nue_storage.cpp platform/nue/nue_pack_storage.cpp platform/nue/nue_overlay_storage.cpp platform/nue/pack_convert.cpp
+        platform/app_folders.cpp platform/storage_path.cpp "${CMAKE_BINARY_DIR}/game_manifest_data.cpp")
     set_property(TARGET nfsu2_storage_nue PROPERTY INCLUDE_DIRECTORIES "")   # NUE's headers, not the in-tree copy
     target_include_directories(nfsu2_storage_nue PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")
     target_link_libraries(nfsu2_storage_nue PUBLIC nue::nue nue::assets)
@@ -121,6 +126,10 @@ if(NFSU2_WITH_NUE AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SO
     set_property(TARGET nue_storage_tests PROPERTY INCLUDE_DIRECTORIES "")
     target_link_libraries(nue_storage_tests PRIVATE nfsu2_storage_nue)
     add_test(NAME nue_storage COMMAND nue_storage_tests)
+    add_executable(app_folders_tests platform/app_folders_tests.cpp)
+    set_property(TARGET app_folders_tests PROPERTY INCLUDE_DIRECTORIES "")
+    target_link_libraries(app_folders_tests PRIVATE nfsu2_storage_nue)
+    add_test(NAME app_folders COMMAND app_folders_tests)
     add_executable(nue_pack_real_tests platform/nue/nue_pack_real_tests.cpp)
     set_property(TARGET nue_pack_real_tests PROPERTY INCLUDE_DIRECTORIES "")
     target_link_libraries(nue_pack_real_tests PRIVATE nfsu2_storage_nue)
