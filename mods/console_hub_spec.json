@@ -1,0 +1,45 @@
+{
+ "vars": [
+  {
+   "name": "hook_console_hub_engage_icon_1",
+   "default": 0
+  },
+  {
+   "name": "hook_console_hub_engage_icon_2",
+   "default": 0
+  },
+  {
+   "name": "hook_console_hub_engage_icon_3",
+   "default": 0
+  }
+ ],
+ "immediates": [],
+ "addresses": [],
+ "nops": [],
+ "hooks": [
+  {
+   "name": "console_hub_engage_icon_1",
+   "begin": 5016688,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "console_hub_engage_icon_2",
+   "begin": 5017257,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "console_hub_engage_icon_3",
+   "begin": 4897561,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  }
+ ],
+ "data": [],
+ "retargets": [],
+ "force_jumps": []
+}

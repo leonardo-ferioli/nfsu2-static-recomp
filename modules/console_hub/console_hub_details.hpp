@@ -1,0 +1,34 @@
+// What the console would pick where the PC's code picks something else (DETAILS.md): the module's answers to the hooks of
+// mods_console_hub.hpp.
+//
+// The answers depend on two things that can change while the game runs: the profile (pc, ps2, xbox) and the configuration type the player
+// is on (1..5, console_profile.hpp and control_scheme.hpp). They are held here in atomics, set from wherever they change and read on the
+// game's thread by the hooks, which take plain functions with no arguments.
+//
+// Plain logic: no game memory. The values are texture hashes as the game's packs name them.
+#pragma once
+#include <cstdint>
+
+#include "console_profile.hpp"
+
+namespace nfsu2::consolehub {
+
+// The textures of the street HUD's engage widget in state 3, as each build's own code picks them.
+// The _LEFT ones' names are cut at 23 characters in the packs ("3RDPERSON_DPAD_XBOX_LEF", "3RDPERSON_DPAD_PS2_LEFT"), so their full
+// names are unknown; their hashes are the packs' own, and the Xbox one is also what the Xbox code computes (the cross + 0x78fcbf87).
+constexpr uint32_t kDpadXbox = 0x718741F7;       // 3RDPERSON_DPAD_XBOX: the cross
+constexpr uint32_t kDpadXboxLeft = 0xEA84017E;   // 3RDPERSON_DPAD_XBOX_LEF...
+constexpr uint32_t kDpadPs2 = 0x58C5E9CB;        // 3rdperson_DPAD_PS2
+constexpr uint32_t kDpadPs2Left = 0x5A759CD2;    // 3RDPERSON_DPAD_PS2_LEFT...
+
+// The engage widget's d-pad for a profile and a configuration type: read in the Xbox code (FUN_000e09c0 and its twins: the _LEFT one from
+// configuration type 5 up); for the PlayStation 2 the same rule with its own textures, inferred from their names until its MIPS code is
+// read. 0 for the PC, which keeps its own.
+uint32_t engage_dpad_texture(ConsolePlatform, int configuration);
+
+// The state the hooks read: set it when the profile or the configuration type changes.
+void set_detail_state(ConsolePlatform, int configuration);
+// engage_dpad_texture for the state in force: the function handed to install_console_hub_details.
+uint32_t engage_dpad_now();
+
+}  // namespace nfsu2::consolehub

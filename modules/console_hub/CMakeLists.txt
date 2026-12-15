@@ -14,11 +14,12 @@ add_library(nfsu2_console_hub_logic STATIC
     control_scheme.cpp
     console_language.cpp
     console_hub_settings.cpp
-    console_hub_folders.cpp)
+    console_hub_folders.cpp
+    console_hub_details.cpp)
 set_property(TARGET nfsu2_console_hub_logic PROPERTY INCLUDE_DIRECTORIES "")   # NUE's headers, not the in-tree copy
 target_include_directories(nfsu2_console_hub_logic PUBLIC ${CONSOLE_HUB_INCLUDES})
 
-foreach(test console_profile pad_family screen_catalog control_scheme console_language console_hub_settings console_hub_folders)
+foreach(test console_profile pad_family screen_catalog control_scheme console_language console_hub_settings console_hub_folders console_hub_details)
     add_executable(${test}_tests ${test}_tests.cpp)
     set_property(TARGET ${test}_tests PROPERTY INCLUDE_DIRECTORIES "")
     target_link_libraries(${test}_tests PRIVATE nfsu2_console_hub_logic)
