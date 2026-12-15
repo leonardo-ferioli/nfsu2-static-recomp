@@ -1,5 +1,7 @@
 #include "touch_layout.hpp"
 
+#include <cmath>
+
 #include <algorithm>
 #include <cstdlib>
 #include <sstream>
@@ -38,7 +40,12 @@ std::vector<TouchElement> movement_touch_elements() {
     // brake (centre 221 / 135, the user's choice), the brake left of the gas at that height, pause under the bank.
     // Shares of each picture its shape fills: pads 0.84, chevrons 0.70 (height), gas 0.88 (height), brake 0.80, round buttons 0.80.
     const float chevron_h = 56.0f / 0.70f, chevron_w = chevron_h * 240.0f / 288.0f;
-    const float gas_h = 82, gas_w = gas_h * (0.80f * 224.0f) / (0.88f * 368.0f), brake_h = 60, brake_w = brake_h * (0.84f * 272.0f) / (0.80f * 256.0f);
+    const float gas_h = 120, gas_w = gas_h * (0.80f * 224.0f) / (0.88f * 368.0f), brake_h = 60, brake_w = brake_h * (0.84f * 272.0f) / (0.80f * 256.0f);
+    const float gas_x = 1200 - 190, gas_y = 800 - 170, arc_r = 175;
+    auto arc = [&](const char* id, const char* image, float degrees, float w, float h, float share) {
+        const float a = degrees * 3.14159265f / 180.0f;
+        return centred(id, image, gas_x + arc_r * std::cos(a), gas_y - arc_r * std::sin(a), w, h, share);
+    };
     // Handbrake: a round glass button with a lever icon, 80 across, at the far bottom right (centre 87 / 119 from the right / bottom).
     return {
         // Steering: two ovals close to circles (168 x 150), each drawn towards its outer end, the chevron towards that end too.
@@ -46,14 +53,13 @@ std::vector<TouchElement> movement_touch_elements() {
         centred("steer_right_pad", "hud_aaa/steer_pad_right_rest.png", 262, 690, 168, 150, 0.88f),
         {"steer_left", "hud_aaa/steer_left_rest.png", 88 - 0.5f * chevron_w, 690 - 0.5f * chevron_h, chevron_w, chevron_h, 0, 1},
         {"steer_right", "hud_aaa/steer_right_rest.png", 286 - 0.5f * chevron_w, 690 - 0.5f * chevron_h, chevron_w, chevron_h, 0, 1},
-        // Right-hand controls laid out after the reference video (measured on its 1280 x 590 frames, brought to 800 tall): the
-        // handbrake is the largest, low on the right; the brake left of it and lower; the nitro small, above and left of the handbrake
-        // (a little further left than in the video, clear of the speedometer).
-        // The video has no gas button (that game accelerates by itself): the gas sits on the bottom row between brake and handbrake.
-        centred("brake", "hud_aaa/brake_rest.png", 1200 - 397, 800 - 91, brake_w, brake_h, 0.80f),
-        centred("gas", "hud_aaa/gas_rest.png", 1200 - 296, 800 - 102, gas_w, gas_h, 0.88f),
-        centred("handbrake", "hud_aaa/handbrake_rest.png", 1200 - 178, 800 - 149, 100, 100, 0.80f),
-        centred("nitro", "hud_aaa/nitro_rest.png", 1200 - 330, 800 - 334, 66, 66, 0.80f),
+        // Right-hand controls: the gas large under the speedometer, the others on an arc around it (radius 175), as the reference
+        // video arranges its controls around its main one: the nitro up and to the left (150 degrees, clear of the speedometer), the
+        // handbrake under it (195, as in the video), the brake down and to the right (-35).
+        arc("brake", "hud_aaa/brake_rest.png", -35, brake_w, brake_h, 0.80f),
+        centred("gas", "hud_aaa/gas_rest.png", gas_x, gas_y, gas_w, gas_h, 0.88f),
+        arc("handbrake", "hud_aaa/handbrake_rest.png", 195, 80, 80, 0.80f),
+        arc("nitro", "hud_aaa/nitro_rest.png", 150, 66, 66, 0.80f),
         centred("pause", "hud_aaa/pause_rest.png", 1200 - 52, 146, 52, 52, 0.80f),
     };
 }
