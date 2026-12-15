@@ -44,7 +44,7 @@ The helper, `0x248d30`, whole:
 
 ```
 idx = *(int *)(player + 0x10);
-t   = *(int *)(0x4f1290 + idx * 0x40 + 0xbc);       /* the player's configuration type */
+t   = *(int *)(0x4f1290 + idx * 0x40 + 0xbc);       /* the player's configuration type: 5 or more when steering with the d-pad */
 return t < 5 ? 0x58C5E9CB /* 3rdperson_DPAD_PS2 */ : 0x5A759CD2 /* 3RDPERSON_DPAD_PS2_LEFT */;
 ```
 
@@ -60,7 +60,7 @@ The same condition as the Xbox's (`3RDPERSON_DPAD_XBOX` below 5, `_LEFT` from 5)
 
 ```
 asian = region_is_asian();                            /* 0x2dbbf8 */
-alt   = settings[player].word_at_0xc0 != 0;            /* 0x4f1290 + player * 0x40 + 0xc0; the loading screen reads player 0 */
+alt   = settings[player].word_at_0xc0 != 0;            /* "Steer With" = d-pad (below); the loading screen reads player 0 */
 tex   = asian ? (alt ? 0xD8929236 : 0x07FBF7A5)        /* LOADING_CONTROLLER_PS2_, the Sony-logo drawing, and its alternate */
               : (alt ? 0xF00C0AE5 : 0x42226734);       /* Loading_controller_ps2 and its alternate */
 port  = settings[player].word_at_0x10;
@@ -102,8 +102,22 @@ disc, the third ELF of the bundle, at file 0x11f80; its addresses are file offse
 So the drawings are: **Driving Force Pro → `02_WHEEL_DRIVEFORCEPRO_`** (type 0x12 with the bit); **Driving Force → `05_WHEEL_LOGITECH_DRIVI`**
 (type 0x12 without it); **GT Force, MOMO Force and MOMO Racing → `06_GTFORCE_WHEEL_JAPAN`** (type 0x11). Before any of that, `0x32e2f0` asks
 whether the player's port holds a wheel at all: the game's own controller kind for the port (`0x568470[port]`, read by `0x2e4328`) is
-0x15, 0x16 or 0x23. Not followed: which option sets the word at +0xc0. The Xbox notes call it "a byte of the player's settings"; on the PS2 it
-is read as a word.
+0x15, 0x16 or 0x23. ### The word at +0xc0 is the "Steer With" option
+
+`settings[player] + 0xc0` is the value of **Steer With:** ("Girar con", text 0x93FEE5ED) on the Controls screen; that screen's
+**Control Type** ("Tipo de configuración", 0xBA7306AA) is the configuration type at +0xbc. Read from the option's code:
+
+- `0x255758` draws the option's value: with a wheel in the port, `Wheel` (0xE8F3D566). Otherwise, when the word is 1, the text
+  `$JOY_EVENT_FENG_PAD_LEFT$` (0x32675D4F), which shows the d-pad's glyph; when it is 0, `$JOY_EVENT_FENG_PAD_LEFT_ALTERNATE$` (0x649DA17F),
+  which shows the left stick's. So **1 = steer with the d-pad, 0 = steer with the left stick**.
+- `0x2557f0` handles ← / → on it, and `0x250b18` does the same in the pause menu's options (it also takes a third event). Each flips the word
+  (`^ 1`) and moves the configuration type into the matching half: 0–3 ↔ 5–8, plus 4 in both halves (`0x255290`, the Control Type option,
+  cycles 0–3 with the stick, 5–8 with the d-pad, and 0–1 with a wheel). The Controls screen's refresh, `0x204fa8`, keeps the two consistent
+  in the same way before it calls `0x2051a8`.
+
+That ties details 1 and 2 together. Steering with the d-pad puts the configuration type at 5 or more, and then the street HUD shows
+`3RDPERSON_DPAD_PS2_LEFT` and the pad drawing is the alternate one, whose guide lines label the d-pad instead of the left stick. The PC has
+no such option: its executable does not contain any of these text hashes.
 
 ## 3. The help bars' button glyphs
 

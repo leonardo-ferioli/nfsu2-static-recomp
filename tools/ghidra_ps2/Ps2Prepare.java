@@ -26,7 +26,7 @@ public class Ps2Prepare extends GhidraScript {
         {0x518600L, "ps2_joy_event_names"},          // {id, char*} pairs
         {0x517140L, "ps2_region_table"},             // 14 x 20 bytes: name, code, PAL flag, suffix, boot ELF
         {0x567d8cL, "ps2_region_index"},             // gp-0x1864, 1 (EUROPE) on SLES_527.25
-        {0x4f1290L, "ps2_player_settings"},          // + player * 0x40: +0x10 port, +0xbc configuration type, +0xc0 alternate pad drawing
+        {0x4f1290L, "ps2_player_settings"},          // + player * 0x40: +0x10 port, +0xbc configuration type, +0xc0 Steer With (1 = d-pad)
         {0x248d30L, "ps2_engage_dpad_texture"},
         {0x249148L, "ps2_engage_widget_a"},
         {0x2496f8L, "ps2_engage_widget_b"},
@@ -36,6 +36,14 @@ public class Ps2Prepare extends GhidraScript {
         {0x2dbbf8L, "ps2_region_is_asian"},
         {0x296450L, "ps2_platform"},                  // returns 0: the PlayStation 2 branch of the all-platform choices
         {0x2e52e8L, "ps2_input_glyph_record_for_event"},
+        {0x2e53b0L, "ps2_input_glyph_for_event_name"},
+        {0x28eed8L, "ps2_text_token_texture"},
+        {0x2557f0L, "ps2_option_steer_with_change"},     // flips +0xc0: 1 = d-pad, 0 = left stick
+        {0x255758L, "ps2_option_steer_with_draw"},
+        {0x250b18L, "ps2_pause_option_steer_with_change"},
+        {0x255290L, "ps2_option_control_type_change"},   // +0xbc
+        {0x204fa8L, "ps2_options_controller_refresh"},
+        {0x32ec70L, "ps2_lgdev_scan"},                    // Logitech wheel types at devices + 0x840, Driving Force Pro flag at + 0x8b0
     };
 
     @Override
