@@ -60,3 +60,7 @@ build32r/
 nue_test_game/
 
 generated_fast64/
+
+# The Android APK carries these touch assets (android/README.md): not ignored
+!android/app/src/main/assets/touch/
+!android/app/src/main/assets/touch/**
