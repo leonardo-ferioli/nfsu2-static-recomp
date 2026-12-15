@@ -11,6 +11,7 @@
 #include "hud_mode.hpp"
 #include "hud_mode_input.hpp"
 #include "platform/input.hpp"
+#include "platform/virtual_gamepad.hpp"
 #include "nue/input.h"
 #include "touch_controls.hpp"
 #include "touch_layout.hpp"
@@ -39,6 +40,23 @@ struct TouchHud::Impl {
     hud::HudInputFeed feed;
     uint32_t listener = 0;
     std::unique_ptr<hud::TouchOverlay> overlay;
+    // The touch controls' gamepad, with the touch HUD on at start (the game lists its devices once; a pad on a PC without a touch screen would
+    // turn the menus' button pictures into a gamepad's).
+    std::unique_ptr<platform::VirtualGamepad> pad;
+    std::unique_ptr<platform::VirtualPadInput> pad_input;
+
+    // The agreed layout (platform-api): axes[0] steering, axes[5] gas (right trigger), axes[4] brake (left trigger; DirectInput puts the
+    // triggers together on Z, right minus left, as Xbox pads do); buttons 0 handbrake, 1 nitro, 7 pause (Start). 2/3 (gears) and 6 (look back)
+    // are kept for controls not on screen yet. Which ones NFSU2 reads has to be seen in the game (NFSU2_DINPUT_TRACE=1).
+    static void to_pad(platform::VirtualGamepad& p, const PadOutput& o) {
+        const auto axis = [](float v) { return int16_t(v < -1 ? -32768 : v > 1 ? 32767 : v < 0 ? v * 32768.0f : v * 32767.0f); };
+        p.set_axis(0, axis(o.steer));
+        p.set_axis(5, axis(o.gas));
+        p.set_axis(4, axis(o.brake));
+        p.set_button(0, o.handbrake);
+        p.set_button(1, o.nitro);
+        p.set_button(7, o.pause);
+    }
 
     // The touch side: the fingers on the controls (input thread) and the overlay's view of them (render thread).
     std::mutex touch_mutex;
@@ -101,6 +119,15 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
         m.report("");
     });
 
+    if (m.selector.mode() == hud::HudMode::touch) {
+        m.pad = std::make_unique<platform::VirtualGamepad>("Touch controls");
+        m.pad->set_connected(true);
+        m.pad_input = std::make_unique<platform::VirtualPadInput>(input, *m.pad);
+        platform::VirtualGamepad* p = m.pad.get();
+        m.pad_sink = [p](const PadOutput& o) { Impl::to_pad(*p, o); };
+        m.say("touch HUD: the touch controls' gamepad is connected (the game sees it as a joystick)");
+    }
+
     // The touch controls over the game: the user's images, drawn while the HUD is touch and a race or free roam is on screen; the layout from
     // touch_layout.ini in the assets folder (modules/touch_hud/tools/touch_hud_editor.html, the lab's touch commands), else the built-in one.
     const fs::path assets = settings.assets.empty() ? program_dir / "touch" : settings.assets;
@@ -151,6 +178,10 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
 
 TouchHud::~TouchHud() {
     if (impl_->listener) impl_->input.remove_listener(impl_->listener);
+}
+
+platform::Input& TouchHud::game_input() {
+    return impl_->pad_input ? static_cast<platform::Input&>(*impl_->pad_input) : impl_->input;
 }
 
 void TouchHud::set_pad_sink(PadSink sink) {

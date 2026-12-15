@@ -33,6 +33,9 @@ public:
     TouchHud& operator=(const TouchHud&) = delete;
 
     uint32_t gfx_flags() const;               // NUE_GFX_CAPTURE when the lab runs (its screenshots), else 0
+    // The input to give the Win32 layer (and so the game): with the touch HUD on at start, the platform's input plus the touch controls' virtual
+    // gamepad (platform/virtual_gamepad.hpp), which DirectInput lists to the game as a joystick; otherwise the platform's input as it is.
+    platform::Input& game_input();
     Overlay overlay();                        // for Win32LayerOptions::d3d9_overlay; valid while this object lives
     std::string install(nue_gfx gfx);         // the lab when asked for; one line for the log
 
