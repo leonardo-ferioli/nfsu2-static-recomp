@@ -5,7 +5,7 @@ name: port64
 
 on:
   push:
-    branches: [integrate-port]
+    branches: [integrate-port, android-apk]
   workflow_dispatch:
 
 jobs:
@@ -43,8 +43,9 @@ jobs:
           path: build.log
           if-no-files-found: ignore
 
-  # Android arm64 (plan H8), first step: the core and the launcher compiled with the NDK for arm64-v8a (the guest's x87 in double, the generator's
-  # default on aarch64). No APK yet and nothing runs: the runner has no arm64 device.
+  # Android arm64 (plan H8): the core and the launcher compiled with the NDK for arm64-v8a (the guest's x87 in double, the generator's default on aarch64),
+  # then the APK around libmain.so (android/, android/README.md). The APK has no game data and no touch assets (the repository and these artifacts are public):
+  # android/tools/add_touch_assets.py puts the assets in on the machine that has them. Nothing runs here: the runner has no arm64 device.
   android-arm64:
     runs-on: ubuntu-latest
     timeout-minutes: 300
@@ -86,3 +87,42 @@ jobs:
         with:
           name: android-arm64-libmain
           path: build/libmain.so
+      - name: The libraries the APK carries (libmain.so, and the C++ runtime when it needs it)
+        run: |
+          NDK="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          mkdir -p android/build/native/arm64-v8a
+          cp build/libmain.so android/build/native/arm64-v8a/
+          "$NDK/bin/llvm-readelf" -d build/libmain.so | grep NEEDED | tee needed.txt
+          if grep -q 'libc++_shared.so' needed.txt; then cp "$NDK/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" android/build/native/arm64-v8a/; fi
+          "$NDK/bin/llvm-readelf" -lW build/libmain.so | grep LOAD | awk '{print $NF}' | sort -u | tee align.txt
+          grep -qx 0x4000 align.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Android SDK components
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+      - name: Drop SDL's own Gradle wrapper (third-party, never used here; it would fail the wrapper validation)
+        run: rm -rf third_party/nue-engine/third_party/SDL/android-project/gradle third_party/nue-engine/third_party/SDL/android-project/gradlew third_party/nue-engine/third_party/SDL/android-project/gradlew.bat
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.8.2"
+      - name: Build the APK (debug key, arm64-v8a, no game data)
+        working-directory: android
+        run: gradle :app:assembleDebug --console=plain -Pnfsu2.libs=build/native
+      - name: Check the APK
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          ls -l "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$APK" | tail -1
+          unzip -l "$APK" | grep -E 'lib/|classes|AndroidManifest|assets/' | tee apk_listing.txt
+          grep -q 'lib/arm64-v8a/libmain.so' apk_listing.txt
+          grep -q 'assets/launcher.ini.in' apk_listing.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$APK" | grep -E "^package|sdkVersion|launchable-activity|native-code"
+      - name: APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nfsu2-android-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
