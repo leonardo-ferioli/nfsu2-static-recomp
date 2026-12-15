@@ -3,6 +3,18 @@
   {
    "name": "world_min_pixels",
    "default": 17
+  },
+  {
+   "name": "hook_visible_sections",
+   "default": 0
+  },
+  {
+   "name": "hook_instance_slot_a",
+   "default": 0
+  },
+  {
+   "name": "hook_instance_slot_b",
+   "default": 0
   }
  ],
  "immediates": [
@@ -16,7 +28,29 @@
  ],
  "addresses": [],
  "nops": [],
- "hooks": [],
+ "hooks": [
+  {
+   "name": "visible_sections",
+   "begin": 6199478,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "instance_slot_a",
+   "begin": 6121294,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "instance_slot_b",
+   "begin": 6121396,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  }
+ ],
  "data": [
   {
    "name": "lod_a_ratio",

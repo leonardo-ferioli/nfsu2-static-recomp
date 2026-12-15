@@ -35,6 +35,24 @@ def build():
     car = P.get("A1 ? ? ? ? 83 F8 FF 74 09 8B C8 89 8C 24 ? ? ? ? A1 ? ? ? ? 83 F8 FF", count=1)
     s.data_pointer("force_car_lod", car + 1)
     s.data_pointer("force_tire_lod", car + 20)
+    # ---- sections drawn per view (0x5e96b0, called by 0x5e99c0 for each view) ----------------------------------------------------
+    # The list of scenery sections a view draws comes from the map's visibility data for the camera's position (0x5e00d0): the
+    # sections 2600..2699 that are loaded, then the record's own list of loaded sections. Sections the streamer has loaded but the
+    # record does not name are not drawn. The hook `visible_sections` runs where the list is complete (EBP = the list of words,
+    # ESI = its length, [esp+1Ch] = its capacity) and can append more before the function goes on.
+    # 5e98b6  mov eax,[esp+20h] ; mov ecx,[eax+40h] ; cmp dword [ecx+4],1 ; jnz ... ; mov ecx,[esp+10h] ; or ebx,-1
+    done = P.get("8B 44 24 20 8B 48 40 83 79 04 01 0F 85 ? ? ? ? 8B 4C 24 10 83 CB FF", count=1)
+    s.hook("visible_sections", done, mode="before")
+    # ---- the views' instance lists (ScenerySection_AddInstance 0x5d6570) -------------------------------------------------------------
+    # An instance that passed culling and LOD is appended to its view's list (view+0x4c = the next free entry, view+0x50 = the end),
+    # in one of two places; when the list is full it is dropped (jnc to the function's exit). The hooks `instance_slot_a/b` run on
+    # the compare (EAX = next free, ECX = the view) for the streamer trace's counts.
+    # 5d674b  mov eax,[ecx+4Ch] ; cmp eax,[ecx+50h] ; jnc exit ; lea edx,[eax+0Ch] ; mov [ecx+4Ch],edx
+    slot_a = P.get("8B 41 4C 3B 41 50 0F 83 ? ? ? ? 8D 50 0C 89 51 4C 8B 4D 10", count=1)
+    s.hook("instance_slot_a", slot_a + 3, mode="before")
+    # 5d67b1  mov eax,[ecx+4Ch] ; cmp eax,[ecx+50h] ; mov [esp+0Ch],eax ; jnc exit
+    slot_b = P.get("8B 41 4C 3B 41 50 89 44 24 0C 0F 83", count=1)
+    s.hook("instance_slot_b", slot_b + 3, mode="before")
     return s
 
 

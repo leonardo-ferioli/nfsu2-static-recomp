@@ -15,6 +15,9 @@ struct DetailSettings {
     // the streamer's second position (the one a second player would use), so the map ahead is loading before the car gets there.
     // Needs the main-loop hook of the widescreen fix (install_widescreen with the fix on).
     float streamer_lookahead = 0.0f;
+    // Sections drawn by a view: false = those the map's visibility data names for the camera (the game), true = also every section the
+    // streamer holds loaded ([detail] world_sections=loaded): what the game already has in memory is drawn instead of popping in later.
+    bool draw_loaded_sections = false;
     // The game's own visual treatments, which soften the picture on purpose: the motion blur of speed, the depth of field (the blurred distance of the
     // races) and the fog (and the horizon fog behind it, which hides what the streamer has not loaded). -1 leaves what the game has saved (its options
     // menu), 0 turns it off, 1 on. The 64-bit launcher writes the choice into the game's saved settings before the game reads them

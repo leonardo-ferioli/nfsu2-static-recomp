@@ -2,6 +2,7 @@
 #include "mods_internal.hpp"
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <cstdlib>
 #include <cstdio>
 #include <initializer_list>
@@ -59,6 +60,41 @@ void lookahead_frame() {
     u8_at(second + 0x14) = 1;
 }
 
+// ---- sections drawn per view -------------------------------------------------------------------------------------------------------------
+// The hook `visible_sections` (tools/mods/detail.py) runs at 0x5e98b6, where 0x5e96b0 has built a view's list of sections (EBP = the
+// words, ESI = how many, [esp+1Ch] = room) from the map's visibility data. Every other section the streamer holds loaded (the table at
+// 0x883ec0 by section id: a non-null entry whose +4, the loaded data, is non-null; ids below 2800, the table's size) is appended, up to
+// the room. 0x5e99c0 then draws each listed section's instances through the same culling and LOD tests as the game's own.
+constexpr uint32_t kSectionTable = 0x883ec0, kSectionIds = 2800;
+uint64_t g_lists = 0, g_listed = 0, g_appended = 0;   // views listed, sections the game listed, sections appended (NFSU2_STREAM_TRACE)
+
+void visible_sections(Cpu& c) {
+    const uint32_t list = reg(c, EBP);
+    uint32_t count = reg(c, ESI);
+    const uint32_t room = u32_at(reg(c, ESP) + 0x1c);
+    if (!list || count >= room || room > 0x400) return;
+    static uint8_t listed[kSectionIds];
+    std::memset(listed, 0, sizeof listed);
+    auto* words = nfsu2::guest::ptr<int16_t>(list);
+    for (uint32_t i = 0; i < count; ++i) if (words[i] >= 0 && uint32_t(words[i]) < kSectionIds) listed[words[i]] = 1;
+    for (uint32_t id = 0; id < kSectionIds && count < room; ++id) {
+        if (listed[id]) continue;
+        const uint32_t entry = u32_at(kSectionTable + 4 * id);
+        if (!entry || !u32_at(entry + 4)) continue;
+        words[count++] = int16_t(id);
+    }
+    ++g_lists; g_listed += reg(c, ESI); g_appended += count - reg(c, ESI);
+    set_reg(c, ESI, count);
+}
+
+// The views' instance lists (hooks instance_slot_a/b, on the compare of the next free entry EAX with the view's end [ECX+0x50]):
+// instances appended, and instances dropped because the list was full.
+uint64_t g_instances = 0, g_dropped = 0;
+void instance_slot(Cpu& c) {
+    const uint32_t view = reg(c, ECX), next = reg(c, EAX), end = u32_at(view + 0x50);
+    if (next >= end) ++g_dropped; else ++g_instances;
+}
+
 // ---- streamer trace (NFSU2_STREAM_TRACE=1) ------------------------------------------------------------------------------------------------
 // Once a second on stderr: what held the streamer's state machine (0x5e6a70) in the frames of that second, and whether the car's own section
 // was active. Layout (docs: loader-pipeline-re notes): section records at [0x88eb00], count +0x4, 0x50 bytes each, +0x8 id (word),
@@ -109,6 +145,12 @@ void stream_trace_frame() {
                  (unsigned long long)st.car_busy, (unsigned long long)st.issue, (unsigned long long)st.wait_reads, (unsigned long long)st.reserve,
                  st.last_car_section, st.last_status, st.worst_status, (unsigned long long)st.car_not_active, by_status[1], by_status[2], by_status[3], by_status[4],
                  (unsigned long long)st.activated, outstanding, phase, u32_at(0x8650f4));
+    if (g_lists) std::fprintf(stderr, "stream trace: views listed %llu, sections per view %.1f listed by the game + %.1f loaded ones appended\n",
+                              (unsigned long long)g_lists, double(g_listed) / double(g_lists), double(g_appended) / double(g_lists));
+    g_lists = g_listed = g_appended = 0;
+    std::fprintf(stderr, "stream trace: scenery instances listed %.0f per frame, dropped (view list full) %.0f per frame\n",
+                 st.frames ? double(g_instances) / double(st.frames) : 0.0, st.frames ? double(g_dropped) / double(st.frames) : 0.0);
+    g_instances = g_dropped = 0;
     st = StreamStats{};
 }
 }  // namespace
@@ -143,9 +185,18 @@ std::string install_detail(const DetailSettings& settings) {
             report += text;
         }
     }
+    if (settings.draw_loaded_sections) {
+        install_hook("visible_sections", visible_sections);
+        report += ", every loaded section drawn";
+    }
     if (const char* trace = std::getenv("NFSU2_STREAM_TRACE"); trace && *trace && *trace != '0') {
         static bool traced = false;
-        if (!traced) { events().process.push_back(stream_trace_frame); traced = true; }
+        if (!traced) {
+            events().process.push_back(stream_trace_frame);
+            install_hook("instance_slot_a", instance_slot);
+            install_hook("instance_slot_b", instance_slot);
+            traced = true;
+        }
         report += ", streamer trace on (NFSU2_STREAM_TRACE)";
     }
     return report;
