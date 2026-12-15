@@ -640,7 +640,9 @@ void DirectInput::pump() { impl_->input.pump(); }
 
 namespace {
 Guid pad_guid(platform::GamepadId id) {
-    return make_guid(0x4E465532 /* 'NFU2' */, 0x0001, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, uint8_t(id & 0xFF), uint8_t((id >> 8) & 0xFF)});
+    // The whole 32-bit id: a synthetic pad has an id far above the ones a backend counts up from 1, and its low 16 bits must not name the same device as a real pad's.
+    // (Ids below 65536 keep the GUIDs they always had.)
+    return make_guid(0x4E465532 /* 'NFU2' */, uint16_t(0x0001 + (id >> 16)), 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, uint8_t(id & 0xFF), uint8_t((id >> 8) & 0xFF)});
 }
 }  // namespace
 
