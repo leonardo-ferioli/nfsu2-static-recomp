@@ -62,6 +62,11 @@ def build():
     # 5d65b0  test byte [edx+edi],bl ; jnz exit   (the section's precomputed visibility bits hide the instance from this view)
     # The flag world_ignore_visibility_bits skips that jnz: every instance of a drawn section goes on to the frustum and size tests.
     s.nop(entry + 0x43, "world_ignore_visibility_bits")
+    # The view frustum test (0x48ac60 -> 0x5bc300: 0 outside, 1 crossing a plane, 2 inside) runs on a section's box (0x5d6a2e, then
+    # mov edx,[esp+14h] ; mov bl,al) and on an instance's box (0x5d661c, then test eax,eax). The hooks `frustum_section` and
+    # `frustum_instance` run right after each call and can turn "outside" into "crossing" (a diagnostic: NFSU2_NO_FRUSTUM=1).
+    s.hook("frustum_section", P.get("E8 ? ? ? ? 8B 54 24 14 8A D8 84 DB", count=1) + 5, mode="before")
+    s.hook("frustum_instance", entry + 0xb1, mode="before")
     for name, offset in (("funnel_entry", 0), ("funnel_visible", 0x4c), ("funnel_in_view", 0xe3), ("funnel_big_enough", 0x12d),
                          ("funnel_lod_a", 0x1a5), ("funnel_model", 0x1ca)):
         s.hook(name, entry + offset, mode="before")
