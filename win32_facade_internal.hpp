@@ -126,8 +126,10 @@ struct Win32Facade::Impl {
     // Without a real Windows the guest's world is the game's folder: it is the storage root "data" and the guest's drive C: and current directory (the game opens its
     // files relative to where it was started, and checks that its disc is in).
     // The folder the game takes for its local application data (Win32LayerOptions::app_data_path) is the storage root "appdata" and the guest's drive U:.
+    // The file storage is the host's when it gives one (Win32LayerOptions::storage_factory: NUE's file system, packages), the std::filesystem one otherwise.
     static std::unique_ptr<plat::Storage> make_game_storage(GuestPlatform& p, const Win32LayerOptions& o) {
-        auto storage = plat::stdlib::make_storage();
+        auto storage = o.storage_factory ? o.storage_factory() : plat::stdlib::make_storage();
+        if (!storage) throw Fault("Win32LayerOptions::storage_factory returned no storage");
 #ifndef NFSU2_FACADE_REAL_OS
         if (!p.game_directory().empty()) {
             plat::MountDesc mount;

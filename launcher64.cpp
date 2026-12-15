@@ -21,15 +21,25 @@
 #include "win32_facade_d3d9_nue.hpp"
 #include "mods_widescreen.hpp"
 #include "mods_detail.hpp"
+#include "platform/app_folders.hpp"
+#include "platform/nue/game_manifest.hpp"
+#include "platform/nue/nue_overlay_storage.hpp"
+#include "platform/nue/nue_pack_storage.hpp"
+#include "platform/nue/pack_convert.hpp"
 #include "mods_pacing.hpp"
 #include "touch_hud.hpp"          // the touch HUD module (modules/touch_hud)
 #include "platform/nue/nue_platform.hpp"
+#include "platform/nue/nue_storage.hpp"
 #include "platform/services.hpp"
 #include "platform/audio/dsound_install.hpp"
 #include "platform/audio/host_sink.hpp"
 #include "platform/audio/nue/nue_sink.hpp"
+#include "nue/assets.h"
 #include "nue/nue.h"
+#include "nue/texture.h"
 #include "nue/entry.h"
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -39,6 +49,7 @@
 #include <map>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #ifdef _WIN32
@@ -92,9 +103,19 @@ const char* usage_text =
     "  --car-detail original|max          coches y ruedas siempre con su modelo detallado ([detail] car_detail)\n"
     "  --full-map on|off                 mapa completo (port de NFSU2 ForceLOD 2 de LUCENT, MIT): toda la region cargada y activada en la pantalla de carga, las secciones reales en lugar de los decorados lejanos, siempre el modelo detallado (LOD A); por defecto off ([detail] full_map)\n"
     "  --streamer-lookahead SEGUNDOS      el cargador de la pista carga tambien lo que hay SEGUNDOS por delante del coche (0 = no; experimental)\n"
+    "  --pack-dir DIR       carpeta de paquetes .nuepack hechos del juego (tools/make_nuepack.py): lo que no esta suelto se lee de ellos\n"
+    "  --pack-policy loose|pack   que gana si hay archivo suelto y paquete: loose (por defecto) o pack\n"
+    "  --pack-cache-mb N    memoria para los archivos reconstruidos de los paquetes (por defecto 256)\n"
+    "  --file-backend nue|std     los archivos del juego por el sistema de archivos virtual de NUE (por defecto) o por std::filesystem\n"
     "  --vsync              fuerza la sincronizacion vertical (sin desgarro de imagen); sin ella se sigue la opcion VSync del juego ([launcher] vsync)\n"
     "  --power performance|sustained|off  pide al sistema rendimiento (por defecto), rendimiento estable (sesiones largas) o nada ([launcher] power)\n"
     "  --frame-wait sleep|spin            la espera de fin de fotograma duerme (por defecto) o gira como el juego original ([launcher] frame_wait)\n"
+    "  --layout auto|system|app  carpetas: system = las habituales del sistema (Windows y Linux x86_64 por defecto: carpeta del juego de siempre, sin conversion); app = <datos de la app>/<juego>/saves|mods|packs + Documentos/NUE Recomp/<juego> con conversion en el primer arranque (Android, iOS, macOS y Linux ARM por defecto)\n"
+    "  --obb-dir DIR        carpeta con main.<version>.<paquete>.obb y patch.*.obb (tools/make_obb.py); en Android se busca sola en Android/obb/<paquete>\n"
+    "  --app-data-dir DIR   carpeta de datos de la app (contiene saves/, mods/ y packs/); por defecto la del sistema: %LOCALAPPDATA%\\NUE Recomp\\<juego>, ~/.local/share/NUE Recomp/<juego>...\n"
+    "  --source-dir DIR     copia de los archivos del juego de PC (por defecto Documentos/NUE Recomp/<juego>); nunca se modifica ni se borra\n"
+    "  --convert-assets auto|on|off   convierte esa copia a paquetes .nuepack para la GPU en el primer arranque: auto (por defecto: solo si la GPU no muestrea BC), on, off\n"
+    "  --pack-variants auto|LISTA     variantes de textura que se escriben (astc,etc2,pvrtc,rgba8; por defecto auto = la de la GPU)\n"
     "  --no-trace           no escribe native_trace.log\n"
     "  --max-instructions N detiene la ejecucion tras N instrucciones traducidas (diagnostico)\n"
     "  --version, --help\n"
@@ -105,6 +126,17 @@ struct Config {
     fs::path save_dir, save_dir_from_ini;   // --save-dir, [launcher] save_dir= (save_location.hpp)
     unsigned log_max_kb = 1024, log_keep = 3;
     uint64_t max_instructions = 0;   // 0: unlimited
+    fs::path pack_dir;                  // .nuepack packages made from the game folder (empty: none)
+    int pack_policy = -1;               // --pack-policy: 1 = a package wins over a loose file, 0 = the loose file wins, -1 = by layout (app: packages first, the OBB way; system: loose first)
+    std::string layout = "auto";        // --layout: auto (by the compile target), system or app (platform/app_folders.hpp)
+    fs::path obb_dir;                   // --obb-dir: a folder of main.<version>.<package>.obb / patch.*.obb (Android: Android/obb/<package>, found by itself)
+    std::string game_id = "nfsu2";      // [launcher] game_id: names the game's folders (<app data>/NUE Recomp/<game_id>)
+    fs::path app_data_dir, source_dir;  // --app-data-dir, --source-dir (empty: the host's folders, platform/app_folders.hpp)
+    std::string convert_packs = "auto"; // --convert-assets: auto | on | off
+    std::string pack_variants = "auto"; // --pack-variants: auto or a list of nue_pack_variant names
+    unsigned pack_jobs = 2;             // [launcher] pack_jobs: files converted at the same time
+    bool nue_files = true;              // the game's files through NUE's virtual file system (false: std::filesystem, as before)
+    unsigned pack_cache_mb = 256;
     bool trace = true, verify_only = false, info = false, help = false, version = false;
     bool vsync = false;               // vertical sync forced on; off: the game's own choice (its options menu, g_VSyncOn)
     std::string power = "performance";   // [launcher] power / --power: performance, sustained (long sessions on a hot laptop) or off
@@ -120,6 +152,7 @@ struct Config {
 
 // A UTF-8 argument or ini value as a path (std::filesystem::path(std::string) would read it in the system's code page on Windows).
 fs::path utf8_path(const std::string& text) { return fs::path(std::u8string(text.begin(), text.end())); }
+std::string utf8_text(const fs::path& p) { const auto t = p.generic_u8string(); return std::string(t.begin(), t.end()); }
 
 void apply_setting(Config& config, const std::string& key, const std::string& value, const fs::path& base, const std::string& origin) {
     auto number = [&](unsigned long long limit) {
@@ -140,6 +173,33 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
     else if (key == "log_keep") config.log_keep = unsigned(number(20));
     else if (key == "max_instructions") config.max_instructions = number(~0ull);
     else if (key == "trace") config.trace = parse_bool(value, true);
+    else if (key == "layout") {
+        if (value != "auto" && value != "system" && value != "app") throw std::runtime_error(origin + ": layout must be auto, system or app");
+        config.layout = value;
+    }
+    else if (key == "obb_dir") config.obb_dir = value.empty() ? fs::path() : path_value();
+    else if (key == "game_id") {
+        if (!nfsu2::platform::folders::valid_game_name(value)) throw std::runtime_error(origin + ": game_id may hold letters, digits, - and _ only");
+        config.game_id = value;
+    }
+    else if (key == "app_data_dir") config.app_data_dir = value.empty() ? fs::path() : path_value();
+    else if (key == "source_dir") config.source_dir = value.empty() ? fs::path() : path_value();
+    else if (key == "convert_packs") {
+        if (value != "auto" && value != "on" && value != "off") throw std::runtime_error(origin + ": convert_packs must be auto, on or off");
+        config.convert_packs = value;
+    }
+    else if (key == "pack_variants") config.pack_variants = value;
+    else if (key == "pack_jobs") config.pack_jobs = unsigned(std::max(1ull, std::min(16ull, number(16))));
+    else if (key == "pack_dir") config.pack_dir = value.empty() ? fs::path() : path_value();
+    else if (key == "pack_policy") {
+        if (value != "loose" && value != "pack") throw std::runtime_error(origin + ": pack_policy must be loose or pack");
+        config.pack_policy = value == "pack" ? 1 : 0;
+    }
+    else if (key == "pack_cache_mb") config.pack_cache_mb = unsigned(number(1u << 20));
+    else if (key == "file_backend") {
+        if (value != "nue" && value != "std") throw std::runtime_error(origin + ": file_backend must be nue or std");
+        config.nue_files = value == "nue";
+    }
     else if (key == "vsync") config.vsync = parse_bool(value, false);   // as the 32-bit launcher's: on forces it, off follows the game
     else if (key == "frame_wait") {
         const std::string v = lower(value_before_comment(value));
@@ -203,6 +263,16 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--config") ini_override = utf8_path(value());
         else if (arg == "--game-dir") overrides["game_dir"] = value();
         else if (arg == "--log-dir") overrides["log_dir"] = value();
+        else if (arg == "--pack-dir") overrides["pack_dir"] = value();
+        else if (arg == "--layout") overrides["layout"] = value();
+        else if (arg == "--obb-dir") overrides["obb_dir"] = value();
+        else if (arg == "--app-data-dir") overrides["app_data_dir"] = value();
+        else if (arg == "--source-dir") overrides["source_dir"] = value();
+        else if (arg == "--convert-assets") overrides["convert_packs"] = value();
+        else if (arg == "--pack-variants") overrides["pack_variants"] = value();
+        else if (arg == "--pack-policy") overrides["pack_policy"] = value();
+        else if (arg == "--pack-cache-mb") overrides["pack_cache_mb"] = value();
+        else if (arg == "--file-backend") overrides["file_backend"] = value();
         else if (arg == "--save-dir") overrides["save_dir"] = value();
         else if (arg == "--max-instructions") overrides["max_instructions"] = value();
         else if (arg == "--fps-limit") overrides["fps_limit"] = value();
@@ -250,21 +320,6 @@ fs::path program_directory() {
     return fs::current_path();
 }
 
-fs::path resolve_game_dir(const Config& config, const fs::path& program_dir, std::vector<std::string>& tried) {
-    std::vector<fs::path> candidates;
-    if (!config.game_dir.empty()) candidates.push_back(config.game_dir);
-    else {
-        candidates.push_back(program_dir);
-        candidates.push_back(fs::current_path());
-    }
-    for (const auto& c : candidates) {
-        tried.push_back(c.string());
-        std::error_code ec;
-        if (fs::is_directory(c / "GLOBAL", ec)) return fs::absolute(c);   // the game folder is recognised by its data folders
-    }
-    return {};
-}
-
 #ifdef _WIN32
 // With the output redirected (a file or a pipe: the tests, `> file`): true, it stays there. Otherwise false: the caller sends what the layers print to
 // logs/console.log; started from a console (cmd, PowerShell) the usage, --info and the place of the logs are shown there first.
@@ -298,6 +353,96 @@ std::string read_file(const fs::path& p) { std::ifstream f(p, std::ios::binary);
 
 launcher_log::Log logger;
 
+// The app's folders of this run (platform/app_folders.hpp, docs/APP_FOLDERS.md): where the packages, the asset mods and the user's own copy of the PC files are.
+struct AppLayout {
+    nfsu2::platform::folders::AppFolders folders;
+    bool enabled = false;                    // the app layout (Layout::app); false = the system's usual folders, none of this is made or read
+    std::vector<fs::path> pack_roots;        // highest priority first: --pack-dir, packs/patch, patch OBB, packs/main, main OBB (a folder, or an .obb file)
+};
+AppLayout g_layout;
+
+// A package wins over a loose file by default only in the app layout (the OBB way: the packages before the user's unconverted copy); in the system layout a developer's
+// --pack-dir fills in what the game folder lacks, as before. --pack-policy decides either way.
+bool effective_pack_first(const Config& config) { return config.pack_policy < 0 ? g_layout.enabled : config.pack_policy == 1; }
+
+bool has_packages(const fs::path& root) {
+    std::error_code ec;
+    if (fs::is_regular_file(root, ec)) return true;   // an expansion file
+    for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+        if (it->is_regular_file(ec) && it->path().extension() == ".nuepack") return true;
+    return false;
+}
+bool any_data_folder(const fs::path& folder, const char* name) {
+    std::error_code ec;
+    if (fs::is_directory(folder / name, ec)) return true;
+    for (const auto& root : g_layout.pack_roots) if (fs::is_directory(root / name, ec)) return true;
+    return false;
+}
+
+void resolve_layout(const Config& config) {
+    namespace fo = nfsu2::platform::folders;
+    fo::Layout layout = fo::default_layout();
+    if (config.layout != "auto") fo::parse_layout(config.layout, layout);
+    g_layout = AppLayout{};
+    if (!config.pack_dir.empty()) g_layout.pack_roots.push_back(config.pack_dir);
+    logger.info(std::string("folders: ") + fo::layout_name(layout) + (config.layout == "auto" ? " (the default of this build)" : " (--layout)") +
+                (layout == fo::Layout::system ? ": the game folder and the system's usual places, no NUE Recomp tree, no conversion" : ""));
+    if (layout == fo::Layout::system) return;
+    fo::Inputs in;
+    in.layout = layout;
+    in.game = config.game_id;
+    in.app_data_override = config.app_data_dir;
+    in.documents_override = config.source_dir;
+    char buffer[4096];
+    size_t size = 0;
+    if (nue_vfs_get_root_path("user", buffer, sizeof buffer, &size) == NUE_OK && size) in.nue_user_root = utf8_path(std::string(buffer, strnlen(buffer, sizeof buffer)));
+    size = 0;
+    if (nue_vfs_has_root("documents") && nue_vfs_get_root_path("documents", buffer, sizeof buffer, &size) == NUE_OK && size) in.nue_documents_root = utf8_path(std::string(buffer, strnlen(buffer, sizeof buffer)));
+    std::string error;
+    g_layout.folders = fo::resolve(in, &error);
+    if (!g_layout.folders.valid()) { logger.info("app folders: " + error); return; }
+    g_layout.enabled = true;
+    const fs::path bad = fo::create(g_layout.folders);
+    if (!bad.empty()) logger.info("app folders: cannot make " + bad.string());
+    logger.info(std::string("app folders (") + fo::origin_name(g_layout.folders.app_data_origin) + "): " + g_layout.folders.app_data.string() + " (saves, mods, packs/main, packs/patch)");
+    logger.info("user's copy of the PC game: " + (g_layout.folders.documents.empty() ? std::string("(none known)") : g_layout.folders.documents.string()));
+    // OBB expansion files (Android: Android/obb/<package>; anywhere with --obb-dir): patch before main, each after the loose folder of its kind
+    fs::path obb_folder = config.obb_dir;
+    if (obb_folder.empty() && layout == fo::Layout::app && fo::current_host() == fo::Host::android) obb_folder = fo::obb_folder(in.nue_user_root);
+    std::vector<fs::path> patch_obb, main_obb;
+    std::error_code ec;
+    for (const fs::path& folder : {obb_folder, g_layout.folders.packs}) {   // Android/obb/<package> (or --obb-dir), and the app's own packs/
+        if (folder.empty() || !fs::is_directory(folder, ec)) continue;
+        const size_t before = patch_obb.size() + main_obb.size();
+        for (const fs::path& f : fo::obb_files(folder)) (f.filename().string().rfind("patch.", 0) == 0 ? patch_obb : main_obb).push_back(f);
+        if (patch_obb.size() + main_obb.size() != before) logger.info("expansion files in " + folder.string() + ": " + std::to_string(patch_obb.size()) + " patch, " + std::to_string(main_obb.size()) + " main (so far)");
+    }
+    if (fs::is_directory(g_layout.folders.packs_patch, ec)) g_layout.pack_roots.push_back(g_layout.folders.packs_patch);
+    for (const auto& f : patch_obb) g_layout.pack_roots.push_back(f);
+    if (fs::is_directory(g_layout.folders.packs_main, ec)) g_layout.pack_roots.push_back(g_layout.folders.packs_main);
+    for (const auto& f : main_obb) g_layout.pack_roots.push_back(f);
+}
+
+// The folder of the game's files: --game-dir; or where the program is, the working directory, the user's copy of the PC game; or, with packages that hold the data folders, any
+// folder that exists (the packages' game folder only keeps UserFiles and the files that have no package).
+fs::path resolve_game_dir(const Config& config, const fs::path& program_dir, std::vector<std::string>& tried) {
+    std::vector<fs::path> candidates;
+    if (!config.game_dir.empty()) candidates.push_back(config.game_dir);
+    else {
+        candidates.push_back(program_dir);
+        candidates.push_back(fs::current_path());
+        if (!g_layout.folders.documents.empty()) candidates.push_back(g_layout.folders.documents);
+        if (g_layout.folders.valid()) candidates.push_back(g_layout.folders.app_data);
+    }
+    for (const auto& c : candidates) {
+        tried.push_back(c.string());
+        std::error_code ec;
+        if (fs::is_directory(c / "GLOBAL", ec)) return fs::absolute(c);   // the game folder is recognised by its data folders
+        for (const auto& root : g_layout.pack_roots) if (fs::is_directory(root / "GLOBAL", ec) && fs::is_directory(c, ec)) return fs::absolute(c);
+    }
+    return {};
+}
+
 // ---- where the saves and the settings are (save_location.hpp, docs/SAVES.md)
 // A root of NUE's file system ("user", "settings") as a native folder; empty when NUE has none.
 fs::path nue_root(const char* root) {
@@ -307,14 +452,13 @@ fs::path nue_root(const char* root) {
     return utf8_path(std::string(buffer, strnlen(buffer, sizeof buffer)));
 }
 
-// The app layout (Android, iOS, macOS, Linux aarch64): the app's own <app data>/<game>/saves and the user's <documents>/NUE Recomp/<game>
-// (platform/app_folders.hpp, nuepack-vfs, which also owns the switch between the two layouts). Until those folders are part of this program
-// every host takes the system layout; app == false.
+// The app layout (Android, iOS, macOS, Linux aarch64, or --layout app): the app's own <app data>/<game>/saves and the user's <documents>/NUE Recomp/<game>
+// (platform/app_folders.hpp, which also owns the switch between the two layouts: resolve_layout above).
 struct AppSaves {
     bool app = false;
     fs::path saves, documents;
 };
-AppSaves app_saves() { return {}; }
+AppSaves app_saves() { return {g_layout.enabled, g_layout.folders.saves, g_layout.folders.documents}; }
 
 // The system layout's folder: where the system keeps an application's local data, as the original game asks for it.
 fs::path system_app_data() {
@@ -418,8 +562,91 @@ std::string describe(const Config& config) {
          << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off")
          << ", motion blur " << treatment(config.detail.motion_blur) << ", depth of field " << treatment(config.detail.depth_of_field) << ", fog " << treatment(config.detail.fog)
          << ", vsync " << (config.vsync ? "on" : "game") << ", power " << config.power << ", frame wait " << (config.frame_wait_sleep ? "sleep" : "spin") << ", hud " << config.touch.hud
-         << ", full map " << (config.detail.full_map ? "on" : "off");
+         << ", full map " << (config.detail.full_map ? "on" : "off")
+         << ", game files through " << (config.nue_files ? "NUE's file system" : "std::filesystem");
+    if (!config.pack_dir.empty()) text << ", packages " << config.pack_dir.string() << " (" << (effective_pack_first(config) ? "package first" : "loose file first") << ", cache " << config.pack_cache_mb << " MB)";
     return text.str();
+}
+
+// The game's file storage for the Win32 layer (Win32LayerOptions::storage_factory), called by the facade, which mounts the game folder on it. Load order, first wins:
+// mods/ (loose files) > packs/patch > packs/main (> --pack-dir first of the packages) > the game folder (the user's unconverted copy). Writes go to the game folder.
+std::unique_ptr<nfsu2::platform::Storage> make_game_files(const Config& config) {
+    namespace nb = nfsu2::platform::nue_backend;
+    std::unique_ptr<nfsu2::platform::Storage> storage = nb::make_nue_storage();
+    nb::PackOptions o;
+    if (!config.pack_dir.empty() && !fs::is_directory(config.pack_dir)) throw std::runtime_error("the package folder " + config.pack_dir.string() + " cannot be used: it is not a folder");
+    for (const fs::path& root : g_layout.pack_roots) {
+        if (!fs::is_directory(root) && !fs::is_regular_file(root)) continue;
+        if (root == config.pack_dir || has_packages(root)) { const auto t = root.generic_u8string(); o.package_roots.emplace_back(t.begin(), t.end()); }
+    }
+    if (!o.package_roots.empty()) {
+        o.policy = effective_pack_first(config) ? nb::PackPolicy::pack_first : nb::PackPolicy::loose_first;
+        o.cache_bytes = uint64_t(config.pack_cache_mb) << 20;
+        std::string error;
+        auto packs = nb::make_pack_storage(std::move(storage), o, &error);
+        if (!packs) throw std::runtime_error("the package folders cannot be used: " + error);
+        logger.info("packages: " + std::to_string(packs->stats().packages) + " in " + std::to_string(o.package_roots.size()) + " folder(s), " + (effective_pack_first(config) ? "ahead of" : "behind") + " the loose files");
+        storage = std::move(packs);
+    }
+    std::error_code ec;
+    if (g_layout.folders.valid() && fs::is_directory(g_layout.folders.mods, ec)) {
+        std::string error;
+        const auto t = g_layout.folders.mods.generic_u8string();
+        auto over = nb::make_overlay_storage(std::move(storage), std::string(t.begin(), t.end()), &error);
+        if (!over) throw std::runtime_error("the mods folder cannot be used: " + error);
+        logger.info("asset mods folder: " + g_layout.folders.mods.string());
+        storage = std::move(over);
+    }
+    return storage;
+}
+
+// First start: the user's copy of the PC game becomes packages for this GPU (platform/nue/pack_convert.hpp). Never touches the source files; resumable; the log is the progress.
+// auto: only when the GPU does not sample BC (Mali, Adreno, Apple: ASTC / ETC2 / PVRTC), where a package saves the CPU decode and memory; the PC keeps reading the loose files.
+void convert_assets(const Config& config, nue_gfx gfx, const fs::path& game) {
+    namespace nb = nfsu2::platform::nue_backend;
+    if (config.convert_packs == "off" || !g_layout.folders.valid()) return;
+    uint32_t variants = 0;
+    if (config.pack_variants == "auto") {
+        nue_tex_caps caps;
+        NUE_STRUCT_INIT(&caps);
+        if (nue_gfx_get_tex_caps(gfx, &caps) < 0) { logger.info("package conversion: the GPU's texture formats are not known; nothing converted"); return; }
+        const nue_pack_variant v = nue_pack_variant_for_caps(&caps);
+        logger.info(std::string("package conversion: this GPU takes the ") + nue_pack_variant_name(v) + " variant");
+        if (v != NUE_PACK_VARIANT_BC && v != NUE_PACK_VARIANT_RGBA8) variants = 1u << v;
+    } else {
+        std::istringstream list(config.pack_variants);
+        std::string name;
+        while (std::getline(list, name, ',')) {
+            const nue_pack_variant v = nue_pack_variant_from_name(name.c_str());
+            if (v == NUE_PACK_VARIANT_COUNT || v == NUE_PACK_VARIANT_SOURCE) throw std::runtime_error("pack_variants: unknown variant '" + name + "'");
+            variants |= 1u << v;
+        }
+    }
+    if (!variants) { logger.info("package conversion: the loose files already suit this GPU; nothing to convert"); return; }
+    nb::ConvertOptions o;
+    o.source_folder = utf8_text(game);
+    o.packs_folder = utf8_text(g_layout.folders.packs_main);
+    o.variants = variants;
+    o.manifest_text = nb::game_manifest_text();
+    o.jobs = config.pack_jobs;
+    const uint32_t todo = nb::files_to_convert(o);
+    if (!todo) { logger.info("package conversion: every file already has its package"); return; }
+    logger.info("package conversion: " + std::to_string(todo) + " file(s) of " + game.string() + " to convert into " + g_layout.folders.packs_main.string() + " (the source is only read; interrupt and start again to resume)");
+    auto last = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+    o.progress = [&](const nb::ConvertProgress& p) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last < std::chrono::seconds(2)) return true;
+        last = now;
+        logger.info("package conversion: " + std::to_string(p.files_done + p.files_skipped + p.files_failed) + " / " + std::to_string(p.files_total) + " files, " +
+                    std::to_string(p.bytes_total ? p.bytes_done * 100 / p.bytes_total : 0) + "% of the bytes (" + p.current + ")");
+        return true;
+    };
+    const auto started = std::chrono::steady_clock::now();
+    const nb::ConvertResult r = nb::convert_game(o);
+    for (const auto& problem : r.problems) logger.info("package conversion: " + problem);
+    logger.info("package conversion " + std::string(r.complete() ? "finished" : "ended with problems") + ": " + std::to_string(r.progress.files_done) + " converted or found done (" + std::to_string(r.progress.files_resumed) + " from an earlier run), " +
+                std::to_string(r.progress.files_skipped) + " skipped, " + std::to_string(r.progress.files_failed) + " failed, " +
+                std::to_string(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count()) + " s; the game reads the loose file of any that failed");
 }
 
 int run(int argc, char** argv) {
@@ -440,6 +667,10 @@ int run(int argc, char** argv) {
                   << "\nOriginal x86 execution fallback: none\n";
         return Exit::ok;
     }
+    if (!config.nue_files && (!config.pack_dir.empty() || config.convert_packs == "on")) {
+        std::cerr << "pack_dir necesita file_backend=nue\n" << usage_text;
+        return Exit::usage;
+    }
     if (config.log_dir.empty()) config.log_dir = program_dir / "logs";
     logger.open(config.log_dir, "nfsu2_launcher64.log", config.log_max_kb, config.log_keep);
     if (has_output) logger.echo(true);
@@ -452,6 +683,7 @@ int run(int argc, char** argv) {
     for (const auto& note : config.notes) logger.info(note);
     logger.info(describe(config));
 
+    resolve_layout(config);
     std::vector<std::string> tried;
     const fs::path game = resolve_game_dir(config, program_dir, tried);
     if (game.empty()) {
@@ -469,7 +701,7 @@ int run(int argc, char** argv) {
     std::vector<std::string> missing;
     for (const char* directory : {"GLOBAL", "FRONTEND", "CARS", "TRACKS", "SOUND", "LANGUAGES"}) {
         std::error_code ec;
-        if (!fs::is_directory(game / directory, ec)) missing.push_back(directory);
+        if (!any_data_folder(game, directory)) missing.push_back(directory);
     }
     if (!missing.empty()) {
         std::string text = "Faltan carpetas de datos del juego en " + game.string() + ":";
@@ -487,6 +719,7 @@ int run(int argc, char** argv) {
             Cpu c;
             Platform64 p(c, Platform64::Embedded{embedded_image_blocks, embedded_image_block_count}, game);
             logger.info("guest image held in the program: every block verified");
+            make_game_files(config);   // the package folders are readable (throws otherwise)
             logger.info("verification passed");
             return Exit::ok;
         } catch (const std::exception& e) {
@@ -570,6 +803,7 @@ int run(int argc, char** argv) {
     NUE_STRUCT_INIT(&native);
     nue_gfx_get_native(gfx, &native);
     logger.info("NUE window and nue_gfx ready (renderer " + std::to_string(int(native.renderer)) + ")");
+    try { convert_assets(config, gfx, game); } catch (const std::exception& e) { logger.info(std::string("package conversion: ") + e.what()); }   // never stops the game: it reads the loose files
 
     const auto say = [](const std::string& text) { logger.info(text); };
     try {
@@ -581,6 +815,7 @@ int run(int argc, char** argv) {
         options.window = &touch_hud->game_window(*services.window);   // the platform's window; the mouse pointer stays hidden while the HUD is touch
         options.display = services.display.get();
         options.d3d9_device = d3d9_device_on_nue_gfx(gfx);
+        if (config.nue_files) options.storage_factory = [&config] { return make_game_files(config); };
         // The game's timeBeginPeriod/timeEndPeriod reach the system's timer through NUE. With power on, the launcher's own 1 ms request stays the floor:
         // a finer period from the game replaces it, and the game releasing its own falls back to it, never to the system's default.
         options.timer_resolution = [floor_us = config.power != "off" ? 1000u : 0u](uint32_t microseconds) {

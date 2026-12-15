@@ -99,6 +99,86 @@ class Launcher64(unittest.TestCase):
         result = run(["--verify-only", "--config", str(self.tmp / "nope.ini"), "--game-dir", str(GAME)])
         self.assertEqual(result.returncode, 2)
 
+    def test_game_files_come_from_nue_and_packages_are_checked(self):
+        # NUE's virtual file system is the default; a package folder is listed (a .nuepack is only opened when its file is), a missing one is a verification failure
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("game files through NUE's file system", self.log())
+        packs = self.tmp / "packs"
+        (packs / "GLOBAL").mkdir(parents=True)
+        (packs / "GLOBAL" / "GLOBALA.BUN.nuepack").write_bytes(b"not read at this point")
+        (packs / "readme.txt").write_text("not a package")
+        result = run(["--verify-only", "--config", str(self.write_ini("[launcher]\npack_policy=pack\npack_cache_mb=64\n")), "--game-dir", str(GAME), "--log-dir", str(self.logs),
+                      "--pack-dir", str(packs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("packages: 1 in 1 folder(s)", self.log())
+        self.assertIn("(package first, cache 64 MB)", self.log())
+        missing = run(["--verify-only", "--game-dir", str(GAME), "--log-dir", str(self.logs), "--pack-dir", str(self.tmp / "no_packs")])
+        self.assertEqual(missing.returncode, 4)
+        self.assertIn("cannot be used", self.log())
+
+    def test_the_data_folders_may_be_the_packages(self):
+        # started from packages: GLOBAL, FRONTEND, CARS, TRACKS, LANGUAGES come from the package folder; SOUND (not packaged) is still loose
+        packs = self.tmp / "packs"
+        for folder in ("GLOBAL", "FRONTEND", "CARS", "TRACKS", "LANGUAGES"):
+            (packs / folder).mkdir(parents=True)
+        game = self.tmp / "game"
+        (game / "SOUND").mkdir(parents=True)
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(game), "--log-dir", str(self.logs), "--pack-dir", str(packs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("cannot be used", self.log())
+        # without the package folder the same game folder is not a game folder
+        self.assertEqual(run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(game), "--log-dir", str(self.logs)]).returncode, 3)
+        # the packages cover everything but SOUND: that folder is still reported
+        shutil.rmtree(game / "SOUND")
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(game), "--log-dir", str(self.logs), "--pack-dir", str(packs)])
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("SOUND", self.log())
+
+    def test_the_apps_folders_are_made_and_the_users_copy_is_the_game_folder(self):
+        app = self.tmp / "app"
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--layout", "app", "--source-dir", str(GAME), "--app-data-dir", str(app), "--log-dir", str(self.logs)], cwd=self.tmp)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for folder in ("saves", "mods", "packs/main", "packs/patch"):
+            self.assertTrue((app / folder).is_dir(), folder)
+        log = self.log()
+        self.assertIn("app folders (command line / launcher.ini)", log)
+        self.assertIn("game directory:", log)
+        self.assertIn("asset mods folder:", log)
+        self.assertEqual(sorted(p.name for p in GAME.iterdir() if p.name in ("saves", "mods", "packs")), [], "nothing is made in the user's copy")
+
+    def test_the_system_layout_makes_no_app_folders(self):
+        # Windows and Linux x86_64: the usual folders, none of the NUE Recomp tree (the default of this build, or --layout system anywhere)
+        app = self.tmp / "app"
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--layout", "system", "--app-data-dir", str(app), "--source-dir", str(self.tmp / "docs"), "--game-dir", str(GAME),
+                      "--log-dir", str(self.logs)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("folders: system", self.log())
+        self.assertFalse(app.exists(), "no tree is made")
+        self.assertEqual(run(["--layout", "both"]).returncode, 2)
+
+    def test_expansion_files_are_looked_for_in_obb_dir(self):
+        obb = self.tmp / "obb"
+        obb.mkdir()
+        (obb / "main.1.org.nue.test.obb").write_bytes(b"not a zip")
+        (obb / "patch.2.org.nue.test.obb").write_bytes(b"not a zip")
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--layout", "app", "--app-data-dir", str(self.tmp / "app"), "--source-dir", str(GAME), "--obb-dir", str(obb),
+                      "--log-dir", str(self.logs)])
+        self.assertIn("expansion files in", self.log())
+        self.assertIn("1 patch, 1 main", self.log())
+
+    def test_conversion_options_are_validated(self):
+        self.assertEqual(run(["--convert-assets", "maybe"]).returncode, 2)
+        self.assertEqual(run(["--app-data-dir"]).returncode, 2)
+        self.assertEqual(run(["--verify-only", "--config", str(self.write_ini("[launcher]\ngame_id=../x\n")), "--game-dir", str(GAME)]).returncode, 2)
+        self.assertIn("--convert-assets", run(["--help"]).stdout)
+
+    def test_package_options_are_validated(self):
+        self.assertEqual(run(["--pack-policy", "both"]).returncode, 2)
+        self.assertEqual(run(["--file-backend", "ntfs"]).returncode, 2)
+        self.assertEqual(run(["--pack-dir", str(self.tmp), "--file-backend", "std"]).returncode, 2)
+        self.assertIn("--pack-dir", run(["--help"]).stdout)
+
     def test_the_hud_setting(self):
         result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -194,6 +274,19 @@ class Launcher64(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             local = Path(os.environ["LOCALAPPDATA"]) / "NFS Underground 2"
             self.assertIn(f"saves: {local} (the user's Local AppData, as the original game)", self.log())
+
+    def test_the_saves_in_the_app_layout(self):
+        """--layout app: the game's local application data is <app data>/saves, so its profiles are saves/NFS Underground 2; --save-dir still wins."""
+        app = self.tmp / "app"
+        args = ["--verify-only", "--config", str(self.write_ini("")), "--layout", "app", "--app-data-dir", str(app), "--source-dir", str(self.tmp / "docs"),
+                "--game-dir", str(GAME), "--log-dir", str(self.logs), "--convert-assets", "off"]
+        result = run(args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"saves: {app / 'saves' / 'NFS Underground 2'} (the app's saves folder)", self.log())
+        self.assertFalse((app / "saves" / "NFS Underground 2").exists(), "--verify-only writes nothing there")
+        result = run(args + ["--save-dir", str(self.tmp / "cli")])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"saves: {self.tmp / 'cli' / 'NFS Underground 2'} (--save-dir)", self.log())
 
     def test_frame_wait_defaults_to_sleep(self):
         result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])

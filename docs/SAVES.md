@@ -37,9 +37,9 @@ Two layouts (the user's rule, 2026-12-15):
   nuepack-vfs) and the user's PC copy is in `<documents>/NUE Recomp/<game>`. The game's local application data is `saves/`, so its profiles are
   `saves/NFS Underground 2/<profile>/<profile>`: the game itself adds that folder, and keeping it makes a PC profile a plain copy.
 
-The switch between the two follows the target and can be forced for testing on x64; it is decided with the app folders (one switch for the
-saves, the mods, the packages and the first-start conversion), in `platform/app_folders.hpp`. Until that is merged into this program
-(`app_saves()` in launcher64.cpp returns `app == false`) every host takes the system layout; Android, iOS and macOS then fall back to NUE's `user` root.
+The switch between the two follows the target and is decided with the app folders (one switch for the saves, the mods, the packages and the
+first-start conversion): `folders::default_layout()` in `platform/app_folders.hpp`, forced with `--layout system|app` or `[launcher] layout=`
+(so the app layout can be tried on x64). launcher64's `app_saves()` reads it from `resolve_layout()`.
 
 The launcher picks the folder the game takes for its local application data (the first that is set):
 
