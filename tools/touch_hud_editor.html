@@ -134,10 +134,10 @@ const chH = 56 / 0.70, chW = chH * 240 / 288, gasH = 170, gasW = gasH * (0.80 * 
 const gasX = 1200 - 262, gasY = 800 - 111, arcR = 150;
 const arc = (id, image, deg, w, h, share) => centred(id, image, gasX + arcR * Math.cos(deg * Math.PI / 180), gasY - arcR * Math.sin(deg * Math.PI / 180), w, h, share);
 const defaults = () => [
-  centred('steer_left_pad', 'hud_aaa/steer_pad_left_rest.png', 112, 690, 168, 150, 0.88),
-  centred('steer_right_pad', 'hud_aaa/steer_pad_right_rest.png', 224, 690, 168, 150, 0.88),
-  {id: 'steer_left', image: 'hud_aaa/steer_left_rest.png', x: 88 - chW / 2, y: 690 - chH / 2, w: chW, h: chH, pad: 0, opacity: 1},
-  {id: 'steer_right', image: 'hud_aaa/steer_right_rest.png', x: 248 - chW / 2, y: 690 - chH / 2, w: chW, h: chH, pad: 0, opacity: 1},
+  centred('steer_left_pad', 'hud_aaa/steer_pad_left_rest.png', 120, 690, 168, 150, 0.88),
+  centred('steer_right_pad', 'hud_aaa/steer_pad_right_rest.png', 216, 690, 168, 150, 0.88),
+  {id: 'steer_left', image: 'hud_aaa/steer_left_rest.png', x: 96 - chW / 2, y: 690 - chH / 2, w: chW, h: chH, pad: 0, opacity: 1},
+  {id: 'steer_right', image: 'hud_aaa/steer_right_rest.png', x: 240 - chW / 2, y: 690 - chH / 2, w: chW, h: chH, pad: 0, opacity: 1},
   arc('brake', 'hud_aaa/brake_rest.png', 0, brakeW, brakeH, 0.80),
   centred('gas', 'hud_aaa/gas_rest.png', gasX, gasY, gasW, gasH, 0.88),
   arc('handbrake', 'hud_aaa/handbrake_rest.png', 180, 76, 76, 0.80),

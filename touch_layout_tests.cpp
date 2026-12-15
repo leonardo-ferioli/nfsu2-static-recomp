@@ -54,12 +54,12 @@ int main() {
                                     "every control uses its rest picture from hud_aaa/");
     // Steering: two ovals close to circles, 168 x 150, each with its own picture (drawn towards its outer end), the chevrons towards those ends.
     r = place_touch_element(*lpad, 1200, 800);
-    check(near(r.x1 - r.x0, 168) && near(r.y1 - r.y0, 150) && near(0.5f * (r.x0 + r.x1), 112) && near(0.5f * (r.y0 + r.y1), 690) &&
-              lpad->image == "hud_aaa/steer_pad_left_rest.png", "left pad: oval 168 x 150 at 112 / 690");
+    check(near(r.x1 - r.x0, 168) && near(r.y1 - r.y0, 150) && near(0.5f * (r.x0 + r.x1), 120) && near(0.5f * (r.y0 + r.y1), 690) &&
+              lpad->image == "hud_aaa/steer_pad_left_rest.png", "left pad: oval 168 x 150 at 120 / 690");
     r = place_touch_element(*rpad, 1200, 800);
-    check(near(r.x1 - r.x0, 168) && near(0.5f * (r.x0 + r.x1), 224) && rpad->image == "hud_aaa/steer_pad_right_rest.png", "right pad: oval at 224, close to the left one");
-    check(0.5f * (place_touch_element(*left, 1200, 800).x0 + place_touch_element(*left, 1200, 800).x1) < 112 &&
-              0.5f * (place_touch_element(*right, 1200, 800).x0 + place_touch_element(*right, 1200, 800).x1) > 224,
+    check(near(r.x1 - r.x0, 168) && near(0.5f * (r.x0 + r.x1), 216) && rpad->image == "hud_aaa/steer_pad_right_rest.png", "right pad: oval at 216, close to the left one");
+    check(0.5f * (place_touch_element(*left, 1200, 800).x0 + place_touch_element(*left, 1200, 800).x1) < 120 &&
+              0.5f * (place_touch_element(*right, 1200, 800).x0 + place_touch_element(*right, 1200, 800).x1) > 216,
           "chevrons towards the outer ends");
     r = place_touch_element(*gas, 1200, 800);
     // The right-hand controls: the gas large under the speedometer, the others on a circle of radius 150 around it (see touch_layout.cpp).
