@@ -89,7 +89,7 @@ Records at 0x51e8c0 (file 0x41f8c0); the count, 335, is at gp-0x628 (0x568fc8). 
 
 | offset | field |
 | --- | --- |
-| +0x00 | u8[8]: contexts (control configurations) the record applies to. 0xFF = all; a 0 ends the list; a list that is empty from the first byte continues the group above it |
+| +0x00 | u8[8]: contexts (control configurations) the record applies to. 0xFF = all; a 0 ends the list. A record whose list is empty from the first byte is never returned by the lookup (`0x2e52e8` only matches 0xFF or the context); what reads those records was not followed |
 | +0x08 | JOY_EVENT id; the names are `{id, char*}` pairs at 0x518600 |
 | +0x0C | handler (code) |
 | +0x10 | physical input: `((0x10 + b) << 16) \| 1` for pad button bit `b`; a second button in the top byte (`0x1c190001` = △ + R2); 0x20/0x28 right stick X/Y and 0x30/0x38 left stick X/Y; other values in the wheel contexts (40–63) |
@@ -125,6 +125,22 @@ The front end's records (contexts "all"):
 | REPLAY_* | 131–142 | Start, ✕, ←, →, □, △, L1, ○, Select, R2, L2, R1 | their buttons' glyphs | as above |
 
 So "✕ Install", "□ Test N2O Purge" and "○ Help" are FENG_SELECT, FENG_BUTTON1 and FENG_HELP; Back is △ (FENG_CANCEL).
+
+### Where the glyph is drawn, and the PC's twin
+
+No help-bar function picks the glyphs and no FNG object receives them. The help texts carry tokens such as `$JOY_EVENT_FENG_SELECT$`
+(strings at 0x4647d0, 0x467120), and the front end's string renderer draws each token as an inline image:
+
+| step | PS2 | PC twin |
+| --- | --- | --- |
+| token → texture: reads the name between the `$`, `ICON_SPACER` → `GENERIC_SPACER` 0xBCA80379, else asks the next step, then looks the hash up (`0x1c61f0(hash, 1, 0)`; PC `0x4901d0`) | `0x28eed8` (called from 0x28eea4 and, through `0x28f080`, from 0x28f350) | `FUN_0050bb10` (one caller, at 0x52014c) |
+| event name → glyph hash: event id by name (`0x2e4670`; PC `0x571ad0`), the first pad that is plugged in, the record for that event and that pad's context, and the record's +0x18 | `0x2e53b0` (`jal` at 0x28f048) | `FUN_00572190` (`CALL` at 0x50bbe5) |
+| record lookup | `0x2e52e8` | `FUN_00572120` |
+
+So the PC already has the whole path; only its records differ. The hook is the value `FUN_00572190` returns at 0x50bbea (or
+`FUN_00572190` itself): the PS2 glyph for the event whose name is its first argument, from the table above. On the PS2, `0x2e53b0` also
+retries with context 0x79 when the pad's own context has no record, and with no pad plugged in, it takes the context from the bytes at
+0x513790; the PC function does neither.
 
 The whole table, driving contexts included, is printed by `python tools/ps2_glyph_table.py <SLES_527.25>` (or `--csv`). Eight glyph
 hashes the in-race and wheel records use are in no pack of any of the three discs; their names were found by hashing candidates, so
