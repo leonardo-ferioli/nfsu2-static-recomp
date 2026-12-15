@@ -38,6 +38,20 @@ smallest such group wins). This keeps together the parts of an instrument whose 
 Units are the interface's virtual units. `dx`/`dy` add to wherever the widescreen layer puts the group (`FEScale`, corner anchoring); `scale` is about the
 group's centre; `hide=1` collapses it. Layout files are plain text and safe to edit by hand.
 
+## The touch controls
+
+The touch HUD's controls are read from `touch_layout.ini` in the touch assets folder (`--touch-assets`). The running game watches that file and
+the images it names (about twice a second): a change shows at once, no restart. `tools/hudlab.py` edits the file:
+
+    python tools/hudlab.py --assets "<touch assets>" touch list
+    python tools/hudlab.py --assets ... touch gas scale=1.2                                every size times 1.2, about the control's centre
+    python tools/hudlab.py --assets ... touch nitro dx=-10 dy=5                            move (1200 x 800 reference units)
+    python tools/hudlab.py --assets ... touch gas h=170                                    size, keeping the aspect
+    python tools/hudlab.py --assets ... touch gas,brake,nitro,handbrake around=gas scale=1.1   the group bigger, distances from gas too
+
+(`NFSU2_TOUCH_ASSETS` can stand for `--assets`.) The art (`tools/gen_touch_hud_art.py`, `--res 3` by default) is drawn three times larger than
+its use, so a control made bigger in the game stays sharp; regenerating it while the game runs reloads the textures.
+
 ## What is verified
 
 * `hud_lab_tests` (host, no window): keys, layout files, every command, outlines, PNG writer, fit into a letterboxed frame.
@@ -45,6 +59,6 @@ group's centre; `hide=1` collapses it. Layout files are plain text and safe to e
 
 ## Not done yet
 
-* The touch controls (brake, gas, steering...) are not drawn by the game yet (touch-screen session): the lab only edits the game's own HUD for now.
+* The touch controls are drawn but do not respond to touches yet.
 * Group keys come from the first object of a group; HUD pieces that appear in a different draw order, or that animate across a 2-unit boundary, may get a
   new key (`list` shows it). A resolution with another aspect ratio re-anchors the widescreen layer, so layouts are made per aspect ratio.

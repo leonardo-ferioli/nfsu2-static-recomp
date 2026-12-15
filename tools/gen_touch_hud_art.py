@@ -15,25 +15,31 @@ from pathlib import Path
 # Rest pictures are drawn a little see-through (the game shows through them); pressed ones are fully opaque so a touch is plain to see.
 REST_ALPHA = 0.75
 SAVE_ALPHA = 1.0     # set per picture by main()
+RES = 1              # pixels per drawing unit (--res): every picture is drawn this many times larger, same shapes, for scaling up in the game
 
 # ----------------------------------------------------------------------------------------------------------------------- canvas
 class Canvas:
     def __init__(self, w, h):
+        # w x h drawing units; the picture is RES times larger (shapes are distance functions, so they stay sharp at any size).
         self.w, self.h = w, h
-        self.px = [[0.0, 0.0, 0.0, 0.0] for _ in range(w * h)]   # premultiplied RGBA, 0..1
+        self.pw, self.ph = int(round(w * RES)), int(round(h * RES))
+        self.px = [[0.0, 0.0, 0.0, 0.0] for _ in range(self.pw * self.ph)]   # premultiplied RGBA, 0..1
 
     def paint(self, dist, color, box=None, aa=1.0):
-        """Paints where dist(x, y) < 0 (antialiased over `aa` pixels) with color(x, y) -> (r, g, b, a) straight alpha."""
+        """Paints where dist(x, y) < 0 (antialiased over `aa` units; 1 = one pixel of the picture, a sharp edge) with color(x, y) ->
+        (r, g, b, a) straight alpha. x, y, dist and box are in drawing units."""
         x0, y0, x1, y1 = box if box else (0, 0, self.w, self.h)
-        x0, y0 = max(0, int(x0)), max(0, int(y0))
-        x1, y1 = min(self.w, int(math.ceil(x1))), min(self.h, int(math.ceil(y1)))
+        x0, y0 = max(0, int(x0 * RES)), max(0, int(y0 * RES))
+        x1, y1 = min(self.pw, int(math.ceil(x1 * RES))), min(self.ph, int(math.ceil(y1 * RES)))
+        soft = aa if aa > 1.0 else aa / RES          # a soft edge keeps its width in drawing units, a sharp one stays one pixel
+        inv = 1.0 / RES
         for y in range(y0, y1):
-            py = y + 0.5
-            row = y * self.w
+            py = (y + 0.5) * inv
+            row = y * self.pw
             for x in range(x0, x1):
-                px = x + 0.5
+                px = (x + 0.5) * inv
                 d = dist(px, py)
-                cov = 0.5 - d / aa
+                cov = 0.5 - d / soft
                 if cov <= 0.0:
                     continue
                 if cov > 1.0:
@@ -52,10 +58,10 @@ class Canvas:
     def save(self, path):
         scale = SAVE_ALPHA
         raw = bytearray()
-        for y in range(self.h):
+        for y in range(self.ph):
             raw.append(0)
-            for x in range(self.w):
-                r, g, b, a = self.px[y * self.w + x]
+            for x in range(self.pw):
+                r, g, b, a = self.px[y * self.pw + x]
                 if a > 0.0:
                     r, g, b = r / a, g / a, b / a
                 raw += bytes((clamp8(r), clamp8(g), clamp8(b), clamp8(a * scale)))
@@ -63,7 +69,7 @@ class Canvas:
         def chunk(kind, body):
             return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
 
-        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", self.w, self.h, 8, 6, 0, 0, 0))
+        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", self.pw, self.ph, 8, 6, 0, 0, 0))
         png += chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b"")
         Path(path).write_bytes(png)
 
@@ -571,9 +577,8 @@ def pause(path, pressed, resume):
     cv.save(path)
 
 
-def main():
-    out = Path(sys.argv[1] if len(sys.argv) > 1 else "touch_hud_art")
-    out.mkdir(parents=True, exist_ok=True)
+def job_table():
+    """Every picture: file name -> function(path)."""
     jobs = []
     for st in ("rest", "pressed"):
         p = st == "pressed"
@@ -590,11 +595,34 @@ def main():
         ]
     jobs += [("nitro_rest.png", lambda f: nitro(f, "rest")), ("nitro_pressed.png", lambda f: nitro(f, "pressed")),
              ("nitro_empty.png", lambda f: nitro(f, "empty"))]
-    global SAVE_ALPHA
-    for name, job in jobs:
-        SAVE_ALPHA = 1.0 if "_pressed" in name else REST_ALPHA
-        job(out / name)
-        print(name)
+    return dict(jobs)
+
+
+def run_job(name, out, res):
+    """Draws one picture (in a worker process)."""
+    global SAVE_ALPHA, RES
+    RES = res
+    SAVE_ALPHA = 1.0 if "_pressed" in name else REST_ALPHA
+    job_table()[name](Path(out) / name)
+    return name
+
+
+def main():
+    import argparse
+    import os
+    from concurrent.futures import ProcessPoolExecutor
+    parser = argparse.ArgumentParser(description="Draws the touch HUD art (hud_aaa/).")
+    parser.add_argument("out", nargs="?", default="touch_hud_art", help="output folder")
+    parser.add_argument("--res", type=float, default=3.0, help="pixels per drawing unit (default 3: large pictures that stay sharp when the "
+                                                               "controls are made bigger in the game)")
+    parser.add_argument("--only", default="", help="comma-separated file names (default: all)")
+    args = parser.parse_args()
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    names = [n for n in job_table() if not args.only or n in args.only.split(",")]
+    with ProcessPoolExecutor(max_workers=max(1, min(len(names), os.cpu_count() or 1))) as pool:
+        for name in pool.map(run_job, names, [str(out)] * len(names), [args.res] * len(names)):
+            print(name)
 
 
 if __name__ == "__main__":

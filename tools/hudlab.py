@@ -6,6 +6,13 @@
     python tools/hudlab.py --dir hud_lab save touch_v1
 
 Every argument is one command. The game polls the folder a few times a second; the answer is printed when it arrives.
+
+The touch controls (touch_layout.ini in the touch assets folder; the running game shows each change at once):
+
+    python tools/hudlab.py --assets "<touch assets folder>" touch list
+    python tools/hudlab.py --assets ... touch gas scale=1.2
+    python tools/hudlab.py --assets ... touch gas,brake,nitro,handbrake around=gas scale=1.1
+(see tools/touch_layout_edit.py for every setting)
 """
 import argparse
 import os
@@ -18,10 +25,27 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dir", default="hud_lab", help="the lab folder the game was started with (--hud-lab-dir)")
     parser.add_argument("--timeout", type=float, default=15.0, help="seconds to wait for the answer")
+    parser.add_argument("--assets", default=os.environ.get("NFSU2_TOUCH_ASSETS", ""),
+                        help="the touch assets folder (--touch-assets), for the `touch` commands; or the NFSU2_TOUCH_ASSETS variable")
     parser.add_argument("commands", nargs="+", help="one command per argument; a single argument without quotes is joined: `hudlab.py save touch_v1`")
     args = parser.parse_args()
 
     commands = args.commands
+    if commands[0].split()[:1] == ["touch"]:
+        # The touch controls: edited here in touch_layout.ini, no round trip through the game (it watches the file).
+        if not args.assets:
+            print("error: touch commands need --assets (the folder with touch_layout.ini)", file=sys.stderr)
+            return 2
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import touch_layout_edit
+        words = commands[0].split()[1:] + commands[1:] if len(commands) > 1 and " " not in commands[0] else None
+        groups = [words] if words is not None else [c.split()[1:] for c in commands]
+        code = 0
+        for group in groups:
+            result, lines = touch_layout_edit.run(args.assets, group)
+            print("\n".join(lines))
+            code = max(code, result)
+        return code
     first_word = commands[0].split()[0].lower() if commands[0].split() else ""
     # `hudlab.py save touch_v1` (no quotes) is one command, `hudlab.py list status` (known one-word commands) are two.
     one_word = {"list", "layouts", "status", "help"}

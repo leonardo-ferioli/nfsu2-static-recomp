@@ -177,6 +177,61 @@ struct TouchOverlay::Impl {
     bool images_read = false;
     d9::Device* device = nullptr;        // the device the textures belong to
 
+    // Live editing (watch_layout).
+    fs::path layout_file;
+    fs::file_time_type layout_stamp{};
+    std::vector<fs::file_time_type> image_stamps;   // one per element, when its image was read
+    uint32_t frames_since_check = 0;
+
+    static fs::file_time_type stamp_of(const fs::path& p) {
+        std::error_code ec;
+        const auto t = fs::last_write_time(p, ec);
+        return ec ? fs::file_time_type{} : t;
+    }
+    void remember_image_stamps() {
+        image_stamps.assign(elements.size(), {});
+        for (size_t i = 0; i < elements.size(); ++i)
+            if (!elements[i].image.empty() && elements[i].image[0] != '@') image_stamps[i] = stamp_of(find_image(elements[i].image));
+    }
+    void drop_textures(d9::Device& d) {
+        if (device == &d)
+            for (Loaded& l : loaded)
+                if (l.texture) d.destroy(l.texture);
+        loaded.clear();
+        images_read = false;
+        device = nullptr;
+    }
+    // Called from draw(): reads the layout and the images again when their files changed.
+    void check_for_edits(d9::Device& d) {
+        if (layout_file.empty() || ++frames_since_check < 30) return;
+        frames_since_check = 0;
+        bool reload_images = false;
+        const auto now = stamp_of(layout_file);
+        if (now != layout_stamp) {
+            layout_stamp = now;
+            std::ifstream in(layout_file, std::ios::binary);
+            std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            std::vector<TouchElement> fresh;
+            std::string error;
+            if (!in.bad() && parse_touch_layout(text, fresh, error)) {
+                bool same_images = fresh.size() == elements.size();
+                for (size_t i = 0; same_images && i < fresh.size(); ++i) same_images = fresh[i].image == elements[i].image;
+                elements = std::move(fresh);
+                reload_images = !same_images;
+                if (log) log("touch HUD: " + layout_file.string() + " changed: " + std::to_string(elements.size()) + " controls");
+            } else if (log) {
+                log("touch HUD: " + layout_file.string() + " changed but was not used (" + error + "); the controls stay as they were");
+            }
+        }
+        if (!reload_images && image_stamps.size() == elements.size())
+            for (size_t i = 0; i < elements.size() && !reload_images; ++i)
+                if (!elements[i].image.empty() && elements[i].image[0] != '@' && stamp_of(find_image(elements[i].image)) != image_stamps[i]) reload_images = true;
+        if (reload_images) {
+            if (log) log("touch HUD: images changed, reading them again");
+            drop_textures(d);
+        }
+    }
+
     void read_images() {
         images_read = true;
         loaded.resize(elements.size());
@@ -189,6 +244,7 @@ struct TouchOverlay::Impl {
             else if (log) log("touch HUD: " + error);
         }
         if (log) log("touch HUD: " + std::to_string(ok) + " of " + std::to_string(elements.size()) + " images read from " + assets.string());
+        remember_image_stamps();
     }
 
     // The image's path: as written, relative to the assets folder; if it is not there, a file of that name anywhere under the folder (the editor
@@ -235,6 +291,7 @@ struct TouchOverlay::Impl {
 
     void draw(d9::Device& d, uint32_t width, uint32_t height) {
         if (!visible || !visible() || width == 0 || height == 0) return;
+        check_for_edits(d);
         prepare(d);
         // Fixed-function textured quads with premultiplied alpha, no depth, no culling.
         const std::array<std::pair<uint32_t, uint32_t>, 15> states = {{{7, 0}, {14, 0}, {15, 0}, {19, 2}, {20, 6}, {22, 1}, {27, 1}, {28, 0}, {52, 0},
@@ -276,5 +333,10 @@ TouchOverlay::TouchOverlay(fs::path assets, std::vector<TouchElement> elements, 
 TouchOverlay::~TouchOverlay() = default;
 
 void TouchOverlay::draw(nue::d3d9::Device& device, uint32_t width, uint32_t height) { impl_->draw(device, width, height); }
+
+void TouchOverlay::watch_layout(std::filesystem::path layout_file) {
+    impl_->layout_stamp = Impl::stamp_of(layout_file);
+    impl_->layout_file = std::move(layout_file);
+}
 
 }  // namespace nfsu2::hud

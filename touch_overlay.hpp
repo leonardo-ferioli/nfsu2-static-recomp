@@ -25,6 +25,11 @@ public:
     // Draws the controls on the game's back buffer (width x height). Called by the facade just before Present, on the render thread.
     void draw(nue::d3d9::Device& device, uint32_t width, uint32_t height);
 
+    // Live editing: about twice a second (checked while drawing) the overlay looks at `layout_file` (touch_layout.ini) and at the images it
+    // uses; when the file changed it reads the layout again, when an image changed (or the layout names other images) it reads the images and
+    // makes their textures again. A layout that does not parse is reported and the controls on screen stay as they were.
+    void watch_layout(std::filesystem::path layout_file);
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

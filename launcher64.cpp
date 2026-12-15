@@ -443,6 +443,7 @@ int run(int argc, char** argv) {
 #endif
             return true;
         }, say);
+        touch_overlay.watch_layout(touch_layout_file);   // edits to touch_layout.ini (the lab's touch commands, the editor) and to the art show at once
         options.d3d9_overlay = [&touch_overlay](nue::d3d9::Device& device, uint32_t width, uint32_t height) { touch_overlay.draw(device, width, height); };
         say("touch HUD: images from " + touch_assets.string());
         const fs::path settings_dir = game / "UserFiles", registry_file = settings_dir / "registry64.txt";
