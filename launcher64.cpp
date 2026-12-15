@@ -28,6 +28,11 @@
 #include "platform/nue/pack_convert.hpp"
 #include "mods_pacing.hpp"
 #include "touch_hud.hpp"          // the touch HUD module (modules/touch_hud)
+#include "console_hub_folders.hpp"   // the console hub module (modules/console_hub): the PlayStation / Xbox front end
+#include "pad_family.hpp"
+#include "console_hub_live.hpp"      // ...following the pads as they are plugged in and out
+#include "console_hub_details.hpp"   // ...and its answers where the game's code picks a detail the consoles pick differently
+#include "mods_console_hub.hpp"
 #include "platform/nue/nue_platform.hpp"
 #include "platform/nue/nue_storage.hpp"
 #include "platform/services.hpp"
@@ -93,6 +98,8 @@ const char* usage_text =
     "  --windowed           abre el juego en una ventana con borde (1280x720 salvo que se indique otra con --width/--height)\n"
     "  --hud auto|classic|touch          HUD de carrera: auto = clasico con teclado o mando conectado, tactil sin ninguno\n"
     "  --touch-assets CARPETA            imagenes de los controles tactiles (arrows/, pedals/...; por defecto touch junto al programa)\n"
+    "  --console-hub pc|ps2|xbox         menus y HUD de carrera de PlayStation 2 o Xbox, de la carpeta [console_hub] folder (console hubs)\n"
+    "  -xbox, -playstation (-ps2), -pc   lo mismo, abreviado: fuerza el frontend de Xbox, de PlayStation 2 o el del PC\n"
     "  --hud-lab            laboratorio de HUD: edita el HUD de carrera en vivo con comandos de texto (modules/touch_hud/tools/hudlab.py); ver modules/touch_hud/HUD_LAB.md\n"
     "  --hud-lab-dir CARPETA  carpeta del laboratorio (disposiciones .ini, cmd.txt/reply.txt, capturas; por defecto hud_lab)\n"
     "  --hud-lab-layout NOMBRE disposicion que se carga al empezar (por defecto: original = el HUD del juego tal cual)\n"
@@ -147,6 +154,7 @@ struct Config {
     WidescreenSettings widescreen;
     DetailSettings detail;
     nfsu2::touchhud::TouchHudSettings touch;                          // [touch], --hud, --touch-assets, --hud-lab* (the touch HUD module)
+    nfsu2::consolehub::ConsoleHubSettings console_hub;                // [console_hub], --console-hub (the console hub module)
     std::vector<std::string> notes;   // [launcher] keys of the 32-bit launcher that this one does not use (written to the log)
 };
 
@@ -229,6 +237,11 @@ void load_ini(const fs::path& file, Config& config, bool explicit_file) {
         if (line.section == "detail") { apply_detail_setting(config.detail, line.key, line.value, line.origin); return; }
         if (line.section == "speed") { config.notes.push_back(line.origin + ": [speed] is a section of the 32-bit launcher; not used here"); return; }
         if (line.section == "touch") { nfsu2::touchhud::apply_touch_setting(config.touch, line.key, line.value, line.origin); return; }
+        if (line.section == "console_hub") {
+            std::string complaint;
+            if (!nfsu2::consolehub::apply_setting(config.console_hub, line.key, value_before_comment(line.value), complaint)) config.notes.push_back(line.origin + ": " + complaint);
+            return;
+        }
         if (!line.section.empty() && line.section != "launcher") return;   // other sections belong to future components
         apply_setting(config, line.key, line.value, line.base, line.origin);
     });
@@ -245,6 +258,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
     fs::path ini_override;
     std::map<std::string, std::string> overrides;
     std::vector<std::pair<std::string, std::string>> widescreen_overrides, detail_overrides, touch_overrides;
+    std::string console_hub_profile;
     bool windowed_requested = false, given_size = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -292,6 +306,11 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--hud-lab") config.touch.lab = true;
         else if (arg == "--hud-lab-dir") config.touch.lab_dir = value();
         else if (arg == "--hud-lab-layout") config.touch.lab_layout = value();
+        else if (arg == "--console-hub") console_hub_profile = value();
+        // Short forms that force a console's front end: -xbox, -playstation (or -ps2), and -pc for the PC's own.
+        else if (arg == "-xbox" || arg == "--xbox") console_hub_profile = "xbox";
+        else if (arg == "-playstation" || arg == "--playstation" || arg == "-ps2" || arg == "--ps2") console_hub_profile = "ps2";
+        else if (arg == "-pc" || arg == "--pc") console_hub_profile = "pc";
         else throw std::runtime_error("opcion desconocida: " + arg);
     }
     if (windowed_requested) {
@@ -309,6 +328,11 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
     for (const auto& [key, value] : widescreen_overrides) apply_widescreen_setting(config.widescreen, "widescreen", key, value, "command line");
     for (const auto& [key, value] : detail_overrides) apply_detail_setting(config.detail, key, value, "command line");
     for (const auto& [key, value] : touch_overrides) nfsu2::touchhud::apply_touch_setting(config.touch, key, value, "command line");
+    if (!console_hub_profile.empty()) {   // --console-hub pc|ps2|xbox: on, with that front end
+        std::string complaint;
+        if (!nfsu2::consolehub::apply_setting(config.console_hub, "profile", console_hub_profile, complaint)) throw std::runtime_error("--console-hub: " + complaint);
+        config.console_hub.enabled = true;
+    }
     return config;
 }
 
@@ -825,6 +849,10 @@ int run(int argc, char** argv) {
             nue_power_set_timer_resolution(wanted);
         };
         options.d3d9_overlay = touch_hud->overlay();   // the touch controls over the game
+        // The console hub module: the PlayStation or Xbox front end mounted in front of the game's folder, or nothing.
+        const auto console_front_end = nfsu2::consolehub::choose_front_end(config.console_hub, program_dir, game);
+        logger.info("console hub: " + console_front_end.reason);
+        if (!console_front_end.folder.empty()) options.data_overlays.push_back(saves::utf8(console_front_end.folder));
         if (saves_ready) options.app_data_path = saves::utf8(saves_at.app_data);   // SHGetFolderPathA(CSIDL_LOCAL_APPDATA): the guest's drive U:
         if (fs::exists(registry_file)) options.registry_text = read_file(registry_file);
         const std::string registry_before = options.registry_text;   // the saved resolution, if this run forces another (keep_saved_resolution)
@@ -851,6 +879,32 @@ int run(int argc, char** argv) {
         // The end-of-frame wait (mods_pacing.hpp): NUE's precise sleep (an OS sleep for most of it, then a short spin) instead of the game's loop on
         // QueryPerformanceCounter, which keeps a core busy for the whole wait.
         say(install_frame_wait(config.frame_wait_sleep ? +[](int64_t ns) { nue_sleep_ns(ns, NUE_SLEEP_PRECISE); } : nullptr));
+        // The console hub module: the details the console's code picks (DETAILS.md), answered for the profile in force. The pads are followed
+        // while the game runs (console_hub_live.hpp): the texts' button icons are the connected pad's ([console_hub] glyphs=auto; the profile's
+        // own with none) and the control scheme its console's, so plugging another pad in changes them at once.
+        std::unique_ptr<nfsu2::consolehub::LivePads> console_pads;
+        if (config.console_hub.enabled) {
+            namespace ch = nfsu2::consolehub;
+            console_pads = std::make_unique<ch::LivePads>(config.console_hub, *services.input, say);
+            say(std::string("console hub: icons ") + ch::name(console_pads->glyphs()) + ", scheme " + std::string(console_pads->scheme().key));
+            nfsu2raw::ConsoleHubAnswers answers{ch::engage_dpad_now, ch::help_glyph_now};
+            if (config.console_hub.profile != ch::ConsolePlatform::pc) {
+                answers.loading_screen = ch::kLoadingControllerScreen;
+                answers.fill_loading_screen = [](int language, nfsu2raw::LoadingScreenFill& out) {
+                    // Away from the free roam the consoles mark four callouts "Not Used"; which mode the PC is in is not read yet, so the
+                    // callouts keep their free-roam meaning.
+                    const ch::LoadingScreenContent content = ch::loading_screen_now(language, true);
+                    if (!content.pad_texture) return false;   // the PC's glyphs: the console screen has nothing of the PC's to show
+                    out.image_object = ch::kLoadingPadObject;
+                    out.image_texture = content.pad_texture;
+                    out.hide[0] = ch::kLoadingTipObject;
+                    for (int n = 1; n <= ch::kLoadingCallouts; ++n) out.texts[n - 1] = {ch::callout_object(n), content.callout_keys[n - 1]};
+                    out.text_count = ch::kLoadingCallouts;
+                    return true;
+                };
+            }
+            say(install_console_hub_details(answers));
+        }
 
         const fs::path trace = config.trace ? config.log_dir / "native_trace.log" : fs::path();
         say("Platform64: " + facade.installed_report());

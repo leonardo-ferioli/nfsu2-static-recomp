@@ -137,6 +137,15 @@ struct Win32Facade::Impl {
             const std::u8string native = p.game_directory().u8string();
             mount.native_path.assign(native.begin(), native.end());
             storage->mount(mount);
+            // In front of it, the overlays: each mount goes on top of what is there, so the last one listed is mounted first and the first ends on top.
+            for (auto it = o.data_overlays.rbegin(); it != o.data_overlays.rend(); ++it) {
+                plat::MountDesc overlay;
+                overlay.root = "data";
+                overlay.native_path = *it;
+                overlay.read_only = true;
+                if (storage->mount(overlay) == plat::Status::ok) p.log_line("Win32 layer: " + *it + " is mounted in front of the game's folder");
+                else p.log_line("Win32 layer: " + *it + " cannot be mounted in front of the game's folder; the game's own files are used");
+            }
         }
         if (!o.app_data_path.empty()) {
             plat::MountDesc mount;
