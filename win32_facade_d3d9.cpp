@@ -55,6 +55,7 @@ constexpr uint32_t kFmtA8R8G8B8 = 21, kFmtX8R8G8B8 = 22, kFmtR5G6B5 = 23, kFmtX1
 constexpr uint32_t kUsageRenderTarget = 1, kUsageDepthStencil = 2, kUsageQueryVertexTexture = 0x00100000;
 constexpr uint32_t kPoolSystemMem = 2, kPoolScratch = 3;
 constexpr uint32_t kLockReadOnly = 0x10, kLockDiscard = 0x2000;
+constexpr uint32_t kUsageAutoGenMipMap = 0x400, kSampMipFilter = 7, kTexfNone = 0;
 constexpr uint32_t kCreateFpuPreserve = 0x2;
 constexpr uint32_t kCreateMultithreaded = 0x4;   // D3DCREATE_MULTITHREADED: the application asks the runtime to serialise its calls
 constexpr uint32_t kTypeSurface = 1, kTypeTexture = 3, kTypeCubeTexture = 5, kTypeVertexBuffer = 6, kTypeIndexBuffer = 7;
@@ -125,6 +126,7 @@ struct Object {
     // level was unlocked for writing; other_writes once UpdateTexture or StretchRect wrote to the texture. A level with neither shows zeros to a Lock.
     uint64_t written_mask = 0;
     bool other_writes = false;
+    bool levels_auto = false;                              // created with Levels = 0 (the whole chain)
     bool surface_locked = false;
     std::vector<uint8_t> blob;                             // a declaration's elements, a shader's tokens
     std::map<std::array<uint8_t, 16>, std::vector<uint8_t>> private_data;
@@ -249,6 +251,15 @@ struct D3D9Group {
         LockTotals locks_before;
     };
     StartupTrace startup;
+    bool startup_used = false;
+    // NFSU2_D3D9_NO_MIPS=1: SetSamplerState(D3DSAMP_MIPFILTER) reaches the layer as D3DTEXF_NONE, so every draw samples the top level of its textures only (the game's own
+    // Get* mirror still answers what it set). A test of whether texture quality at a distance comes from the lower mip levels.
+    bool no_mips = false;
+    bool mip_census_always = false;                        // NFSU2_D3D9_MIP_CENSUS=1: the census runs for the whole run (and costs a few bytes a texture), not only in the startup trace
+    // Texture levels the game wrote (Unlock for writing) against the levels its textures have, by format (win32_facade_d3d9.cpp, mip_census): of the textures that are gone
+    // (mip_gone) and of the live ones. A level nobody wrote shows the layer's empty level when sampled.
+    struct MipRow { uint64_t textures = 0, levels = 0, written = 0, with_gaps = 0, gap_levels = 0, other_writes = 0, autogen = 0, chain_auto = 0, gap_small = 0; };
+    std::map<uint32_t, MipRow> mip_gone;
     std::unique_ptr<plat::Display> display_owned;
     struct Mode { uint32_t width, height, refresh; };
     std::vector<Mode> modes;                               // the primary display's modes (D3DFMT_X8R8G8B8)
@@ -313,6 +324,7 @@ struct D3D9Group {
         d9::Device* L = layer();
         switch (o->kind) {
         case Kind::texture: case Kind::cube_texture:
+            if (startup_used || mip_census_always) mip_count_texture(*o, mip_gone);
             for (uint32_t s : o->level_surfaces) {
                 auto st = objects.find(s);
                 if (st == objects.end()) continue;
@@ -348,6 +360,7 @@ struct D3D9Group {
         for (auto& r : d.render_targets) bind(r, 0);
         bind(d.indices, 0); bind(d.depth_stencil, 0); bind(d.declaration, 0); bind(d.vertex_shader, 0); bind(d.pixel_shader, 0);
         bind(d.back_buffer, 0); bind(d.auto_depth, 0);
+        if (d.core && (mip_census_always || startup_used)) mip_census("device released");
         if (d.core) { log_lock_summary(); impl.platform.log_line("d3d9: device released; what the translator could not do:\n" + d.core->report()); d.core->flush(); }
         startup.seconds = 0;
         const uint32_t d3d = d.d3d;
@@ -527,6 +540,7 @@ struct D3D9Group {
         startup = StartupTrace{};
         startup.seconds = seconds;
         if (seconds <= 0) return;
+        startup_used = true;
         startup.start = startup.last_second = startup.last_present = StartupTrace::Clock::now();
         if (dev && dev->core) startup.before = dev->core->stats();
         startup.locks_before = lock_totals;
@@ -574,7 +588,51 @@ struct D3D9Group {
         st.locks_before = l;
         st.presents_at_last = st.presents;
         st.longest_ms = 0;
-        if (double(st.second) >= st.seconds) { st.seconds = 0; line("trace over"); }
+        if (st.second % 30 == 0) mip_census("second " + std::to_string(st.second));
+        if (double(st.second) >= st.seconds) { mip_census("trace over"); st.seconds = 0; line("trace over"); }
+    }
+    // One texture's levels against the levels the game wrote (render targets and system-memory textures are not counted).
+    void mip_count_texture(const Object& t, std::map<uint32_t, MipRow>& rows) const {
+        if ((t.kind != Kind::texture && t.kind != Kind::cube_texture) || (t.usage & kUsageRenderTarget) || t.pool == kPoolSystemMem || t.pool == kPoolScratch) return;
+        MipRow& r = rows[t.format];
+        const uint32_t faces = t.kind == Kind::cube_texture ? 6 : 1;
+        const uint32_t total = t.levels * faces;
+        ++r.textures; r.levels += total;
+        if ((t.usage & kUsageAutoGenMipMap) != 0) ++r.autogen;
+        if (t.levels_auto) ++r.chain_auto;
+        if (t.other_writes) { ++r.other_writes; r.written += total; return; }   // UpdateTexture or StretchRect wrote: not told apart
+        uint32_t written = 0, gaps = 0, small = 0;
+        for (uint32_t key = 0; key < total; ++key) {
+            const bool known = key < 64, wrote = !known || ((t.written_mask >> key) & 1) != 0;
+            if (wrote) ++written;
+            else { ++gaps; if (mip(std::max(t.width, t.height), key % t.levels) <= 4) ++small; }
+        }
+        r.written += written;
+        if (gaps) { ++r.with_gaps; r.gap_levels += gaps; r.gap_small += small; }
+    }
+    void mip_census(const std::string& when) {
+        std::map<uint32_t, MipRow> rows = mip_gone;
+        for (const auto& [address, o] : objects) mip_count_texture(*o, rows);
+        if (rows.empty()) return;
+        MipRow all;
+        std::string lines;
+        std::vector<std::pair<uint64_t, uint32_t>> order;
+        for (const auto& [format, r] : rows) {
+            all.textures += r.textures; all.levels += r.levels; all.written += r.written; all.with_gaps += r.with_gaps; all.gap_levels += r.gap_levels;
+            all.other_writes += r.other_writes; all.autogen += r.autogen; all.chain_auto += r.chain_auto; all.gap_small += r.gap_small;
+            order.push_back({r.gap_levels, format});
+        }
+        std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        for (size_t i = 0; i < order.size() && i < 8; ++i) {
+            const MipRow& r = rows[order[i].second];
+            lines += "\n  format " + std::to_string(order[i].second) + ": " + std::to_string(r.textures) + " textures, " + std::to_string(r.levels) + " levels, " + std::to_string(r.written) + " written, " +
+                     std::to_string(r.with_gaps) + " textures with " + std::to_string(r.gap_levels) + " levels never written (" + std::to_string(r.gap_small) + " of 4 pixels or less), " +
+                     std::to_string(r.autogen) + " AUTOGENMIPMAP, " + std::to_string(r.chain_auto) + " created with Levels 0, " + std::to_string(r.other_writes) + " written by UpdateTexture/StretchRect";
+        }
+        impl.platform.log_line("d3d9 mips (" + when + "): " + std::to_string(all.textures) + " textures (gone or alive, not render targets or system memory), " + std::to_string(all.levels) +
+                               " levels, " + std::to_string(all.written) + " written by Lock/Unlock or UpdateTexture, " + std::to_string(all.with_gaps) + " textures with " + std::to_string(all.gap_levels) +
+                               " levels never written (" + std::to_string(all.gap_small) + " of 4 pixels or less), " + std::to_string(all.autogen) + " with D3DUSAGE_AUTOGENMIPMAP, " + std::to_string(all.chain_auto) +
+                               " created with Levels 0" + lines);
     }
     void log_lock_summary() {
         const LockTotals& l = lock_totals;
@@ -741,7 +799,11 @@ void D3D9Group::install() {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     trace = std::getenv("NFSU2_D3D9_TRACE") != nullptr;
+    no_mips = std::getenv("NFSU2_D3D9_NO_MIPS") != nullptr;
+    mip_census_always = std::getenv("NFSU2_D3D9_MIP_CENSUS") != nullptr;
 #pragma clang diagnostic pop
+    if (no_mips) impl.platform.log_line("d3d9: NFSU2_D3D9_NO_MIPS: every sampler's MIPFILTER reaches the layer as NONE (only the top level of a texture is sampled)");
+    if (mip_census_always) impl.platform.log_line("d3d9: NFSU2_D3D9_MIP_CENSUS: texture levels created and written are counted for the whole run (logged when the device is released)");
     load_modes();
 
     // One token per vtable slot. A handler runs under the group's lock unless the device is single-threaded (see serialise); `name` is what the trace
@@ -1054,7 +1116,7 @@ void D3D9Group::install() {
         auto r = l->create_texture(arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5), arg(c, 6));
         if (!r) return to_hresult(r.status);
         Object& t = g->make(Kind::texture);
-        t.texture = r.value; t.width = arg(c, 1); t.height = arg(c, 2); t.levels = arg(c, 3) ? arg(c, 3) : full_chain(arg(c, 1), arg(c, 2));
+        t.texture = r.value; t.width = arg(c, 1); t.height = arg(c, 2); t.levels = arg(c, 3) ? arg(c, 3) : full_chain(arg(c, 1), arg(c, 2)); t.levels_auto = arg(c, 3) == 0;
         t.usage = arg(c, 4); t.format = arg(c, 5); t.pool = arg(c, 6);
         t.level_surfaces.assign(t.levels, 0);
         put(arg(c, 7), t.address);
@@ -1068,7 +1130,7 @@ void D3D9Group::install() {
         auto r = l->create_cube_texture(arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5));
         if (!r) return to_hresult(r.status);
         Object& t = g->make(Kind::cube_texture);
-        t.texture = r.value; t.width = t.height = arg(c, 1); t.levels = arg(c, 2) ? arg(c, 2) : full_chain(arg(c, 1), arg(c, 1));
+        t.texture = r.value; t.width = t.height = arg(c, 1); t.levels = arg(c, 2) ? arg(c, 2) : full_chain(arg(c, 1), arg(c, 1)); t.levels_auto = arg(c, 2) == 0;
         t.usage = arg(c, 3); t.format = arg(c, 4); t.pool = arg(c, 5);
         t.level_surfaces.assign(size_t(t.levels) * 6, 0);
         put(arg(c, 6), t.address);
@@ -1338,11 +1400,11 @@ void D3D9Group::install() {
         return kOk;
     });
     method(dv, "Device::GetSamplerState", 4, [D](Cpu& c) -> uint32_t { if (!D() || !arg(c, 3) || arg(c, 1) >= 16 || arg(c, 2) >= 14) return kInvalidCall; put(arg(c, 3), D()->sampler[arg(c, 1)][arg(c, 2)]); return kOk; });
-    method(dv, "Device::SetSamplerState", 4, [D](Cpu& c) -> uint32_t {
+    method(dv, "Device::SetSamplerState", 4, [g, D](Cpu& c) -> uint32_t {
         if (!D()) return kInvalidCall;
         if (arg(c, 1) >= 16 || arg(c, 2) >= 14) return kOk;
         if (!D()->recording) D()->sampler[arg(c, 1)][arg(c, 2)] = arg(c, 3);
-        D()->layer->set_sampler_state(arg(c, 1), arg(c, 2), arg(c, 3));
+        D()->layer->set_sampler_state(arg(c, 1), arg(c, 2), (g->no_mips && arg(c, 2) == kSampMipFilter) ? kTexfNone : arg(c, 3));
         return kOk;
     });
     method(dv, "Device::ValidateDevice", 2, [](Cpu& c) -> uint32_t { put(arg(c, 1), 1); return kOk; });
