@@ -12,6 +12,7 @@
 #include "hud_mode_input.hpp"
 #include "platform/input.hpp"
 #include "platform/virtual_gamepad.hpp"
+#include "platform/window.hpp"
 #include "nue/input.h"
 #include "nue/window.h"
 #include "game_trace.hpp"
@@ -28,6 +29,39 @@ namespace nfsu2::touchhud {
 namespace fs = std::filesystem;
 
 namespace {
+// The platform's window for the Win32 layer, with the mouse pointer kept hidden while the HUD is touch.
+class PointerGuardWindow final : public platform::Window {
+public:
+    explicit PointerGuardWindow(platform::Window& base) : base_(base) {}
+    platform::Status create(std::string_view title, uint32_t width, uint32_t height, platform::WindowMode mode, uint32_t display_id) override {
+        return base_.create(title, width, height, mode, display_id);
+    }
+    platform::Status adopt(platform::NativeSurface existing) override { return base_.adopt(existing); }
+    bool adopted() override { return base_.adopted(); }
+    void destroy() override { base_.destroy(); }
+    platform::Status set_mode(platform::WindowMode mode) override { return base_.set_mode(mode); }
+    platform::NativeSurface native_surface() override { return base_.native_surface(); }
+    void set_frame(platform::FrameStyle style) override { base_.set_frame(style); }
+    void refresh_frame() override { base_.refresh_frame(); }
+    void place_outer(int32_t x, int32_t y, int32_t width, int32_t height) override { base_.place_outer(x, y, width, height); }
+    void place_client_centered(int32_t cw, int32_t ch, int32_t dw, int32_t dh, bool show) override { base_.place_client_centered(cw, ch, dw, dh, show); }
+    platform::Rect outer_rect() override { return base_.outer_rect(); }
+    platform::Rect client_rect() override { return base_.client_rect(); }
+    bool cursor_inside_client() override { return base_.cursor_inside_client(); }
+    void show_cursor(bool show) override { base_.show_cursor(show && !touch()); }
+    void show_cursor_forced() override {
+        if (touch()) base_.show_cursor(false);
+        else base_.show_cursor_forced();
+    }
+    void release_cursor_clip() override { base_.release_cursor_clip(); }
+    bool focused() override { return base_.focused(); }
+    size_t poll_events(std::span<platform::WindowEvent> out) override { return base_.poll_events(out); }
+
+private:
+    static bool touch() { return hud::current_hud_mode() == hud::HudMode::touch; }
+    platform::Window& base_;
+};
+
 std::string read_file(const fs::path& file) {
     std::ifstream in(file, std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -47,6 +81,7 @@ struct TouchHud::Impl {
     std::unique_ptr<platform::VirtualGamepad> pad;
     std::unique_ptr<platform::VirtualPadInput> pad_input;
     std::unique_ptr<GameTrace> trace;          // NFSU2_TOUCH_TRACE=1: the game's state in the log, once a frame
+    std::unique_ptr<PointerGuardWindow> window;   // game_window()
 
     // The system's mouse pointer: hidden while the HUD is touch (menus included: a touch is still a click there, the pointer is not wanted),
     // given back when the HUD becomes classic. The game shows it again with ShowCursor at times, so it is hidden again twice a second.
@@ -204,6 +239,11 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
 
 TouchHud::~TouchHud() {
     if (impl_->listener) impl_->input.remove_listener(impl_->listener);
+}
+
+platform::Window& TouchHud::game_window(platform::Window& base) {
+    if (!impl_->window) impl_->window = std::make_unique<PointerGuardWindow>(base);
+    return *impl_->window;
 }
 
 platform::Input& TouchHud::game_input() {

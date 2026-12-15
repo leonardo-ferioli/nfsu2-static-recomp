@@ -17,7 +17,7 @@
 #include "touch_settings.hpp"
 
 namespace nue::d3d9 { class Device; }
-namespace nfsu2::platform { class Input; }
+namespace nfsu2::platform { class Input; class Window; }
 
 namespace nfsu2::touchhud {
 
@@ -36,6 +36,9 @@ public:
     // The input to give the Win32 layer (and so the game): with the touch HUD on at start, the platform's input plus the touch controls' virtual
     // gamepad (platform/virtual_gamepad.hpp), which DirectInput lists to the game as a joystick; otherwise the platform's input as it is.
     platform::Input& game_input();
+    // The window to give the Win32 layer: the platform's, except that while the HUD is touch the game's ShowCursor cannot show the mouse
+    // pointer (a touch screen has none to show; the game calls ShowCursor whenever it likes). Valid while this object lives.
+    platform::Window& game_window(platform::Window& base);
     Overlay overlay();                        // for Win32LayerOptions::d3d9_overlay; valid while this object lives
     std::string install(nue_gfx gfx);         // the lab when asked for; one line for the log
 

@@ -407,7 +407,7 @@ int run(int argc, char** argv) {
         logger.info("guest image held in the program: every block verified");
         std::string error;
         auto options = parse_win32_layer("all", error);
-        options.window = services.window.get();
+        options.window = &touch_hud->game_window(*services.window);   // the platform's window; the mouse pointer stays hidden while the HUD is touch
         options.display = services.display.get();
         options.d3d9_device = d3d9_device_on_nue_gfx(gfx);
         options.d3d9_overlay = touch_hud->overlay();   // the touch controls over the game
