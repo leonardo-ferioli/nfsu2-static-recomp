@@ -62,24 +62,25 @@ int main() {
               0.5f * (place_touch_element(*right, 1200, 800).x0 + place_touch_element(*right, 1200, 800).x1) > 262,
           "chevrons towards the outer ends");
     r = place_touch_element(*gas, 1200, 800);
-    // The right-hand controls: the gas large under the speedometer, the others on an arc of radius 135 around it (see touch_layout.cpp).
-    const float gx = 1200 - 165, gy = 800 - 130;
+    // The right-hand controls: the gas large under the speedometer, the others on an arc of radius 120 around it (see touch_layout.cpp).
+    const float gx = 1200 - 250, gy = 800 - 130;
     const auto centre_x = [](const ScreenRect& q) { return 0.5f * (q.x0 + q.x1); };
     const auto centre_y = [](const ScreenRect& q) { return 0.5f * (q.y0 + q.y1); };
     const auto on_arc = [&](const ScreenRect& q, float degrees) {
         const float a = degrees * 3.14159265f / 180.0f;
-        return near(centre_x(q), gx + 135 * std::cos(a)) && near(centre_y(q), gy - 135 * std::sin(a));
+        return near(centre_x(q), gx + 120 * std::cos(a)) && near(centre_y(q), gy - 120 * std::sin(a));
     };
     check(near(r.y1 - r.y0, 170) && near(centre_x(r), gx) && near(centre_y(r), gy) && 800 - r.y0 < 233,
           "gas: large (170 tall), under the speedometer (which ends 233 above the bottom), not on it");
+    check(1200 - r.x0 > 292, "gas: sticks out past the speedometer's left edge (292 from the right)");
     const ScreenRect gas_rect = r;
     r = place_touch_element(*brake, 1200, 800);
-    check(near(r.y1 - r.y0, 72) && on_arc(r, -38) && r.x0 > gas_rect.x1, "brake: on the arc, down and to the right of the gas");
+    check(near(r.y1 - r.y0, 72) && on_arc(r, -35) && r.x0 > gas_rect.x1, "brake: on the arc, down and to the right of the gas");
     const ScreenRect hb = place_touch_element(*handbrake, 1200, 800);
     const ScreenRect nitro_rect = place_touch_element(*nitro, 1200, 800);
-    check(near(hb.x1 - hb.x0, 96) && on_arc(hb, 210) && hb.x1 < gas_rect.x0, "handbrake: 96, on the arc, left of the gas");
-    check(near(nitro_rect.x1 - nitro_rect.x0, 80) && on_arc(nitro_rect, 165) && nitro_rect.y1 < hb.y0 && 800 - nitro_rect.y0 < 233,
-          "nitro: 80, on the arc, left of the gas, above the handbrake, under the speedometer");
+    check(near(hb.x1 - hb.x0, 76) && on_arc(hb, 210) && hb.x1 < gas_rect.x0, "handbrake: 76, on the arc, left of the gas");
+    check(near(nitro_rect.x1 - nitro_rect.x0, 64) && on_arc(nitro_rect, 165) && nitro_rect.y1 < hb.y0 && 800 - nitro_rect.y0 < 233,
+          "nitro: 64, on the arc, left of the gas, above the handbrake, under the speedometer");
     // Nothing overlaps another control (the two steering discs touch by design, and each chevron sits in its disc).
     for (size_t i = 0; i < els.size(); ++i)
         for (size_t j = i + 1; j < els.size(); ++j) {
