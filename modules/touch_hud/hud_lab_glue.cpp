@@ -352,20 +352,20 @@ void lookup(const HudLabBox& first, uint16_t& key, HudLabTransform& out) {
             break;
         }
     // A piece with no change of its own that sits inside a changed piece moves with it (same move, scale and centre): the parts of an instrument
-    // whose key is not stable, such as the nitro arc around the speedometer, whose first object changes while it animates.
+    // whose key is not stable, such as the nitro arc around the speedometer, whose first object changes while it animates, or the whole
+    // speedometer drawn another way after a crash. The changed pieces' regions are remembered (and kept in the layout), so this works even when
+    // the changed piece itself is not drawn any more.
     if (touch && o.is_default()) {
         const float cx = 0.5f * (first.min_x + first.max_x), cy = 0.5f * (first.min_y + first.max_y);
         float best_area = 0;
-        for (const GroupSeen& g : seen) {
-            if (g.key == key) continue;
-            const Override other = s.lab->override_for(g.key);
-            if (other.is_default()) continue;
-            const Box& b = g.original;
+        for (const Lab::FollowTarget& t : s.lab->follow_targets()) {
+            if (t.key == key) continue;
+            const Box& b = t.region;
             if (cx < b.min_x || cx > b.max_x || cy < b.min_y || cy > b.max_y) continue;
             const float area = (b.max_x - b.min_x) * (b.max_y - b.min_y);
             if (best_area != 0 && area >= best_area) continue;
             best_area = area;
-            o = other;
+            o = t.change;
             out.pivot_x = b.center_x();
             out.pivot_y = b.center_y();
         }
