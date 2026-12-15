@@ -41,7 +41,7 @@ std::vector<TouchElement> movement_touch_elements() {
     // Shares of each picture its shape fills: pads 0.84, chevrons 0.70 (height), gas 0.88 (height), brake 0.80, round buttons 0.80.
     const float chevron_h = 56.0f / 0.70f, chevron_w = chevron_h * 240.0f / 288.0f;
     const float gas_h = 170, gas_w = gas_h * (0.80f * 224.0f) / (0.88f * 368.0f), brake_h = 72, brake_w = brake_h * (0.84f * 272.0f) / (0.80f * 256.0f);
-    const float gas_x = 1200 - 250, gas_y = 800 - 130, arc_r = 120;
+    const float gas_x = 1200 - 250, gas_y = 800 - 130, arc_r = 145;
     auto arc = [&](const char* id, const char* image, float degrees, float w, float h, float share) {
         const float a = degrees * 3.14159265f / 180.0f;
         return centred(id, image, gas_x + arc_r * std::cos(a), gas_y - arc_r * std::sin(a), w, h, share);
@@ -55,7 +55,7 @@ std::vector<TouchElement> movement_touch_elements() {
         {"steer_right", "hud_aaa/steer_right_rest.png", 286 - 0.5f * chevron_w, 690 - 0.5f * chevron_h, chevron_w, chevron_h, 0, 1},
         // Right-hand controls: the gas large (170 tall) under the speedometer, its top 18 units below it (the speedometer, moved up by the
         // lab, ends 233 above the bottom and 292 from the right), shifted left so that it sticks out past the speedometer's left edge; the
-        // others close around it on an arc of radius 120, as the reference video arranges its controls around its main one: the nitro to
+        // others close around it on an arc of radius 145, as the reference video arranges its controls around its main one: the nitro to
         // the left (165 degrees), the handbrake under it (210), the brake down and to the right (-35).
         arc("brake", "hud_aaa/brake_rest.png", -35, brake_w, brake_h, 0.80f),
         centred("gas", "hud_aaa/gas_rest.png", gas_x, gas_y, gas_w, gas_h, 0.88f),

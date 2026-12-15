@@ -62,13 +62,13 @@ int main() {
               0.5f * (place_touch_element(*right, 1200, 800).x0 + place_touch_element(*right, 1200, 800).x1) > 262,
           "chevrons towards the outer ends");
     r = place_touch_element(*gas, 1200, 800);
-    // The right-hand controls: the gas large under the speedometer, the others on an arc of radius 120 around it (see touch_layout.cpp).
+    // The right-hand controls: the gas large under the speedometer, the others on an arc of radius 145 around it (see touch_layout.cpp).
     const float gx = 1200 - 250, gy = 800 - 130;
     const auto centre_x = [](const ScreenRect& q) { return 0.5f * (q.x0 + q.x1); };
     const auto centre_y = [](const ScreenRect& q) { return 0.5f * (q.y0 + q.y1); };
     const auto on_arc = [&](const ScreenRect& q, float degrees) {
         const float a = degrees * 3.14159265f / 180.0f;
-        return near(centre_x(q), gx + 120 * std::cos(a)) && near(centre_y(q), gy - 120 * std::sin(a));
+        return near(centre_x(q), gx + 145 * std::cos(a)) && near(centre_y(q), gy - 145 * std::sin(a));
     };
     check(near(r.y1 - r.y0, 170) && near(centre_x(r), gx) && near(centre_y(r), gy) && 800 - r.y0 < 233,
           "gas: large (170 tall), under the speedometer (which ends 233 above the bottom), not on it");
