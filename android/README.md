@@ -11,17 +11,13 @@ minSdk 29 / targetSdk 35, debug key (debuggable: `adb shell run-as org.nue.nfsu2
 | in the APK | not in the APK (public repository, public CI artifacts) |
 |---|---|
 | `libmain.so` (the port; the guest image is inside), the Java of NUE and SDL3, the manifest, `launcher.ini.in` | the game's data (GLOBAL, CARS, TRACKS...) |
-| the touch assets, **only** when `tools/add_touch_assets.py` put them in on the machine that has them | the touch assets (not published) |
+| the touch assets (`android/app/src/main/assets/touch/`: `touch_layout.ini`, `touch_layout_drag.ini`, `tactil_v1.ini`, `hud_aaa/`, 7.9 MB), committed by the user's decision | |
 
 ## Get the APK
 
 1. GitHub, repository `nfsu2-static-recomp`, tab Actions, workflow `port64`, the run of the branch you want: artifact **`nfsu2-android-apk`** (zip with `app-debug.apk`).
    Or with the GitHub CLI: `gh run download <run id> -n nfsu2-android-apk -D apk`.
-2. Put the touch assets inside (on the PC that has them; re-signs with this PC's debug key, which makes every new APK install over the old one):
-   ```
-   python android/tools/add_touch_assets.py --apk apk/app-debug.apk --assets "C:\Users\Leonardo\Projects\NFSU2 REINGENIER\new assets touch" --out nfsu2-touch.apk
-   ```
-   It adds `touch_layout.ini`, `touch_layout_drag.ini`, `tactil_v1.ini` and `hud_aaa/` under `assets/touch/` (7.9 MB), aligns for 16 KB pages, signs, verifies.
+2. Nothing else: the touch assets are already inside. (`tools/add_touch_assets.py` is only for trying other assets: it replaces `assets/touch/` of a built APK and signs it again with this PC's debug key.)
 
 ## Install and first start
 

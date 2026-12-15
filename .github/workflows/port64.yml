@@ -44,8 +44,7 @@ jobs:
           if-no-files-found: ignore
 
   # Android arm64 (plan H8): the core and the launcher compiled with the NDK for arm64-v8a (the guest's x87 in double, the generator's default on aarch64),
-  # then the APK around libmain.so (android/, android/README.md). The APK has no game data and no touch assets (the repository and these artifacts are public):
-  # android/tools/add_touch_assets.py puts the assets in on the machine that has them. Nothing runs here: the runner has no arm64 device.
+  # then the APK around libmain.so (android/, android/README.md). The APK has no game data (it goes with adb) but carries the touch assets (android/app/src/main/assets/touch). Nothing runs here: the runner has no arm64 device.
   android-arm64:
     runs-on: ubuntu-latest
     timeout-minutes: 300

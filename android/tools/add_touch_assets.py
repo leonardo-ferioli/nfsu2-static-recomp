@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Puts the touch assets inside a built APK (assets/touch/...), aligns it for 16 KB pages and signs it again.
 
-The CI builds the APK without them: the touch art is not published (the repository and the CI artifacts are public). This runs on the machine that has the
-assets, on the APK downloaded from the CI:
+The assets are already in the APK the CI builds (android/app/src/main/assets/touch). This replaces them with another set, in an APK downloaded from the CI:
 
     python android/tools/add_touch_assets.py --apk app-debug.apk --assets "C:/.../new assets touch" --out nfsu2-touch.apk
 
