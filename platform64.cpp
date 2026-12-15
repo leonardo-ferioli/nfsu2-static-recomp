@@ -61,6 +61,7 @@ void Platform64::load_image(){
     if(!space)throw Fault("Platform64 needs the guest arena (nfsu2::guest::create_arena) before it is built");
     space_=space;
     stop_at_=host_os::environment("NFSU2_STOP_AT_IMPORT");
+    callers_of_=host_os::environment("NFSU2_CALLERS");
     trace_fails_=host_os::environment_set("NFSU2_TRACE_FAILS");
     if(g_current)throw Fault("Platform64 supports one active game image per process");
     if(!std::filesystem::is_directory(game_))throw Fault("game asset directory does not exist");
@@ -87,7 +88,17 @@ void Platform64::load_image(){
     apply_speed_settings();   // NFSU2_SPEED=0 / NFSU2_SPEED_NATIVE_CALLS=0 keep every call on the loop (the comparison run)
     g_native_hook=speed_settings().native_calls?&native_call_hook:nullptr;
 }
+void Platform64::print_callers(){
+    std::vector<std::pair<uint64_t,uint32_t>> top;
+    for(const auto& [address,count]:callers_)top.emplace_back(count,address);
+    std::sort(top.rbegin(),top.rend());
+    std::fprintf(stderr,"callers of %s (%llu calls):",callers_of_.c_str(),static_cast<unsigned long long>(callers_total_));
+    for(size_t i=0;i<top.size() && i<12;++i)std::fprintf(stderr," 0x%x=%llu",top[i].second,static_cast<unsigned long long>(top[i].first));
+    std::fprintf(stderr,"\n");
+    std::fflush(stderr);
+}
 Platform64::~Platform64(){
+    if(!callers_.empty()){std::lock_guard lock(mutex_);print_callers();}
     stopping_=true;
     g_native_hook=nullptr;
     g_current=nullptr;
@@ -222,6 +233,11 @@ bool Platform64::dispatch(Cpu& c){
         throw Fault(message.str());
     }
     ++handler->calls;   // a diagnostic: the trace ends with the busiest imports
+    if(!callers_of_.empty() && token>=import_token_base && token<import_token_end && callers_of_==imports[(token-import_token_base)>>4].name){
+        std::lock_guard lock(mutex_);
+        ++callers_[stack_word(c,uint32_t(r<4>(c,16)))];
+        if((++callers_total_&((1u<<22)-1))==0)print_callers();   // every ~4 million calls, so a run that never ends still says where they come from
+    }
     // NFSU2_FRAME_TRACE: the time of every call on the presenting thread, by import name (the Direct3D methods name themselves inside)
     const char* timed_name=token>=import_token_base && token<import_token_end?imports[(token-import_token_base)>>4].name
                           :token>=method_token_base?"(Direct3D methods)":"(dynamic imports)";

@@ -82,6 +82,11 @@ private:
     // Read once when the platform is built, not on every call: NFSU2_STOP_AT_IMPORT and NFSU2_TRACE_FAILS (see dispatch), and the arena.
     nfsu2::guest::AddressSpace* space_ = nullptr;
     std::string stop_at_;
+    // NFSU2_CALLERS=<import name>: where the guest calls that import from (return addresses and counts), written to stderr when the platform ends.
+    std::string callers_of_;
+    std::map<uint32_t, uint64_t> callers_;
+    uint64_t callers_total_ = 0;
+    void print_callers();   // holds mutex_
     bool trace_fails_ = false;
 
     Cpu& main_;
