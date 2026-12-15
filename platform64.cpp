@@ -26,6 +26,15 @@ bool native_call_hook(Cpu& c){
 }
 constexpr uint32_t import_token_base=0xf0000000u,import_token_end=0xf0010000u,dynamic_token_base=0xf0010000u,dynamic_token_end=0xf0100000u;
 std::string sha256(const std::vector<uint8_t>& bytes){return audio_banks::sha256_hex(bytes.data(),bytes.size());}
+// The P-code temporaries (Cpu::unique, 4 MiB zero-filled per processor) are used only by the reference engine's pages (generated/, u<>/wu<>); the
+// fast backend's pages keep their temporaries in locals. A fast build gives the memory back: 4 MiB resident per guest thread and callback context.
+void release_unique_space(Cpu& c){
+#ifdef NFSU2_FAST_BACKEND
+    std::vector<uint8_t>().swap(c.unique);
+#else
+    (void)c;
+#endif
+}
 std::string hex(uint32_t v){std::ostringstream s;s<<"0x"<<std::hex<<v;return s.str();}
 }
 
@@ -47,6 +56,7 @@ Platform64::Platform64(Cpu& main,Embedded image,const std::filesystem::path& gam
       for(unsigned i=0;i<image.count;++i)if(image.blocks[i].base==base && image.blocks[i].size==size)return std::vector<uint8_t>(image.blocks[i].data,image.blocks[i].data+size);
       throw Fault(std::string("the program holds no data for guest image block ")+file);}){load_image();}
 void Platform64::load_image(){
+    release_unique_space(main_);
     auto* space=nfsu2::guest::current_address_space();
     if(!space)throw Fault("Platform64 needs the guest arena (nfsu2::guest::create_arena) before it is built");
     space_=space;
@@ -102,6 +112,7 @@ std::unique_ptr<Platform64::Context> Platform64::make_context(){
     auto* space=nfsu2::guest::current_address_space();
     auto context=std::make_unique<Context>();
     context->owned=std::make_unique<Cpu>();context->cpu=context->owned.get();
+    release_unique_space(*context->cpu);
     context->stack=space->alloc_aligned(stack_size,0x1000);context->teb=space->alloc_aligned(0x1000,0x1000);
     if(!context->stack || !context->teb)throw Fault("the guest arena has no room for another guest thread");
     return context;
