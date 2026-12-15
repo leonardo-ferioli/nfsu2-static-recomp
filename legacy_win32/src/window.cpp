@@ -1,6 +1,7 @@
 #include "legacy_win32/window.hpp"
 #include "platform/storage_path.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace nfsu2::legacy::win32 {
@@ -180,7 +181,8 @@ void WindowSystem::Impl::drive_platform(Handle h, WindowObject& w) {
     if (mode == 1) { window->set_mode(platform::WindowMode::borderless); return; }
     window->set_mode(platform::WindowMode::windowed);
     window->set_frame({!framed, (w.style & ws::thickframe) != 0});
-    window->place_outer(w.rect.left, w.rect.top, width, height);
+    const Rect32 frame = WindowSystem::adjust_window_rect({0, 0, 0, 0}, w.style, false, w.ex_style);          // how far the frame reaches around the client area
+    window->place_client(w.rect.left - frame.left, w.rect.top - frame.top, width - (frame.right - frame.left), height - (frame.bottom - frame.top));
 }
 
 void WindowSystem::Impl::destroy(Handle hwnd) {
@@ -383,8 +385,7 @@ Ret<Rect32> WindowSystem::get_client_rect(Handle h) {
     // The client area: the window rectangle minus the frame; its origin is (0, 0).
     const Rect32 outer = adjust_window_rect({0, 0, 0, 0}, w->style, false, w->ex_style);
     Rect32 c;
-    c.right = (w->rect.right - w->rect.left) + outer.left + outer.left * 0 - outer.right * 0 + (outer.left - outer.left);   // width minus both side borders
-    c.right = (w->rect.right - w->rect.left) - (outer.right - outer.left);
+    c.right = (w->rect.right - w->rect.left) - (outer.right - outer.left);                 // width minus both side borders
     c.bottom = (w->rect.bottom - w->rect.top) - (outer.bottom - outer.top);
     return ok(c);
 }
@@ -698,10 +699,28 @@ int32_t WindowSystem::show_cursor(bool show) {
     return impl_->cursor_count;
 }
 uint32_t WindowSystem::set_cursor(uint32_t cursor) { const uint32_t previous = impl_->cursor; impl_->cursor = cursor; return previous; }
+// The pointer in the coordinates the program lives in. The platform gives the position inside the platform window's client area (in the window's logical units);
+// the program has a window of its own size at its own place on a desktop, so the answer is: the origin of its client area on that desktop plus the position
+// scaled from the platform window's client size to the program's. A program that finds its client coordinates as (cursor - window.left) * k then sees the same
+// numbers it would on Windows (a frame shifts them by the frame's width, as there). With no window to relate to the platform's position is returned as is.
 bool WindowSystem::get_cursor_pos(int32_t& x, int32_t& y) {
     float fx = 0, fy = 0;
     if (impl_->input) impl_->input->mouse_state(&fx, &fy);
     x = int32_t(fx); y = int32_t(fy);
+    std::shared_ptr<WindowObject> w;
+    {
+        Impl::Lock lock(*impl_);
+        for (Handle candidate : {impl_->primary, impl_->active, impl_->foreground}) if ((w = impl_->window_of(candidate))) break;
+    }
+    if (!w || !impl_->window) return true;
+    const Rect32 frame = adjust_window_rect({0, 0, 0, 0}, w->style, false, w->ex_style);
+    const int32_t client_w = (w->rect.right - w->rect.left) - (frame.right - frame.left), client_h = (w->rect.bottom - w->rect.top) - (frame.bottom - frame.top);
+    const auto logical = impl_->window->client_logical_rect();
+    const int32_t logical_w = logical.right - logical.left, logical_h = logical.bottom - logical.top;
+    double scale_x = 1.0, scale_y = 1.0;
+    if (logical_w > 0 && logical_h > 0 && client_w > 0 && client_h > 0) { scale_x = double(client_w) / logical_w; scale_y = double(client_h) / logical_h; }
+    x = (w->rect.left - frame.left) + int32_t(std::lround(fx * scale_x));
+    y = (w->rect.top - frame.top) + int32_t(std::lround(fy * scale_y));
     return true;
 }
 Handle WindowSystem::set_capture(Handle h) {
