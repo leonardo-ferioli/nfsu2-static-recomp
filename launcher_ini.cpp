@@ -1,8 +1,12 @@
 // launcher.ini, the parts both launchers read (launcher_ini.hpp). Moved from launcher.cpp unchanged.
 #include "launcher_ini.hpp"
 #include <cctype>
+#include <cstdint>
+#include <cstdio>
 #include <fstream>
+#include <initializer_list>
 #include <stdexcept>
+#include <utility>
 
 namespace nfsu2raw::launcher_ini {
 
@@ -151,7 +155,8 @@ void apply_detail_setting(DetailSettings& detail, const std::string& key, const 
         if (value == "original") detail.world = 0;
         else if (value == "high") detail.world = 1;
         else if (value == "max") detail.world = 2;
-        else throw std::runtime_error(origin + ": world_detail is original, high or max");
+        else if (value == "ultra") detail.world = 3;
+        else throw std::runtime_error(origin + ": world_detail is original, high, max or ultra");
     } else if (key == "car_detail") {
         if (value == "original") detail.cars = false;
         else if (value == "max") detail.cars = true;
@@ -165,7 +170,96 @@ void apply_detail_setting(DetailSettings& detail, const std::string& key, const 
         } catch (const std::exception&) {
             throw std::runtime_error(origin + ": streamer_lookahead is a number of seconds from 0 to 10");
         }
+    } else if (key == "motion_blur" || key == "depth_of_field" || key == "fog") {   // the game's own treatments (mods_detail.hpp): game, on or off
+        int choice;
+        if (value == "game") choice = -1;
+        else if (value == "on") choice = 1;
+        else if (value == "off") choice = 0;
+        else throw std::runtime_error(origin + ": " + key + " is game, on or off");
+        (key == "motion_blur" ? detail.motion_blur : key == "depth_of_field" ? detail.depth_of_field : detail.fog) = choice;
     } else throw std::runtime_error(origin + ": unknown key " + key);
+}
+
+namespace {
+// Writes `name` = a DWORD under one key of the registry text; the line is replaced where it is, or added at the end.
+void force_dword(std::string& text, const std::string& key_path, const std::string& name, uint32_t value) {
+    const std::string prefix = "registry.v|HKLM|" + key_path + "|" + name + "=";
+    char hex[9];
+    std::snprintf(hex, sizeof hex, "%02x%02x%02x%02x", unsigned(value & 0xFF), unsigned((value >> 8) & 0xFF), unsigned((value >> 16) & 0xFF), unsigned((value >> 24) & 0xFF));
+    const std::string line = prefix + "4|" + hex;
+    for (size_t at = text.find(prefix); at != std::string::npos; at = text.find(prefix, at + 1)) {
+        if (at != 0 && text[at - 1] != '\n') continue;   // the name inside another line
+        size_t end = text.find_first_of("\r\n", at);
+        if (end == std::string::npos) end = text.size();
+        text.replace(at, end - at, line);
+        return;
+    }
+    if (!text.empty() && text.back() != '\n') text += '\n';
+    text += line + "\n";
+}
+}  // namespace
+
+std::string apply_game_settings(std::string text, const DetailSettings& settings) {
+    static const char* const keys[] = {"Software\\EA Games\\Need for Speed Underground 2", "Software\\Electronic Arts\\EA Games\\Need for Speed Underground 2"};
+    const auto set = [&](int choice, std::initializer_list<const char*> names) {
+        if (choice < 0) return;
+        for (const char* key : keys) for (const char* name : names) force_dword(text, key, name, choice ? 1u : 0u);
+    };
+    set(settings.motion_blur, {"g_MotionBlurEnable"});
+    set(settings.depth_of_field, {"g_DepthOfFieldEnable"});
+    set(settings.fog, {"g_FogEnable", "g_HorizonFogEnable"});
+    return text;
+}
+
+namespace {
+// The line `prefix...` that starts a line of `text`: its start and end (without the line end), or npos.
+std::pair<size_t, size_t> find_line(const std::string& text, const std::string& prefix) {
+    for (size_t at = text.find(prefix); at != std::string::npos; at = text.find(prefix, at + 1)) {
+        if (at != 0 && text[at - 1] != '\n') continue;
+        size_t end = text.find_first_of("\r\n", at);
+        if (end == std::string::npos) end = text.size();
+        return {at, end};
+    }
+    return {std::string::npos, std::string::npos};
+}
+}  // namespace
+
+bool game_vsync(const std::string& registry_text) {
+    static const char* const keys[] = {"Software\\EA Games\\Need for Speed Underground 2", "Software\\Electronic Arts\\EA Games\\Need for Speed Underground 2"};
+    for (const char* key : keys) {
+        const std::string prefix = std::string("registry.v|HKLM|") + key + "|g_VSyncOn=4|";
+        const auto [at, end] = find_line(registry_text, prefix);
+        if (at == std::string::npos) continue;
+        const std::string hex = registry_text.substr(at + prefix.size(), end - at - prefix.size());
+        return hex.find_first_not_of('0') != std::string::npos;   // a little-endian DWORD in hex: any digit other than 0 is on
+    }
+    return false;
+}
+
+std::string keep_saved_resolution(std::string after, const std::string& before, int forced_width, int forced_height) {
+    if (forced_width <= 0 || forced_height <= 0) return after;
+    const uint32_t packed = 0x80000000u | (uint32_t(forced_width) & 0x7FFFu) << 16 | (uint32_t(forced_height) & 0xFFFFu);
+    char hex[9];
+    std::snprintf(hex, sizeof hex, "%02x%02x%02x%02x", unsigned(packed & 0xFF), unsigned((packed >> 8) & 0xFF), unsigned((packed >> 16) & 0xFF), unsigned((packed >> 24) & 0xFF));
+    static const char* const keys[] = {"Software\\EA Games\\Need for Speed Underground 2", "Software\\Electronic Arts\\EA Games\\Need for Speed Underground 2"};
+    for (const char* key : keys) {
+        const std::string prefix = std::string("registry.v|HKLM|") + key + "|g_RacingResolution=";
+        const auto [at, end] = find_line(after, prefix);
+        if (at == std::string::npos || after.compare(at, end - at, prefix + "4|" + hex) != 0) continue;   // not there, or a size of the player's choice
+        const auto [old_at, old_end] = find_line(before, prefix);
+        if (old_at != std::string::npos) {
+            after.replace(at, end - at, before, old_at, old_end - old_at);
+        } else {
+            size_t line_end = end;
+            while (line_end < after.size() && (after[line_end] == '\r' || after[line_end] == '\n')) {
+                const bool lf = after[line_end] == '\n';
+                ++line_end;
+                if (lf) break;
+            }
+            after.erase(at, line_end - at);
+        }
+    }
+    return after;
 }
 
 }  // namespace nfsu2raw::launcher_ini

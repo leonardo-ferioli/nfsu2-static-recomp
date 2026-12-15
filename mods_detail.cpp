@@ -62,10 +62,14 @@ std::string install_detail(const DetailSettings& settings) {
     // Scenery (ScenerySection_AddInstance, main views): the pixel limit is a patch point of the translated code, the LOD A ratio a
     // float of .rdata that only this test reads. The same test scores a detailed model that is not loaded (or absent) as 0, which
     // must stay below the ratio so that the coarse model is drawn then: "max" uses a ratio just above 0, never 0.
+    // The pixels are those of a virtual screen 512 wide whatever the resolution: the scenery's pixel scale is 256 / tan(half the horizontal field of view)
+    // (0x5c80ad: 256.0 at 0x78d860), so on a 2496-wide screen the game's 17 px are about 83 real pixels, 4 px about 20 and 2 px about 10. Objects of 1 px or
+    // less are dropped before this test by its own check (0x5d6646), so 2 is the smallest limit that changes anything.
     static const struct { uint32_t min_pixels; float ratio; const char* name; } levels[] = {
         {17, 4.0f, "original"}, {8, 2.0f, "high (detailed models twice as far, objects down to 8 px)"},
-        {4, 0.01f, "max (detailed models whenever loaded, objects down to 4 px)"}};
-    const int level = settings.world < 0 ? 0 : settings.world > 2 ? 2 : settings.world;
+        {4, 0.01f, "max (detailed models whenever loaded, objects down to 4 px)"},
+        {2, 0.01f, "ultra (detailed models whenever loaded, objects down to 2 px: twice as far as max)"}};
+    const int level = settings.world < 0 ? 0 : settings.world > 3 ? 3 : settings.world;
     set_var("world_min_pixels", levels[level].min_pixels);
     f32_at(address_of("lod_a_ratio")) = levels[level].ratio;
     // Cars and tyres: the engine's overrides, -1 = automatic, 0 = LOD A.
