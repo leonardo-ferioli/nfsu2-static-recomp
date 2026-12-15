@@ -85,6 +85,7 @@ const char* usage_text =
     "  --car-detail original|max          coches y ruedas siempre con su modelo detallado ([detail] car_detail)\n"
     "  --streamer-lookahead SEGUNDOS      el cargador de la pista carga tambien lo que hay SEGUNDOS por delante del coche (0 = no; experimental)\n"
     "  --vsync              fuerza la sincronizacion vertical (sin desgarro de imagen); sin ella se sigue la opcion VSync del juego ([launcher] vsync)\n"
+    "  --power performance|sustained|off  pide al sistema rendimiento (por defecto), rendimiento estable (sesiones largas) o nada ([launcher] power)\n"
     "  --no-trace           no escribe native_trace.log\n"
     "  --max-instructions N detiene la ejecucion tras N instrucciones traducidas (diagnostico)\n"
     "  --version, --help\n"
@@ -96,6 +97,7 @@ struct Config {
     uint64_t max_instructions = 0;   // 0: unlimited
     bool trace = true, verify_only = false, info = false, help = false, version = false;
     bool vsync = false;               // vertical sync forced on; off: the game's own choice (its options menu, g_VSyncOn)
+    std::string power = "performance";   // [launcher] power / --power: performance, sustained (long sessions on a hot laptop) or off
     WidescreenSettings widescreen;
     DetailSettings detail;
     nfsu2::touchhud::TouchHudSettings touch;                          // [touch], --hud, --touch-assets, --hud-lab* (the touch HUD module)
@@ -124,6 +126,11 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
     else if (key == "max_instructions") config.max_instructions = number(~0ull);
     else if (key == "trace") config.trace = parse_bool(value, true);
     else if (key == "vsync") config.vsync = parse_bool(value, false);   // as the 32-bit launcher's: on forces it, off follows the game
+    else if (key == "power") {
+        const std::string v = lower(value_before_comment(value));
+        if (v != "performance" && v != "sustained" && v != "off") throw std::runtime_error(origin + ": power is performance, sustained or off");
+        config.power = v;
+    }
     else if (key == "fps_limit") {
         try { config.widescreen.fps_limit = std::stoi(value); } catch (const std::exception&) { throw std::runtime_error(origin + ": invalid number for " + key); }
         if (config.widescreen.fps_limit < -2 || config.widescreen.fps_limit > 1000) throw std::runtime_error(origin + ": invalid number for " + key);
@@ -171,6 +178,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--info") config.info = true;
         else if (arg == "--no-trace") overrides["trace"] = "off";
         else if (arg == "--vsync") overrides["vsync"] = "on";
+        else if (arg == "--power") overrides["power"] = value();
         else if (arg == "--config") ini_override = utf8_path(value());
         else if (arg == "--game-dir") overrides["game_dir"] = value();
         else if (arg == "--log-dir") overrides["log_dir"] = value();
@@ -282,7 +290,7 @@ std::string describe(const Config& config) {
          << ", widescreen " << (w.enabled ? "on" : "off") << ", fps limit " << w.fps_limit << ", window mode " << w.windowed_mode
          << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off")
          << ", motion blur " << treatment(config.detail.motion_blur) << ", depth of field " << treatment(config.detail.depth_of_field) << ", fog " << treatment(config.detail.fog)
-         << ", vsync " << (config.vsync ? "on" : "game") << ", hud " << config.touch.hud;
+         << ", vsync " << (config.vsync ? "on" : "game") << ", power " << config.power << ", hud " << config.touch.hud;
     return text.str();
 }
 
@@ -356,6 +364,29 @@ int run(int argc, char** argv) {
     }
 
     int status = Exit::ok;
+    // What the game asks of the system's power management, through NUE (nue/power.h): before nue_gfx_create, as the GPU choice of a laptop with two
+    // takes effect at the next device. Without it Windows may move the game to efficiency cores, throttle it (EcoQoS) and ignore the 1 ms timer the
+    // game's frame pacing and its loader threads' Sleep(1) need. power=off leaves everything to the system.
+    if (config.power != "off") {
+        nue_power_request power;
+        NUE_STRUCT_INIT(&power);
+        power.profile = config.power == "sustained" ? NUE_PERF_SUSTAINED : NUE_PERF_HIGH;
+        power.game_hint = NUE_GAME_HINT_GAMEPLAY;
+        power.keep_awake = NUE_KEEP_AWAKE_DISPLAY;
+        power.gpu = NUE_GPU_HIGH_PERFORMANCE;
+        power.cpu = NUE_CPU_PERFORMANCE_CORES;
+        power.timer_resolution_us = 1000;
+        power.target_frame_time_us = 16666;
+        power.disable_power_throttling = NUE_TRUE;
+        nue_power_applied applied = 0;
+        const nue_result result = nue_power_apply(&power, &applied);
+        std::ostringstream text;
+        text << "power: " << config.power << " requested (" << (NUE_SUCCEEDED(result) ? "applied mask 0x" : "refused, mask 0x") << std::hex << applied << std::dec
+             << "), timer " << nue_power_get_timer_resolution() << " us";
+        logger.info(text.str());
+    } else {
+        logger.info("power: off (left to the system)");
+    }
     // The window, its displays and input: NUE's, through the platform API the Win32 layer and the mods listen to. The game and the widescreen fix choose
     // its mode and size; it starts as a 1280x720 window.
     auto services = nfsu2::platform::nue_backend::make_services();
@@ -415,6 +446,12 @@ int run(int argc, char** argv) {
         options.window = &touch_hud->game_window(*services.window);   // the platform's window; the mouse pointer stays hidden while the HUD is touch
         options.display = services.display.get();
         options.d3d9_device = d3d9_device_on_nue_gfx(gfx);
+        // The game's timeBeginPeriod/timeEndPeriod reach the system's timer through NUE. With power on, the launcher's own 1 ms request stays the floor:
+        // a finer period from the game replaces it, and the game releasing its own falls back to it, never to the system's default.
+        options.timer_resolution = [floor_us = config.power != "off" ? 1000u : 0u](uint32_t microseconds) {
+            const uint32_t wanted = microseconds && (!floor_us || microseconds < floor_us) ? microseconds : floor_us;
+            nue_power_set_timer_resolution(wanted);
+        };
         options.d3d9_overlay = touch_hud->overlay();   // the touch controls over the game
         const fs::path settings_dir = game / "UserFiles", registry_file = settings_dir / "registry64.txt";
         if (fs::exists(registry_file)) options.registry_text = read_file(registry_file);

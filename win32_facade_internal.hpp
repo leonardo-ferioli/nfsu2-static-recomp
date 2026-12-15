@@ -76,20 +76,31 @@ struct Win32Facade::Impl {
     Impl(GuestPlatform& p, const Win32LayerOptions& o)
         : platform(p), options(o), clock(plat::stdlib::make_clock()), threads(plat::stdlib::make_threads()), system(plat::stdlib::make_system()), storage(make_game_storage(p)),
           handles(kHandleBias), time(*clock), text(system->info().ansi_code_page, system->info().oem_code_page, system->info().user_lcid),
-          sync(*threads, *clock, handles), space(make_space(o)), heaps(*space), process(*system, handles, process_config(*system)),
+          sync(*threads, *clock, handles), space(make_space(o, space_backing)), heaps(*space), process(*system, handles, process_config(*system)),
           files(*storage, handles, file_config(p)) {}
 
     // The address space the library's heaps and VirtualAlloc run in: the process' own on the 32-bit Windows host (identity); on a 64-bit host a window of the guest arena
     // (committed here, so the processor's Cpu::pointer reaches it), whose Win32 region rules are the library's.
     static constexpr uint32_t kWindowBase = 0x20000000u, kWindowBytes = 0x20000000u;
-    static std::unique_ptr<lw::AddressSpace> make_space(const Win32LayerOptions& o) {
+    // The window is only reserved in the guest arena: the library commits the pages VirtualAlloc and the heaps need, and gives them back on MEM_DECOMMIT / MEM_RELEASE.
+    struct ArenaBacking final : lw::MemoryBacking {
+        explicit ArenaBacking(nfsu2::guest::AddressSpace& s) : space(s) {}
+        bool commit(uint32_t address, uint32_t bytes) override { return space.commit(address, bytes, nfsu2::guest::kPageReadWrite); }
+        void decommit(uint32_t address, uint32_t bytes) override { space.decommit(address, bytes); }
+        nfsu2::guest::AddressSpace& space;
+    };
+    static std::unique_ptr<lw::AddressSpace> make_space(const Win32LayerOptions& o, std::unique_ptr<lw::MemoryBacking>& backing) {
         if (o.guest_memory) return lw::make_arena_address_space(*o.guest_memory, o.address_space_bytes);
 #ifdef NFSU2_FACADE_REAL_OS
         return lw::host::make_identity_address_space();
 #else
         auto* guest_space = nfsu2::guest::current_address_space();
         if (!guest_space) throw Fault("the Win32 layer needs the guest arena (nfsu2::guest::create_arena) before it is installed");
-        if (!guest_space->commit(kWindowBase, kWindowBytes, nfsu2::guest::kPageReadWrite)) throw Fault("cannot commit the Win32 layer's address window in the guest arena");
+        if (guest_space->reserve(kWindowBase, kWindowBytes)) {
+            backing = std::make_unique<ArenaBacking>(*guest_space);
+            return lw::make_arena_address_space_over(static_cast<std::byte*>(nfsu2::guest::to_host(kWindowBase)), kWindowBase, kWindowBytes, backing.get());
+        }
+        if (!guest_space->commit(kWindowBase, kWindowBytes, nfsu2::guest::kPageReadWrite)) throw Fault("cannot commit the Win32 layer's address window in the guest arena");   // an address space that cannot reserve
         return lw::make_arena_address_space_over(reinterpret_cast<std::byte*>(guest_space->host(kWindowBase, kWindowBytes)), kWindowBase, kWindowBytes);
 #endif
     }
@@ -153,6 +164,7 @@ struct Win32Facade::Impl {
     lw::TimeApi time;
     lw::TextApi text;
     lw::Sync sync;
+    std::unique_ptr<lw::MemoryBacking> space_backing;    // before `space`: the address space uses it until it is destroyed (members are destroyed in reverse order)
     std::unique_ptr<lw::AddressSpace> space;
     lw::HeapManager heaps;
     lw::ProcessApi process;

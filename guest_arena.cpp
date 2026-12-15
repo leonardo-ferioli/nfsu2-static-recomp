@@ -194,6 +194,12 @@ public:
         return os_decommit(base_ + static_cast<uint64_t>(first) * kPage, static_cast<uint64_t>(last - first + 1) * kPage, pages_, first);
     }
     bool identity() const override { return false; }
+    bool reserve(uint32_t address, uint32_t bytes) override {
+        std::lock_guard lock(mutex_);
+        if (!bytes || static_cast<uint64_t>(address) + bytes > config_.arena_size) return false;
+        carve_locked(address, bytes);
+        return true;
+    }
 
 private:
     // A range committed at a fixed address (the image, the stack, a loader's heap) leaves the allocator's free list: it must never be handed out again.
