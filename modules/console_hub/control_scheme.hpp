@@ -1,24 +1,21 @@
-// The native control schemes of the console versions: what each button does, which preset is in force, and the pad drawing that goes with it.
+// The native control schemes of the console versions: what each button does in each configuration, and the pad drawing that goes with it.
 //
-// Where each part of this comes from, because the three parts have very different standing:
+// The console versions' Controls screen offers a configuration type (1 to 5) and draws the pad with fourteen callouts, CButton_1 to CButton_14,
+// each filled with the action on that button. Where each part of this module's tables comes from:
 //
-//  - The actions are the game's own, read out of its language files: Accelerate, Brake / Reverse, Handbrake, Nitrous, Look Back, Shift Up,
-//    Shift Down and Steer, with the settings it offers next to them (Steering Assist, Shift Assist, Vibration, Rumble Feature). Those are the names
-//    the options screen shows, so they are evidence, not invention.
-//  - The buttons of each pad are the hardware's: a PlayStation 2 pad has Cross, Circle, Square, Triangle, L1, L2, R1, R2, L3, R3, Start, Select and
-//    the d-pad; an Xbox pad has A, B, X, Y, Black, White, the two triggers, the two stick presses, Start, Back and the d-pad.
-//  - The console preset mappings are NOT taken from the discs. The console builds carry no text naming a preset (the language files of both discs
-//    hold no "configuration 1/2/3" or anything like it), so the schemes are hardwired in each console executable, which is MIPS on the PlayStation 2
-//    and a different build on the Xbox; neither is translated yet (XBOX_CONTROLS.md says how far the Xbox one has got). The console tables below
-//    are therefore the port's own defaults, meant to be corrected against the real thing.
-//  - The PC scheme IS the game's own: the default the PC executable gives an unknown pad with eight buttons or more (SPEED2.EXE, 0x5c11a0),
-//    read by static analysis of the translated code. Two limits: it was never checked with a pad in hand, and it names DirectInput buttons by
-//    number, so which physical button is "button 1" depends on the pad's driver. It also leaves Pause, Engage, the world map and the phone on no
-//    button at all, which is the game's own gap and is kept, not filled in.
+//  - The presets are read out of the user's own discs (CONTROLS.md says how). Both console executables carry the same two tables of fourteen
+//    callouts by nine configurations, one per pad drawing, holding the hash of each callout's text; tools/console_controls.py finds them and
+//    writes console_controls.inc. The Xbox code reads its table at 0x3a2fa0 (default.xbe, function 0x1196b0). Configurations 1 to 3 of the
+//    PlayStation table were also checked against the game running, callout by callout and in on-screen order, from the user's own captures.
+//  - Which button each callout points at comes from the pad drawings on the same discs (the DYNTEX texture pack): on the PlayStation drawing the
+//    left callouts run L2, L1, d-pad up, left, down, right, left stick and the right ones R2, R1, Triangle, Circle, Cross, Square, right stick;
+//    on the Xbox one (the Controller S) left trigger, left stick, d-pad up, left, down, right, right stick, and right trigger, Y, B, Black, White,
+//    A, X. Every line of both drawings was followed to its button.
+//  - Pause and the menu buttons are not in the tables (the screen does not draw them): Start pauses, and accept / back follow each console's
+//    own convention. Those few bindings are the port's, and the tests keep them apart from what the disc says.
+//  - The PC scheme is the PC game's own default for an unknown pad (SPEED2.EXE, 0x5c11a0), read statically and never checked with a pad in
+//    hand; it names DirectInput buttons by number, and it leaves Pause, Engage, the world map and the phone unbound, which is kept as it is.
 //  `source` on each scheme says which of these it is, and the options screen is free to show that.
-//
-// The pad drawing is real and comes from the user's own discs: every build references one texture, Loading_controller_ps2.tga, and each platform's
-// texture pack holds its own image under that name, which is why switching profile switches the drawing.
 //
 // Plain logic: no window, no game memory, no files read here.
 #pragma once
@@ -35,7 +32,28 @@ namespace nfsu2::consolehub {
 enum class DriveAction : uint8_t {
     accelerate, brake_reverse, handbrake, nitrous, look_back, shift_up, shift_down,
     steer_left, steer_right, camera, pause, accept, back,
+    engage,       // Enter Shop / Challenge Opponent
+    world_map,    // World Map
+    race_stats,   // Career Statistics
+    sms,          // Display SMS
 };
+
+// What a callout of the Controls screen says, as the console executables store it (one hash per text in their tables).
+enum class ControlLabel : uint8_t {
+    accelerate, brake_reverse, handbrake, nitrous, look_back, shift_up, shift_down, camera, steer,
+    world_map, race_stats, sms, engage, not_used,
+    stick_accelerate_brake,   // "Up: Accelerate / Down: Brake / Reverse", on a stick
+    stick_shift,              // "Shift Up (Down) / Shift Down (Up)", on a stick
+};
+
+// Which pad drawing a table is written for.
+enum class PadLayout : uint8_t { playstation, xbox };
+
+constexpr int kCallouts = 14;        // CButton_1 .. CButton_14
+constexpr int kConfigurations = 5;   // the configuration types the screen offers
+
+// What a callout says in a configuration, straight from the disc's table. `callout` 1..14, `configuration` 1..5.
+ControlLabel preset_label(PadLayout, int callout, int configuration);
 
 const char* name(DriveAction);          // the key, e.g. "brake_reverse"
 const char* display_name(DriveAction);  // as the game writes it, e.g. "Brake / Reverse"
@@ -59,6 +77,9 @@ enum class PadButton : uint8_t {
 // What that button is called on a given pad: "Cross" or "A", "L1" or "White", "Select" or "Back".
 const char* button_label(PadButton, GlyphSet);
 
+// The button a callout of a pad drawing points at, as the drawing on the disc shows it. `callout` 1..14.
+PadButton callout_button(PadLayout, int callout);
+
 struct ActionBinding {
     DriveAction action = DriveAction::accelerate;
     PadButton button = PadButton::none;
@@ -75,11 +96,13 @@ enum class SchemeSource : uint8_t {
 const char* name(SchemeSource);
 
 struct ControlScheme {
-    std::string_view key;                   // "ps2_default", "xbox_default", ...
+    std::string_view key;                   // "ps2_config_1" .. "ps2_config_5", "xbox_config_1" .. "xbox_config_5", "pc_exe"
     std::string_view display;               // what the options screen shows
     ConsolePlatform platform = ConsolePlatform::pc;
     SchemeSource source = SchemeSource::port_default;
     std::string_view pad_image;             // the texture with the pad drawing, as every build names it
+    int configuration = 0;                  // the configuration type it is (1..5), 0 for the PC scheme
+    bool seen_on_screen = false;            // also checked against the game running (PlayStation configurations 1-3)
     std::vector<ActionBinding> bindings;
 
     // The button an action sits on, or PadButton::none when the scheme does not bind it.

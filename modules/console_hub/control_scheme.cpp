@@ -1,6 +1,7 @@
 #include "control_scheme.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 
 namespace nfsu2::consolehub {
@@ -16,43 +17,106 @@ bool equal_ignoring_case(std::string_view a, std::string_view b) {
 // Every build of the game references this one texture for the pad drawing; each platform's texture pack holds its own image under the name.
 constexpr std::string_view kPadImage = "Loading_controller_ps2.tga";
 
-// The port's own tables, written to match how each console version plays. They are NOT read from the discs: neither console build carries text
-// naming a preset, so its mapping lives in that console's executable, which this port does not translate. Correct these against the real game.
-const std::vector<ActionBinding>& ps2_default() {
-    static const std::vector<ActionBinding> bindings = {
-        {DriveAction::accelerate, PadButton::face_south},       // Cross
-        {DriveAction::brake_reverse, PadButton::face_west},     // Square
-        {DriveAction::handbrake, PadButton::face_east},         // Circle
-        {DriveAction::camera, PadButton::face_north},           // Triangle
-        {DriveAction::nitrous, PadButton::trigger_right},       // R2
-        {DriveAction::look_back, PadButton::trigger_left},      // L2
-        {DriveAction::shift_up, PadButton::shoulder_right},     // R1
-        {DriveAction::shift_down, PadButton::shoulder_left},    // L1
-        {DriveAction::steer_left, PadButton::left_stick},
-        {DriveAction::steer_right, PadButton::left_stick},
-        {DriveAction::pause, PadButton::start},
-        {DriveAction::accept, PadButton::face_south},            // Cross confirms on a PAL or US disc
-        {DriveAction::back, PadButton::face_east},               // Circle goes back
-    };
-    return bindings;
+// ---- the presets, as the discs hold them (console_controls.inc, written by tools/console_controls.py) -------------------------------------
+
+struct TableRow {
+    int callout;
+    ControlLabel columns[9];   // columns 0-4 are configurations 1-5; 5-8 serve a drawing this module does not use
+};
+
+namespace tables {
+using enum ControlLabel;
+#define CONTROL_TABLE_BEGIN(layout, address) constexpr TableRow layout##_rows[] = {
+#define CONTROL_ROW(callout, ...) {callout, {__VA_ARGS__}},
+#define CONTROL_TABLE_END };
+#include "console_controls.inc"
+#undef CONTROL_TABLE_END
+#undef CONTROL_ROW
+#undef CONTROL_TABLE_BEGIN
+}  // namespace tables
+
+static_assert(std::size(tables::playstation_rows) == kCallouts, "the PlayStation table has one row per callout");
+static_assert(std::size(tables::xbox_rows) == kCallouts, "the Xbox table has one row per callout");
+
+// ---- which button each callout points at, followed line by line on the disc's own pad drawings (DYNTEX) ---------------------------------
+
+constexpr std::array<PadButton, kCallouts> kPlayStationCallouts = {
+    PadButton::trigger_left,    // 1  L2
+    PadButton::shoulder_left,   // 2  L1
+    PadButton::dpad_up,         // 3
+    PadButton::dpad_left,       // 4
+    PadButton::dpad_down,       // 5
+    PadButton::dpad_right,      // 6
+    PadButton::left_stick,      // 7
+    PadButton::trigger_right,   // 8  R2
+    PadButton::shoulder_right,  // 9  R1
+    PadButton::face_north,      // 10 Triangle
+    PadButton::face_east,       // 11 Circle
+    PadButton::face_south,      // 12 Cross
+    PadButton::face_west,       // 13 Square
+    PadButton::right_stick,     // 14
+};
+
+constexpr std::array<PadButton, kCallouts> kXboxCallouts = {   // the Controller S
+    PadButton::trigger_left,    // 1  left trigger
+    PadButton::left_stick,      // 2
+    PadButton::dpad_up,         // 3
+    PadButton::dpad_left,       // 4
+    PadButton::dpad_down,       // 5
+    PadButton::dpad_right,      // 6
+    PadButton::right_stick,     // 7
+    PadButton::trigger_right,   // 8  right trigger
+    PadButton::face_north,      // 9  Y
+    PadButton::face_east,       // 10 B
+    PadButton::shoulder_right,  // 11 Black
+    PadButton::shoulder_left,   // 12 White
+    PadButton::face_south,      // 13 A
+    PadButton::face_west,       // 14 X
+};
+
+// The actions a callout's text stands for. A stick that accelerates and brakes holds both; "Not Used" holds none.
+int actions_of(ControlLabel label, DriveAction out[2]) {
+    switch (label) {
+        case ControlLabel::accelerate: out[0] = DriveAction::accelerate; return 1;
+        case ControlLabel::brake_reverse: out[0] = DriveAction::brake_reverse; return 1;
+        case ControlLabel::handbrake: out[0] = DriveAction::handbrake; return 1;
+        case ControlLabel::nitrous: out[0] = DriveAction::nitrous; return 1;
+        case ControlLabel::look_back: out[0] = DriveAction::look_back; return 1;
+        case ControlLabel::shift_up: out[0] = DriveAction::shift_up; return 1;
+        case ControlLabel::shift_down: out[0] = DriveAction::shift_down; return 1;
+        case ControlLabel::camera: out[0] = DriveAction::camera; return 1;
+        case ControlLabel::world_map: out[0] = DriveAction::world_map; return 1;
+        case ControlLabel::race_stats: out[0] = DriveAction::race_stats; return 1;
+        case ControlLabel::sms: out[0] = DriveAction::sms; return 1;
+        case ControlLabel::engage: out[0] = DriveAction::engage; return 1;
+        case ControlLabel::steer: out[0] = DriveAction::steer_left; out[1] = DriveAction::steer_right; return 2;
+        case ControlLabel::stick_accelerate_brake: out[0] = DriveAction::accelerate; out[1] = DriveAction::brake_reverse; return 2;
+        case ControlLabel::stick_shift: out[0] = DriveAction::shift_up; out[1] = DriveAction::shift_down; return 2;
+        case ControlLabel::not_used: break;
+    }
+    return 0;
 }
 
-const std::vector<ActionBinding>& xbox_default() {
-    static const std::vector<ActionBinding> bindings = {
-        {DriveAction::accelerate, PadButton::face_south},       // A
-        {DriveAction::brake_reverse, PadButton::face_west},     // X
-        {DriveAction::handbrake, PadButton::face_east},         // B
-        {DriveAction::camera, PadButton::face_north},           // Y
-        {DriveAction::nitrous, PadButton::trigger_right},
-        {DriveAction::look_back, PadButton::trigger_left},
-        {DriveAction::shift_up, PadButton::shoulder_right},     // Black
-        {DriveAction::shift_down, PadButton::shoulder_left},    // White
-        {DriveAction::steer_left, PadButton::left_stick},
-        {DriveAction::steer_right, PadButton::left_stick},
-        {DriveAction::pause, PadButton::start},
-        {DriveAction::accept, PadButton::face_south},
-        {DriveAction::back, PadButton::face_east},
-    };
+bool is_stick(PadButton button) { return button == PadButton::left_stick || button == PadButton::right_stick; }
+
+// One configuration of one console, from the disc's table. Buttons first and sticks after, so an action held by both (the PlayStation's
+// Cross and its right stick both accelerate) reads as its button.
+std::vector<ActionBinding> console_bindings(PadLayout layout, int configuration) {
+    const auto& callouts = layout == PadLayout::playstation ? kPlayStationCallouts : kXboxCallouts;
+    std::vector<ActionBinding> bindings;
+    for (const bool sticks : {false, true}) {
+        for (int callout = 1; callout <= kCallouts; ++callout) {
+            const PadButton button = callouts[callout - 1];
+            if (is_stick(button) != sticks) continue;
+            DriveAction actions[2];
+            const int count = actions_of(preset_label(layout, callout, configuration), actions);
+            for (int i = 0; i < count; ++i) bindings.push_back({actions[i], button});
+        }
+    }
+    // Not in the tables, since the screen does not draw them: Start pauses, and the menus take each console's own accept and back.
+    bindings.push_back({DriveAction::pause, PadButton::start});
+    bindings.push_back({DriveAction::accept, PadButton::face_south});   // Cross / A
+    bindings.push_back({DriveAction::back, layout == PadLayout::playstation ? PadButton::face_north : PadButton::face_east});   // Triangle / B
     return bindings;
 }
 
@@ -60,8 +124,8 @@ const std::vector<ActionBinding>& xbox_default() {
 // code (nfsu2-joystick-mapping.md, section 4, marked as read in code). The numbers are DirectInput buttons; the game's b0 is button_1 here.
 // What it does NOT bind is kept unbound on purpose, because that is what the game does: Pause, Engage, World Map and SMS sit on no button for an
 // unknown pad with six buttons or more. Buttons 9 and 10 hold the hydraulics, which this module has no action for.
-// Two parts are inferred rather than read, and are said so: accept on button 1 (the front end puts action 31 there, whose meaning is not
-// verified) and accelerating on the negative side of the combined Rz axis (the digital buttons below are the read part).
+// Two parts are inferred rather than read: accept on button 1 (the front end puts action 31 there, whose meaning is not verified) and
+// accelerating on the negative side of the combined Rz axis (the digital buttons below are the read part).
 const std::vector<ActionBinding>& pc_executable_default() {
     static const std::vector<ActionBinding> bindings = {
         {DriveAction::brake_reverse, PadButton::button_1},      // b0
@@ -98,10 +162,14 @@ constexpr ActionName kActionNames[] = {
     {DriveAction::shift_down, "shift_down", "Shift Down"},
     {DriveAction::steer_left, "steer_left", "Steer"},
     {DriveAction::steer_right, "steer_right", "Steer"},
-    {DriveAction::camera, "camera", "Camera"},
+    {DriveAction::camera, "camera", "Change Camera"},
     {DriveAction::pause, "pause", "Pause"},
     {DriveAction::accept, "accept", "Accept"},
     {DriveAction::back, "back", "Back"},
+    {DriveAction::engage, "engage", "Enter Shop / Challenge Opponent"},
+    {DriveAction::world_map, "world_map", "World Map"},
+    {DriveAction::race_stats, "race_stats", "Career Statistics"},
+    {DriveAction::sms, "sms", "Display SMS"},
 };
 
 struct ButtonLabels {
@@ -144,7 +212,28 @@ constexpr ButtonLabels kButtonLabels[] = {
     {PadButton::none, "-", "-"},
 };
 
+constexpr std::string_view kSchemeKeys[2][kConfigurations] = {
+    {"ps2_config_1", "ps2_config_2", "ps2_config_3", "ps2_config_4", "ps2_config_5"},
+    {"xbox_config_1", "xbox_config_2", "xbox_config_3", "xbox_config_4", "xbox_config_5"},
+};
+constexpr std::string_view kSchemeNames[2][kConfigurations] = {
+    {"PlayStation 2 - Configuracion 1", "PlayStation 2 - Configuracion 2", "PlayStation 2 - Configuracion 3",
+     "PlayStation 2 - Configuracion 4", "PlayStation 2 - Configuracion 5"},
+    {"Xbox - Configuracion 1", "Xbox - Configuracion 2", "Xbox - Configuracion 3", "Xbox - Configuracion 4", "Xbox - Configuracion 5"},
+};
+
 }  // namespace
+
+ControlLabel preset_label(PadLayout layout, int callout, int configuration) {
+    if (callout < 1 || callout > kCallouts || configuration < 1 || configuration > kConfigurations) return ControlLabel::not_used;
+    const TableRow* rows = layout == PadLayout::playstation ? tables::playstation_rows : tables::xbox_rows;
+    return rows[callout - 1].columns[configuration - 1];
+}
+
+PadButton callout_button(PadLayout layout, int callout) {
+    if (callout < 1 || callout > kCallouts) return PadButton::none;
+    return (layout == PadLayout::playstation ? kPlayStationCallouts : kXboxCallouts)[callout - 1];
+}
 
 const char* name(DriveAction action) {
     for (const ActionName& entry : kActionNames) {
@@ -186,12 +275,34 @@ PadButton ControlScheme::button_for(DriveAction action) const {
 }
 
 const std::vector<ControlScheme>& control_schemes() {
-    static const std::vector<ControlScheme> schemes = {
-        ControlScheme{"ps2_default", "PlayStation 2", ConsolePlatform::ps2, SchemeSource::port_default, kPadImage, ps2_default()},
-        ControlScheme{"xbox_default", "Xbox", ConsolePlatform::xbox, SchemeSource::port_default, kPadImage, xbox_default()},
-        // The PC game's own default, not a guess: see pc_executable_default().
-        ControlScheme{"pc_exe", "PC", ConsolePlatform::pc, SchemeSource::pc_executable, kPadImage, pc_executable_default()},
-    };
+    static const std::vector<ControlScheme> schemes = [] {
+        std::vector<ControlScheme> out;
+        for (const PadLayout layout : {PadLayout::playstation, PadLayout::xbox}) {
+            const int which = layout == PadLayout::playstation ? 0 : 1;
+            for (int configuration = 1; configuration <= kConfigurations; ++configuration) {
+                ControlScheme scheme;
+                scheme.key = kSchemeKeys[which][configuration - 1];
+                scheme.display = kSchemeNames[which][configuration - 1];
+                scheme.platform = layout == PadLayout::playstation ? ConsolePlatform::ps2 : ConsolePlatform::xbox;
+                scheme.source = SchemeSource::from_disc;
+                scheme.pad_image = kPadImage;
+                scheme.configuration = configuration;
+                // The user's own captures of the PlayStation 2 game show configurations 1 to 3.
+                scheme.seen_on_screen = layout == PadLayout::playstation && configuration <= 3;
+                scheme.bindings = console_bindings(layout, configuration);
+                out.push_back(std::move(scheme));
+            }
+        }
+        ControlScheme pc;
+        pc.key = "pc_exe";
+        pc.display = "PC";
+        pc.platform = ConsolePlatform::pc;
+        pc.source = SchemeSource::pc_executable;
+        pc.pad_image = kPadImage;
+        pc.bindings = pc_executable_default();
+        out.push_back(std::move(pc));
+        return out;
+    }();
     return schemes;
 }
 
@@ -211,15 +322,16 @@ const ControlScheme* find_scheme(std::string_view key) {
 }
 
 const ControlScheme* scheme_for_pad(PadFamily family, ConsolePlatform profile) {
+    // A pad brings up its console's first configuration, which is what the game itself starts a new profile on.
     switch (family) {
-        case PadFamily::playstation: return find_scheme("ps2_default");
-        case PadFamily::xbox: return find_scheme("xbox_default");
+        case PadFamily::playstation: return find_scheme("ps2_config_1");
+        case PadFamily::xbox: return find_scheme("xbox_config_1");
         case PadFamily::unknown: break;
     }
     // No pad says what it is: the profile decides, so the skin and the prompts agree.
     switch (profile) {
-        case ConsolePlatform::ps2: return find_scheme("ps2_default");
-        case ConsolePlatform::xbox: return find_scheme("xbox_default");
+        case ConsolePlatform::ps2: return find_scheme("ps2_config_1");
+        case ConsolePlatform::xbox: return find_scheme("xbox_config_1");
         case ConsolePlatform::pc: break;
     }
     return find_scheme("pc_exe");

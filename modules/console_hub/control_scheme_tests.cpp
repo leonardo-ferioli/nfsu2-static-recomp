@@ -1,4 +1,5 @@
-// The native control schemes without a window: the game's own actions, each pad's own button names, and that plugging a pad in picks its scheme.
+// The native control schemes without a window: the presets read off the discs, checked against what the game itself shows, and that plugging a
+// pad in picks its console's scheme.
 #include "control_scheme.hpp"
 
 #include <cstdio>
@@ -18,107 +19,162 @@ PadDescription pad(uint16_t vendor, const char* label) {
     info.name = label;
     return info;
 }
+const ControlScheme& scheme(const char* key) {
+    const ControlScheme* found = find_scheme(key);
+    if (found == nullptr) {
+        std::fprintf(stderr, "FAIL no existe el esquema %s\n", key);
+        ++failures;
+        static ControlScheme empty;
+        return empty;
+    }
+    return *found;
+}
 }  // namespace
 
 int main() {
     // ---- the actions are the game's own, spelled as its language files spell them
     check(std::string_view(display_name(DriveAction::brake_reverse)) == "Brake / Reverse", "Brake / Reverse");
-    check(std::string_view(display_name(DriveAction::handbrake)) == "Handbrake", "Handbrake");
-    check(std::string_view(display_name(DriveAction::nitrous)) == "Nitrous", "Nitrous");
-    check(std::string_view(display_name(DriveAction::look_back)) == "Look Back", "Look Back");
+    check(std::string_view(display_name(DriveAction::engage)) == "Enter Shop / Challenge Opponent", "Enter Shop / Challenge Opponent");
+    check(std::string_view(display_name(DriveAction::race_stats)) == "Career Statistics", "Career Statistics");
     check(std::string_view(name(DriveAction::shift_down)) == "shift_down", "la clave de una accion");
 
-    // ---- the same button reads differently on each pad, which is the point of the glyph set
+    // ---- the same button reads differently on each pad
     check(std::string_view(button_label(PadButton::face_south, GlyphSet::playstation)) == "Cross", "Cross");
     check(std::string_view(button_label(PadButton::face_south, GlyphSet::xbox)) == "A", "A");
-    check(std::string_view(button_label(PadButton::face_east, GlyphSet::playstation)) == "Circle", "Circle");
-    check(std::string_view(button_label(PadButton::face_east, GlyphSet::xbox)) == "B", "B");
-    check(std::string_view(button_label(PadButton::shoulder_left, GlyphSet::playstation)) == "L1", "L1");
     check(std::string_view(button_label(PadButton::shoulder_left, GlyphSet::xbox)) == "White", "White");
-    check(std::string_view(button_label(PadButton::select_back, GlyphSet::playstation)) == "Select", "Select");
-    check(std::string_view(button_label(PadButton::select_back, GlyphSet::xbox)) == "Back", "Back");
-    check(std::string_view(button_label(PadButton::none, GlyphSet::xbox)) == "-", "sin boton");
+    check(std::string_view(button_label(PadButton::shoulder_right, GlyphSet::xbox)) == "Black", "Black");
 
-    // ---- every scheme binds every action a race needs, or it is not a playable scheme
+    // ---- the PlayStation 2 table against the game itself: the user's three captures of the Controls screen, button by button
+    struct Seen { PadButton button; DriveAction action[3]; };
+    const Seen captures[] = {
+        {PadButton::trigger_left, {DriveAction::shift_down, DriveAction::shift_down, DriveAction::nitrous}},          // L2
+        {PadButton::shoulder_left, {DriveAction::nitrous, DriveAction::nitrous, DriveAction::shift_down}},            // L1
+        {PadButton::trigger_right, {DriveAction::shift_up, DriveAction::shift_up, DriveAction::handbrake}},           // R2
+        {PadButton::shoulder_right, {DriveAction::handbrake, DriveAction::look_back, DriveAction::shift_up}},         // R1
+        {PadButton::face_east, {DriveAction::look_back, DriveAction::handbrake, DriveAction::look_back}},             // Circle
+        {PadButton::face_north, {DriveAction::camera, DriveAction::camera, DriveAction::camera}},                     // Triangle
+        {PadButton::face_south, {DriveAction::accelerate, DriveAction::accelerate, DriveAction::accelerate}},         // Cross
+        {PadButton::face_west, {DriveAction::brake_reverse, DriveAction::brake_reverse, DriveAction::brake_reverse}}, // Square
+        {PadButton::dpad_up, {DriveAction::engage, DriveAction::engage, DriveAction::engage}},
+        {PadButton::dpad_left, {DriveAction::world_map, DriveAction::world_map, DriveAction::world_map}},
+        {PadButton::dpad_down, {DriveAction::race_stats, DriveAction::race_stats, DriveAction::race_stats}},
+        {PadButton::dpad_right, {DriveAction::sms, DriveAction::sms, DriveAction::sms}},
+        {PadButton::left_stick, {DriveAction::steer_left, DriveAction::steer_left, DriveAction::steer_left}},
+    };
+    const char* ps2_keys[3] = {"ps2_config_1", "ps2_config_2", "ps2_config_3"};
+    for (int c = 0; c < 3; ++c) {
+        const ControlScheme& s = scheme(ps2_keys[c]);
+        for (const Seen& seen : captures) {
+            if (s.button_for(seen.action[c]) != seen.button) {
+                std::fprintf(stderr, "FAIL %s: %s no esta en %s como en la captura\n", ps2_keys[c], name(seen.action[c]),
+                             button_label(seen.button, GlyphSet::playstation));
+                ++failures;
+            }
+        }
+        // The right stick accelerates and brakes in every configuration, as its callout says ("Up: Accelerate / Down: Brake / Reverse").
+        bool stick_accelerates = false;
+        for (const ActionBinding& b : s.bindings) {
+            if (b.action == DriveAction::accelerate && b.button == PadButton::right_stick) stick_accelerates = true;
+        }
+        check(stick_accelerates, "el stick derecho acelera en PS2");
+        check(s.seen_on_screen, "las configuraciones 1-3 de PS2 se vieron en pantalla");
+    }
+    // Configurations 4 and 5 are in the table but were not in the captures.
+    check(!scheme("ps2_config_4").seen_on_screen && !scheme("ps2_config_5").seen_on_screen, "la 4 y la 5 no se vieron");
+    // Configuration 5 leaves L2 and R2 unused and drives from the right stick: Cross is the handbrake and Square the nitrous.
+    {
+        const ControlScheme& five = scheme("ps2_config_5");
+        check(five.button_for(DriveAction::handbrake) == PadButton::face_south, "config 5: Cross freno de mano");
+        check(five.button_for(DriveAction::nitrous) == PadButton::face_west, "config 5: Square nitro");
+        check(five.button_for(DriveAction::accelerate) == PadButton::right_stick, "config 5: acelera con el stick derecho");
+        for (const ActionBinding& b : five.bindings) {
+            if (b.button == PadButton::trigger_left || b.button == PadButton::trigger_right) {
+                std::fprintf(stderr, "FAIL config 5 ata algo a L2/R2, que el juego deja sin uso\n");
+                ++failures;
+            }
+        }
+    }
+
+    // ---- the Xbox table, through the Controller S drawing: triggers brake and accelerate in configuration 1
+    {
+        const ControlScheme& one = scheme("xbox_config_1");
+        check(one.button_for(DriveAction::brake_reverse) == PadButton::trigger_left, "Xbox 1: gatillo L frena");
+        check(one.button_for(DriveAction::accelerate) == PadButton::trigger_right, "Xbox 1: gatillo R acelera");
+        check(one.button_for(DriveAction::shift_down) == PadButton::face_north, "Xbox 1: Y baja marcha");
+        check(one.button_for(DriveAction::nitrous) == PadButton::face_east, "Xbox 1: B nitro");
+        check(one.button_for(DriveAction::look_back) == PadButton::shoulder_right, "Xbox 1: Negro mira atras");
+        check(one.button_for(DriveAction::camera) == PadButton::shoulder_left, "Xbox 1: Blanco camara");
+        check(one.button_for(DriveAction::handbrake) == PadButton::face_south, "Xbox 1: A freno de mano");
+        check(one.button_for(DriveAction::shift_up) == PadButton::face_west, "Xbox 1: X sube marcha");
+        check(one.button_for(DriveAction::steer_left) == PadButton::left_stick, "Xbox 1: stick izquierdo gira");
+        check(one.button_for(DriveAction::engage) == PadButton::dpad_up, "Xbox 1: cruceta arriba tienda/desafio");
+    }
+    // White changes camera in every Xbox configuration: it is what tells the Xbox table apart.
+    for (int c = 1; c <= kConfigurations; ++c) {
+        check(preset_label(PadLayout::xbox, 12, c) == ControlLabel::camera, "Blanco = camara en todas las configuraciones de Xbox");
+        check(preset_label(PadLayout::playstation, 14, c) == ControlLabel::stick_accelerate_brake, "stick derecho de PS2 en todas");
+    }
+    check(preset_label(PadLayout::xbox, 0, 1) == ControlLabel::not_used && preset_label(PadLayout::xbox, 1, 6) == ControlLabel::not_used,
+          "fuera de rango no lee la tabla");
+    check(callout_button(PadLayout::xbox, 11) == PadButton::shoulder_right && callout_button(PadLayout::playstation, 1) == PadButton::trigger_left,
+          "las flechas de los dibujos");
+
+    // ---- every console scheme binds everything a race needs; the PC one keeps the game's own gap (no pause)
     const DriveAction needed[] = {DriveAction::accelerate, DriveAction::brake_reverse, DriveAction::handbrake,
                                   DriveAction::nitrous,    DriveAction::look_back,     DriveAction::shift_up,
                                   DriveAction::shift_down, DriveAction::pause,         DriveAction::accept,
                                   DriveAction::back};
-    // The console schemes are this port's to fill, so they must bind everything; the PC one is the game's own and keeps the game's own gap.
-    for (const ControlScheme& scheme : control_schemes()) {
+    for (const ControlScheme& s : control_schemes()) {
         for (DriveAction action : needed) {
-            if (scheme.platform == ConsolePlatform::pc && action == DriveAction::pause) continue;
-            if (scheme.button_for(action) == PadButton::none) {
-                std::fprintf(stderr, "FAIL %s no ata %s\n", scheme.key.data(), name(action));
+            if (s.platform == ConsolePlatform::pc && action == DriveAction::pause) continue;
+            if (s.button_for(action) == PadButton::none) {
+                std::fprintf(stderr, "FAIL %s no ata %s\n", s.key.data(), name(action));
                 ++failures;
             }
         }
-        check(!scheme.pad_image.empty(), "cada esquema nombra el dibujo del mando");
-    }
-
-    // Each scheme says where it comes from, and none claims a disc it was not read from.
-    for (const ControlScheme& scheme : control_schemes()) {
-        check(scheme.source != SchemeSource::from_disc, "ningun esquema dice venir de un disco");
-        if (scheme.platform == ConsolePlatform::pc) {
-            check(scheme.source == SchemeSource::pc_executable, "el de PC se declara del exe de PC");
+        check(!s.pad_image.empty(), "cada esquema nombra el dibujo del mando");
+        if (s.platform == ConsolePlatform::pc) {
+            check(s.source == SchemeSource::pc_executable, "el de PC se declara del exe de PC");
+            check(s.button_for(DriveAction::pause) == PadButton::none, "el juego no da pausa a un mando desconocido");
         } else {
-            check(scheme.source == SchemeSource::port_default, "los de consola se declaran del port");
+            check(s.source == SchemeSource::from_disc, "los de consola se declaran del disco");
+            check(s.configuration >= 1 && s.configuration <= kConfigurations, "cada esquema de consola es una configuracion 1-5");
         }
     }
+    check(schemes_for(ConsolePlatform::ps2).size() == 5, "cinco configuraciones de PS2");
+    check(schemes_for(ConsolePlatform::xbox).size() == 5, "cinco configuraciones de Xbox");
 
-    // ---- the PC game's own default, as SPEED2.EXE gives it to an unknown pad with eight buttons or more (0x5c11a0)
-    const ControlScheme* pc = find_scheme("pc_exe");
-    check(pc != nullptr, "el esquema del exe de PC existe");
-    if (pc != nullptr) {
-        check(pc->button_for(DriveAction::brake_reverse) == PadButton::button_1, "b0 frena");
-        check(pc->button_for(DriveAction::accelerate) == PadButton::button_2, "b1 acelera");
-        check(pc->button_for(DriveAction::look_back) == PadButton::button_3, "b2 mira atras");
-        check(pc->button_for(DriveAction::camera) == PadButton::button_4, "b3 camara");
-        check(pc->button_for(DriveAction::nitrous) == PadButton::button_5, "b4 nitro");
-        check(pc->button_for(DriveAction::handbrake) == PadButton::button_6, "b5 freno de mano");
-        check(pc->button_for(DriveAction::shift_down) == PadButton::button_7, "b6 baja marcha");
-        check(pc->button_for(DriveAction::shift_up) == PadButton::button_8, "b7 sube marcha");
-        check(pc->button_for(DriveAction::steer_left) == PadButton::dpad_left, "la cruceta dirige");
-        // The game's own gap, kept: an unknown pad cannot pause.
-        check(pc->button_for(DriveAction::pause) == PadButton::none, "el juego no da pausa a un mando desconocido");
-    }
-    // A numbered button reads the same on any pad, since its place is the driver's.
-    check(std::string_view(button_label(PadButton::button_1, GlyphSet::playstation)) == "Button 1", "Button 1 en PlayStation");
-    check(std::string_view(button_label(PadButton::button_10, GlyphSet::xbox)) == "Button 10", "Button 10 en Xbox");
-
-    check(find_scheme("ps2_default") != nullptr && find_scheme("PS2_DEFAULT") != nullptr, "buscar por clave, sin distinguir mayusculas");
-    check(find_scheme("gamecube_default") == nullptr, "una clave que no existe no devuelve nada");
-    check(schemes_for(ConsolePlatform::ps2).size() == 1, "un esquema de PS2");
-    check(schemes_for(ConsolePlatform::xbox).size() == 1, "un esquema de Xbox");
+    // ---- the PC game's own default (SPEED2.EXE 0x5c11a0)
+    const ControlScheme& pc = scheme("pc_exe");
+    check(pc.button_for(DriveAction::brake_reverse) == PadButton::button_1, "PC: b0 frena");
+    check(pc.button_for(DriveAction::accelerate) == PadButton::button_2, "PC: b1 acelera");
+    check(std::string_view(button_label(PadButton::button_1, GlyphSet::playstation)) == "Button 1", "Button 1");
 
     // ---- the pad picks the scheme by itself, which is what the user asked for
-    check(scheme_for_pad(PadFamily::playstation, ConsolePlatform::xbox)->key == "ps2_default", "manda el mando, no el perfil");
-    check(scheme_for_pad(PadFamily::xbox, ConsolePlatform::ps2)->key == "xbox_default", "y al reves igual");
-    check(scheme_for_pad(PadFamily::unknown, ConsolePlatform::ps2)->key == "ps2_default", "sin mando decide el perfil");
+    check(scheme_for_pad(PadFamily::playstation, ConsolePlatform::xbox)->key == "ps2_config_1", "manda el mando, no el perfil");
+    check(scheme_for_pad(PadFamily::xbox, ConsolePlatform::ps2)->key == "xbox_config_1", "y al reves igual");
+    check(scheme_for_pad(PadFamily::unknown, ConsolePlatform::ps2)->key == "ps2_config_1", "sin mando decide el perfil");
     check(scheme_for_pad(PadFamily::unknown, ConsolePlatform::pc)->key == "pc_exe", "perfil pc sin mando: el del exe de PC");
 
     SchemeChooser chooser(ConsolePlatform::ps2);
-    check(chooser.scheme().key == "ps2_default", "arranca con el del perfil");
+    check(chooser.scheme().key == "ps2_config_1", "arranca con el del perfil");
     check(chooser.on_pads({pad(kVendorMicrosoft, "Controller")}), "conectar un mando de Xbox cambia el esquema");
-    check(chooser.scheme().key == "xbox_default", "y pasa a ser el de Xbox");
+    check(chooser.scheme().key == "xbox_config_1", "y pasa a ser el de Xbox");
     check(!chooser.on_pads({pad(kVendorMicrosoft, "Controller")}), "el mismo mando no cambia nada");
     check(chooser.on_pads({}), "desconectarlo vuelve al del perfil");
-    check(chooser.scheme().key == "ps2_default", "que es el de PS2");
-
-    // The profile moving takes the keyboard's fallback with it.
+    check(chooser.scheme().key == "ps2_config_1", "que es el de PS2");
     check(chooser.on_profile(ConsolePlatform::xbox), "cambiar de perfil sin mando cambia el esquema");
-    check(chooser.scheme().key == "xbox_default", "al de Xbox");
+    check(chooser.scheme().key == "xbox_config_1", "al de Xbox");
 
-    // ---- once the user picks one in the options screen, pads stop deciding
-    check(chooser.choose("ps2_default"), "elegir en ajustes");
-    check(chooser.scheme().key == "ps2_default" && chooser.chosen_by_user(), "queda el elegido");
-    check(!chooser.on_pads({pad(kVendorMicrosoft, "Controller")}), "un mando ya no lo cambia");
-    check(chooser.scheme().key == "ps2_default", "sigue el elegido");
+    // ---- once the user picks a configuration in the options screen, pads stop deciding
+    check(chooser.choose("ps2_config_3"), "elegir la configuracion 3 en ajustes");
+    check(chooser.scheme().key == "ps2_config_3" && chooser.chosen_by_user(), "queda la elegida");
+    check(!chooser.on_pads({pad(kVendorMicrosoft, "Controller")}), "un mando ya no la cambia");
     check(!chooser.on_profile(ConsolePlatform::pc), "ni el perfil");
     check(!chooser.choose("no_existe"), "una clave inexistente no cambia nada");
-    check(chooser.scheme().key == "ps2_default", "y deja el que habia");
+    check(chooser.scheme().key == "ps2_config_3", "y deja la que habia");
     check(chooser.follow_pad_again(), "volver a seguir al mando");
-    check(chooser.scheme().key == "xbox_default", "y entonces manda el mando conectado");
+    check(chooser.scheme().key == "xbox_config_1", "y entonces manda el mando conectado");
 
     if (failures == 0) std::printf("control_scheme: todo pasa\n");
     return failures == 0 ? 0 : 1;

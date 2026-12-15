@@ -1,65 +1,126 @@
-# What the Xbox executable says about its controls
+# The console versions' controls, read off the discs
 
-Recovered from the user's own disc: `default.xbe` of the Xbox image, certificate title `NFS Underground 2`, 4,038,656 bytes, image base
-`0x10000`, 14 sections, `.text` at VA `0x11000` (2,970,052 bytes of x86). The other two executables on that disc are not the game
-(`update.xbe` is the online updater, `dashupdate.xbe` the dashboard updater), and the `B3/` folder of that image is a different game entirely.
+What the PlayStation 2 and Xbox versions offer on their **Controls** screen — a configuration type, vibration, and a drawing of the pad with an
+arrow to each button — and where each piece of it was found. Everything below comes from the user's own discs; nothing was typed in from memory.
 
-Section table, as the XBE header gives it:
+## The screen
 
-| section | VA | virtual size | raw | raw size |
-| --- | --- | --- | --- | --- |
-| `.text` | `0x11000` | 2,970,052 | `0x1000` | 2,970,052 |
-| `.rdata` | `0x33f800` | 312,900 | `0x331000` | 312,884 |
-| `.data` | `0x38be60` | 935,900 | `0x37e000` | 314,536 |
+`UI_OptionsController.fng` is the same package on both consoles and on the PC (45,608 bytes unpacked on all three). It has fourteen callouts,
+`CButton_1` to `CButton_14`, seven down each side of the pad drawing. The code fills each callout with the text of the action on that button,
+for the configuration type the player has chosen.
 
-## The pad's inputs, with the game's own names for them
+On the Xbox the code is plain enough to read in full (default.xbe, analysed in Ghidra through `tools/xbe_image.py` and `tools/ghidra_xbe/`):
 
-`.data` holds a contiguous array of 19 pointers at VA `0x38ef38` (raw `0x3810d8`), each to a string in `.rdata`. This is the Xbox version's own
-list of the inputs a control can be put on, in this order:
+```c
+// 0xb6020, run when the screen refreshes
+configuration = player_settings[player].configuration_type;   // DAT_00406d2c + player * 40
+for (i = 0; i < 14; i++)                                     // CButton_1 .. CButton_14
+    text[i] = label(configuration, i, port, open_world);   // open_world is 0 in two game modes (0x8 and 0x200)
 
-| index | string | index | string |
-| ---: | --- | ---: | --- |
-| 0 | `Left Stick` | 10 | `X Button` |
-| 1 | `Right Stick` | 11 | `B Button` |
-| 2 | `Pad Left` | 12 | `X / B Button` |
-| 3 | `Pad Right` | 13 | `R / L` |
-| 4 | `Pad Up` | 14 | `Black / White` |
-| 5 | `Pad Down` | 15 | `Left Stick Push` |
-| 6 | `Pad Up / Down` | 16 | `Right Stick Push` |
-| 7 | `Pad Left / Right` | 17 | `L Trigger` |
-| 8 | `A Button` | 18 | `R Trigger` |
-| 9 | `Y Button` | | |
+// 0x1196b0
+label = table[0x3a2fa0 + configuration * 4 + callout * 0x24];   // rows of nine
+if (!open_world && label is World Map, Career Statistics, Display SMS or Enter Shop)
+    label = "Not Used";
+```
 
-Two things worth reading off that list. The Xbox build names the shoulder buttons `Black` and `White` and the triggers `L`/`R`, which is the
-original Xbox pad and not a later one. And five of the nineteen are pairs — `Pad Up / Down`, `Pad Left / Right`, `X / B Button`, `R / L`,
-`Black / White` — which is how one row of the options screen covers an action that needs two directions, such as shifting or steering.
+So the presets are a table of **fourteen callouts by nine configurations**, and what the table holds is not text but the hash of a language key.
 
-## What is still missing, and why
+## The tables
 
-The pairing of an action to one of those indices is **not recovered yet**. The array is not referenced anywhere in the image by its own address,
-so whatever reads it computes the address another way, and the pairing has to be read out of the code. The entry points for that are the three
-references to `UI_OptionsController.fng` (its string is at VA `0x34ccb4`): code at VA `0xb6112` and VA `0xce2be`, and a `.data` entry at VA
-`0x3a2618`. That is a disassembly job on x86 the port has no tooling pointed at yet; the Ghidra export in this repository covers the PC
-`SPEED2.EXE` only.
+The language files (`LANGUAGES\ENGLISH.BIN`) map those hashes back to text: chunk `0x39000`, then a count, the offset of a table of
+`(hash, string offset)` pairs and the offset of the strings. With that, `tools/console_controls.py` finds every run of 14 × 9 words that are all
+control labels. Each executable holds exactly two:
 
-Until that is done, the tables in `control_scheme.cpp` stay marked `SchemeSource::port_default`, which is the module's way of saying the mapping
-is this port's own guess and not something read off a disc.
+| | PlayStation 2 (`SLES_527.25`) | Xbox (`default.xbe`) |
+| --- | --- | --- |
+| table for the PlayStation pad drawing | file offset `0x414980` | VA `0x3a2b40` |
+| table for the Xbox pad drawing | file offset `0x414de0` | VA `0x3a2fa0` (the one the Xbox code reads) |
 
-## What the game's own data already settles
+**Both executables hold the same two tables, byte for byte.** The tool writes them to `console_controls.inc`, which the module compiles in.
 
-Two pieces of the controls do not need the executable at all:
+Columns 0–4 are configuration types 1–5. Columns 5–8 repeat types 1–4 with the left-hand callouts in another order, for a drawing this module
+does not use; which screen picks them is not known yet.
 
-- **The actions**, from the game's language files: Accelerate, Brake / Reverse, Handbrake, Nitrous, Look Back, Shift Up, Shift Down and Steer,
-  with the settings that sit beside them (Steering Assist, Shift Assist, Vibration, Rumble Feature).
-- **The action ids the engine uses internally**, already established by the touch work against the PC build (see
-  `modules/touch_hud/game_actions.hpp`): 1 Throttle, 2 Brake (reverse too; there is no separate reverse), 3 Left, 4 Right, 5 Handbrake,
-  6 Nitrous, 7 Shift Up, 8 Shift Down, 9 Look Back, 10 Camera, 12 Pause, 14 Respot, 15 Engage, 16 World Map, 17 SMS. The engine is shared, so
-  these are what an Xbox mapping table would hold on one side of each pair.
+The label texts that occur: Accelerate, Brake / Reverse, Handbrake, Nitrous, Look Back, Shift Up, Shift Down, Change Camera, Steer, World Map,
+Career Statistics, Display SMS, Enter Shop / Challenge Opponent, Not Used, "Up: Accelerate / Down: Brake / Reverse" (a stick) and "Shift Up
+(Down) / Shift Down (Up)" (a stick).
 
-So what remains is one table, between two sets of values that are both already known.
+## Which button each callout points at
 
-## The pad drawing
+The pad drawings are in `GLOBAL\DYNTEX.BIN`, pack DYNAMIC (decoded by `tools/console_tpk.py` on the `console-tpk` branch). The arrows are drawn
+into the texture, and each one was followed to its button:
 
-Every build — both discs and the PC — references a single texture for it, `Loading_controller_ps2.tga`, from `UI_OptionsController.fng`, and each
-platform's texture pack holds its own image under that name. The screen itself is byte-for-byte the same size on all three (45,608 bytes
-unpacked), so the drawing is a texture swap, not a different screen.
+| callout | PlayStation drawing | Xbox drawing (Controller S) |
+| ---: | --- | --- |
+| 1 | L2 | left trigger |
+| 2 | L1 | left stick |
+| 3 | d-pad up | d-pad up |
+| 4 | d-pad left | d-pad left |
+| 5 | d-pad down | d-pad down |
+| 6 | d-pad right | d-pad right |
+| 7 | left stick | right stick |
+| 8 | R2 | right trigger |
+| 9 | R1 | Y |
+| 10 | Triangle | B |
+| 11 | Circle | Black |
+| 12 | Cross | White |
+| 13 | Square | A |
+| 14 | right stick | X |
+
+Each table also tells which drawing it is for, by the callout no configuration changes: on the PlayStation one the right stick accelerates and
+brakes in all five; on the Xbox one White changes camera in all five.
+
+## Checked against the game running
+
+The user's captures of the PlayStation 2 game's Controls screen (an emulator, configuration types 1, 2 and 3, Spanish) match the PlayStation
+table column for column, and in on-screen order: the left-hand texts of configuration 1, top to bottom — *Bajar marcha, Nitroso, Entrar en
+tienda / Desafiar a oponente, Mapa del mundo, Estadísticas de carrera, Mostrar SMS, Girar* — are callouts 1 to 7 of column 0, and the same holds
+for the right-hand side and for the other two. Configuration types 4 and 5 are in the table but were not in the captures. The Xbox presets have
+not been seen on a running game; they rest on the code above, the table and the drawing.
+
+## The presets
+
+PlayStation 2 (L2, L1, R2, R1, Circle change between types; the rest stays):
+
+| | 1 | 2 | 3 | 4 | 5 |
+| --- | --- | --- | --- | --- | --- |
+| L2 | Shift Down | Shift Down | Nitrous | Change Camera | Not Used |
+| L1 | Nitrous | Nitrous | Shift Down | Nitrous | Shift Down |
+| R2 | Shift Up | Shift Up | Handbrake | Look Back | Not Used |
+| R1 | Handbrake | Look Back | Shift Up | Handbrake | Shift Up |
+| Triangle | Change Camera | Change Camera | Change Camera | Shift Up | Change Camera |
+| Circle | Look Back | Handbrake | Look Back | Shift Down | Look Back |
+| Cross | Accelerate | Accelerate | Accelerate | Accelerate | Handbrake |
+| Square | Brake / Reverse | Brake / Reverse | Brake / Reverse | Brake / Reverse | Nitrous |
+| right stick | up accelerates, down brakes | | | | |
+| left stick | Steer | | | | |
+| d-pad | up Enter Shop / Challenge, left World Map, down Career Statistics, right Display SMS | | | | |
+
+Xbox:
+
+| | 1 | 2 | 3 | 4 | 5 |
+| --- | --- | --- | --- | --- | --- |
+| left trigger | Brake / Reverse | Shift Down | Brake / Reverse | Nitrous | Brake / Reverse |
+| right trigger | Accelerate | Shift Up | Accelerate | Handbrake | Accelerate |
+| Y | Shift Down | Nitrous | Shift Up | Shift Down | Handbrake |
+| B | Nitrous | Handbrake | Handbrake | Shift Up | Look Back |
+| Black | Look Back | Look Back | Look Back | Look Back | Nitrous |
+| White | Change Camera | Change Camera | Change Camera | Change Camera | Change Camera |
+| A | Handbrake | Accelerate | Nitrous | Accelerate | Shift Down |
+| X | Shift Up | Brake / Reverse | Shift Down | Brake / Reverse | Shift Up |
+| right stick | Not Used | Not Used | shifts (up / down) | up accelerates, down brakes | Not Used |
+| left stick | Steer | | | | |
+| d-pad | as on the PlayStation | | | | |
+
+## What is the port's, not the disc's
+
+Pause and the menu buttons are not in the tables, because the screen does not draw them. The module puts pause on Start, accept on Cross / A
+and back on Triangle / B; those three are the port's own choice and are not claimed to be the consoles'.
+
+## Dead ends, kept so nobody walks them again
+
+- `.data` VA `0x38ef38` of default.xbe holds nineteen English button names ("A Button", "Pad Up / Down", "Black / White", ...). They belong to
+  the developers' camera tool (their neighbours are camera-script fields: `EYE_SPACE`, `START_FOCAL_DIST`, `SCRUBBER`), nothing references the
+  array, and the screen the player sees uses language hashes instead.
+- Scanning the data for small action ids (the engine's own, 1 Throttle … 17 SMS) finds only decompression tables and the engine-sound table:
+  the console presets store label hashes, not action ids.
