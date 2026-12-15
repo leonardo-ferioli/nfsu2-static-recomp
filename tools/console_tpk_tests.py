@@ -8,6 +8,7 @@
   * DXT1, DXT3 and DXT5 blocks whose pixels are worked out by hand.
   * A whole PS2 pack with its tables, and a streamed Xbox pack whose texture is packed with JDLZ (all literals).
   * A HUFF stream written bit by bit: literals, a run, an escaped literal and the end code, plain and delta.
+  * File names when several textures share a name cut at 23 characters.
 
     python tools/console_tpk_tests.py
 """
@@ -21,7 +22,7 @@ import sys
 sys.path.insert(0, __file__.rsplit("tools", 1)[0] + "tools")
 
 import ea_huff  # noqa: E402
-from console_tpk import (PACK, TpkError, csm1, decode_dxt, decode_ps2, decode_xbox, morton_order,  # noqa: E402
+from console_tpk import (PACK, Texture, TpkError, csm1, file_names, decode_dxt, decode_ps2, decode_xbox, morton_order,  # noqa: E402
                          name_hash, ps2_alpha, read_pack)
 
 FAILURES: list[str] = []
@@ -369,8 +370,23 @@ def test_huff() -> None:
         pass
 
 
+def test_file_names() -> None:
+    # Three textures share a cut name; the middle one is the one whose hash is the name's own.
+    exact = name_hash("SYNTH_PAD")
+    textures = [Texture("P", "SYNTH_PAD", 0x11111111), Texture("P", "SYNTH_PAD", exact),
+                Texture("P", "SYNTH_PAD", 0x22222222), Texture("P", "OTHER", 0x33333333)]
+    check("nombre exacto sin sufijo", [n for _, n in file_names(textures, {})],
+          ["SYNTH_PAD_11111111", "SYNTH_PAD", "SYNTH_PAD_22222222", "OTHER"])
+    textures[1] = Texture("P", "SYNTH_PAD", 0x44444444)
+    check("sin nombre exacto, el primero sin sufijo", [n for _, n in file_names(textures, {})][:3],
+          ["SYNTH_PAD", "SYNTH_PAD_44444444", "SYNTH_PAD_22222222"])
+    check("nombre completo del diccionario", file_names([Texture("P", "CUT", 5)], {5: "Full_name"}),
+          [("Full_name", "Full_name")])
+
+
 def main() -> int:
     check("hash del juego", name_hash("LANG_SPANISH"), 0x0016E856)
+    test_file_names()
     test_ps2()
     test_xbox()
     test_dxt()

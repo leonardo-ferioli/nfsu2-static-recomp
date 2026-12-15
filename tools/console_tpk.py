@@ -512,6 +512,28 @@ def safe(text: str) -> str:
     return re.sub(r"[^\w.\-]", "_", text) or "_"
 
 
+def file_names(textures: list[Texture], names: dict[int, str]) -> list[tuple[str, str]]:
+    """(full name, file name) for each texture of a pack.
+
+    Names cut at 23 characters repeat (LOADING_CONTROLLER_XBOX and its seven localized variants). The plain file name
+    goes to the texture whose hash is that of the name itself, which is the one the game asks for by that name; the
+    others, or all but the first when none matches, get their hash appended."""
+    full = [names.get(t.hash, t.tpk_name or f"{t.hash:08X}") for t in textures]
+    groups: dict[str, list[int]] = {}
+    for index, name in enumerate(full):
+        groups.setdefault(safe(name).upper(), []).append(index)
+    out = [(name, safe(name)) for name in full]
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        exact = [i for i in members if textures[i].hash == name_hash(full[i].upper())]
+        keep = exact[0] if exact else members[0]
+        for i in members:
+            if i != keep:
+                out[i] = (full[i], f"{safe(full[i])}_{textures[i].hash:08X}")
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Decodifica a PNG las texturas de los packs TPK.")
     parser.add_argument("inputs", nargs="+", help="bundles (.BIN/.BUN/.LZC) o carpetas que los contienen")
@@ -560,13 +582,7 @@ def main(argv: list[str] | None = None) -> int:
             except TpkError as exc:
                 print(f"{path}: pack {name} ilegible: {exc}")
                 continue
-            used: set[str] = set()
-            for tex in textures:
-                full = names.get(tex.hash, tex.tpk_name or f"{tex.hash:08X}")
-                file_name = safe(full)
-                if file_name.upper() in used:
-                    file_name = f"{file_name}_{tex.hash:08X}"
-                used.add(file_name.upper())
+            for tex, (full, file_name) in zip(textures, file_names(textures, names)):
                 png = ""
                 if tex.rgba is not None:
                     os.makedirs(os.path.join(args.out, folder), exist_ok=True)
