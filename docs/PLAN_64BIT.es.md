@@ -74,7 +74,9 @@ código. (Un paquete lleva solo el código máquina de su sistema; lo común es 
 5. CI: el repositorio es público, Actions no tiene límite: los builds de Linux, Android e iOS van por CI.
 6. Android: cuando haya un paquete exportado, el usuario da acceso por `adb` para instalarlo.
 
-Pendiente: el x87 por defecto en arm64 (`double` recomendado), y la cuenta de Apple para iOS.
+Pendiente: la cuenta de Apple para iOS.
+
+Decidido (2026-12-15): el x87 en arm64 es `double` por defecto en todas las salidas aarch64; `soft80` queda como referencia o validación; x86 usa `host`.
 
 ## 7. Riesgos
 
