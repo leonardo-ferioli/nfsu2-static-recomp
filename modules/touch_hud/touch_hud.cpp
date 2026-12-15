@@ -67,16 +67,16 @@ private:
 // their own (TouchHud listens to the platform's input directly). In menus and pause the mouse goes through: a touch is a click there.
 class MouseMuteInput final : public platform::Input {
 public:
-    MouseMuteInput(platform::Input& base, const std::atomic<bool>& muted) : base_(base), muted_(muted) {}
+    MouseMuteInput(platform::Input& base, const std::atomic<bool>& controls_shown) : base_(base), shown_(controls_shown) {}
     void pump() override { base_.pump(); }
     const uint8_t* key_state() override { return base_.key_state(); }
     uint32_t mouse_state(float* x, float* y) override {
         const uint32_t buttons = base_.mouse_state(x, y);
-        return muted_.load() ? 0u : buttons;
+        return muted() ? 0u : buttons;
     }
     uint32_t mouse_relative(float* dx, float* dy) override {
         const uint32_t buttons = base_.mouse_relative(dx, dy);   // consumed either way
-        if (!muted_.load()) return buttons;
+        if (!muted()) return buttons;
         if (dx) *dx = 0;
         if (dy) *dy = 0;
         return 0;
@@ -89,15 +89,18 @@ public:
         return base_.add_listener([this, listener = std::move(listener)](const platform::InputEvent& e) {
             using platform::InputEventKind;
             const bool mouse = e.kind == InputEventKind::mouse_button || e.kind == InputEventKind::mouse_motion || e.kind == InputEventKind::mouse_wheel;
-            if (mouse && muted_.load()) return;
+            if (mouse && muted()) return;
             listener(e);
         });
     }
     void remove_listener(uint32_t id) override { base_.remove_listener(id); }
 
 private:
+    // Muted with the controls on screen, and with the touch HUD in any race moment that is not the pause (the game's HUD may be hidden, the
+    // intro may be on: a touch must still not turn the camera).
+    bool muted() const { return shown_.load() || (hud::current_hud_mode() == hud::HudMode::touch && nfsu2raw::mods::fe_in_race()); }
     platform::Input& base_;
-    const std::atomic<bool>& muted_;
+    const std::atomic<bool>& shown_;
 };
 
 std::string read_file(const fs::path& file) {
