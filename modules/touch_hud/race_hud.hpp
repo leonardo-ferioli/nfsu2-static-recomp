@@ -42,4 +42,8 @@ std::vector<LoadedPackage> loaded_packages(const GuestReader& read);
 // The name of a package (at most `max` characters), empty when it cannot be read or does not carry the package tag.
 std::string package_name(const GuestReader& read, uint32_t package);
 
+// The touch layout file of a race type in the touch assets folder. Two modes (the user's choice): touch_layout_drag.ini in drag races,
+// touch_layout.ini in everything else (single race, drift, short track, free roam). Drag without its own file uses touch_layout.ini.
+std::string touch_layout_file_name(RaceHud hud);
+
 }  // namespace nfsu2::touchhud

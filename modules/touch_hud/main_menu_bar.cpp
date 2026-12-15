@@ -1,117 +1,159 @@
 #include "main_menu_bar.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
-#include <string>
 
 namespace nfsu2::touchhud {
 
 namespace {
-bool is_main_menu(const std::string& name) {
-    if (name.size() != 11) return false;
-    for (size_t i = 0; i < name.size(); ++i) {
-        char c = name[i];
-        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
-        if (c != "ui_main.fng"[i]) return false;
-    }
-    return true;
+std::optional<float> read_float(const GuestReader& read, uint32_t address) {
+    const auto bits = read.u32(address);
+    if (!bits) return std::nullopt;
+    float f;
+    std::memcpy(&f, &*bits, 4);
+    return f;
 }
 
-std::optional<uint32_t> main_menu_screen(const GuestReader& read) {
-    const auto head = read.u32(kFEngPackageManager + 4);
-    if (!head || *head == 0) return std::nullopt;
-    auto link = read.u32(*head);
-    for (int count = 0; link && *link != 0 && *link != *head && count < kFEngMaxPackages; ++count) {
-        const uint32_t node = *link - 4;
-        const auto package = read.u32(node + kFEngNodePackageOffset);
-        if (package && *package != 0 && is_main_menu(package_name(read, *package))) {
-            const auto screen = read.u32(node + kFEngNodeScreenOffset);
-            if (screen && *screen != 0) return *screen;
-            return std::nullopt;
-        }
-        link = read.u32(*link);
+std::string read_name(const GuestReader& read, uint32_t address) {
+    std::string out;
+    for (uint32_t i = 0; i < 64; ++i) {
+        const auto c = read.u8(address + i);
+        if (!c || *c == 0) break;
+        if (*c < 0x20 || *c > 0x7e) return {};
+        out.push_back(char(*c));
     }
-    return std::nullopt;
-}
-}  // namespace
-
-MainMenuBar main_menu_bar(const GuestReader& read) {
-    MainMenuBar out;
-    const auto screen = main_menu_screen(read);
-    if (!screen) return out;
-    const uint32_t end = *screen + kScreenRegionsOffset;
-    auto link = read.u32(end);
-    bool arrows = false;
-    for (int count = 0; link && *link != 0 && *link != end && count < kMaxRegions; ++count) {
-        const uint32_t region = *link - kRegionNextOffset;
-        const auto lit = read.u8(region + kRegionLitOffset);
-        const auto enabled = read.u8(region + kRegionEnabledOffset);
-        const auto flags = read.u32(region + kRegionFlagsOffset);
-        if (!lit || !enabled || !flags) return {};          // not readable: not the list this expects
-        if (*enabled && (*flags & 3)) arrows = true;
-        if (*lit) out.lit = true;
-        link = read.u32(region + kRegionNextOffset);
-    }
-    if (!link || (*link != end && *link != 0)) return {};   // a broken or endless list
-    out.loaded = arrows;
     return out;
 }
 
-int main_menu_bar_step(const GuestReader& read) {
-    const MainMenuBar bar = main_menu_bar(read);
-    if (!bar.loaded || bar.lit) return 0;
-    const auto x = read.u32(kMouseX);
-    const auto middle_bits = read.u32(kInterfaceMiddleX);
-    if (!x || !middle_bits) return 0;
-    float middle;
-    std::memcpy(&middle, &*middle_bits, 4);
-    const float from_middle = float(int32_t(*x)) - middle;
-    if (from_middle > kSelectedHalfWidth) return 1;
-    if (from_middle < -kSelectedHalfWidth) return -1;
-    return 0;
+// The pointer in the units of the FE rectangles (the game's hit test 0x52d020).
+std::optional<std::pair<float, float>> pointer(const GuestReader& read) {
+    const auto x = read.u32(kMouseX), y = read.u32(kMouseY);
+    const auto mx = read_float(read, kInterfaceMiddleX), my = read_float(read, kInterfaceMiddleY);
+    if (!x || !y || !mx || !my) return std::nullopt;
+    return std::make_pair(float(int32_t(*x)) - *mx, float(int32_t(*y)) - *my);
 }
 
-std::string describe_main_menu_bar(const GuestReader& read) {
-    char buf[160];
-    std::string out = "screens:";
-    const auto head = read.u32(kFEngPackageManager + 4);
-    if (head && *head) {
-        auto link = read.u32(*head);
-        for (int count = 0; link && *link != 0 && *link != *head && count < kFEngMaxPackages; ++count) {
-            const uint32_t node = *link - 4;
-            link = read.u32(*link);
-            const auto package = read.u32(node + kFEngNodePackageOffset);
-            const auto screen = read.u32(node + kFEngNodeScreenOffset);
-            if (!screen || *screen == 0) continue;
-            const auto vtable = read.u32(*screen);
-            const auto handler = vtable ? read.u32(*vtable + 4) : std::nullopt;
-            const auto lit_object = read.u32(*screen + 0x54);
-            std::snprintf(buf, sizeof buf, " | %s screen %08x vtable %08x [+4] %08x, +0x54 %08x, regions:",
-                          package && *package ? package_name(read, *package).c_str() : "?", *screen, vtable ? *vtable : 0u, handler ? *handler : 0u,
-                          lit_object ? *lit_object : 0u);
-            out += buf;
-            const uint32_t end = *screen + kScreenRegionsOffset;
-            auto r = read.u32(end);
-            int n = 0;
-            for (; r && *r != 0 && *r != end && n < 12; ++n) {
-                const uint32_t region = *r - kRegionNextOffset;
-                const auto lit = read.u8(region + kRegionLitOffset);
-                const auto enabled = read.u8(region + kRegionEnabledOffset);
-                const auto flags = read.u32(region + kRegionFlagsOffset);
-                std::snprintf(buf, sizeof buf, " [lit %d on %d flags %x]", lit ? int(*lit) : -1, enabled ? int(*enabled) : -1, flags ? *flags : 0xffffffffu);
-                out += buf;
-                r = read.u32(region + kRegionNextOffset);
+bool inside(const Rect& r, float x, float y) { return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1; }
+}  // namespace
+
+std::optional<Rect> fe_object_rect(const GuestReader& read, uint32_t object, int depth) {
+    if (object == 0 || depth > 4) return std::nullopt;
+    const auto type = read.u32(object + kObjectType);
+    const auto data = read.u32(object + kObjectData);
+    if (!type || !data || *data == 0) return std::nullopt;
+    if (*type == 1 || *type == 7 || *type == 9) {
+        const auto x = read_float(read, *data + kDataX), y = read_float(read, *data + kDataY);
+        const auto w = read_float(read, *data + kDataW), h = read_float(read, *data + kDataH);
+        if (!x || !y || !w || !h) return std::nullopt;
+        return Rect{*x - *w * 0.5f, *y - *h * 0.5f, *x + *w * 0.5f, *y + *h * 0.5f};
+    }
+    if (*type == 5) {   // a group: its children's union, moved by the group's position
+        std::optional<Rect> all;
+        auto child = read.u32(object + kObjectChildren);
+        for (int count = 0; child && *child != 0 && count < 64; ++count) {
+            if (const auto r = fe_object_rect(read, *child, depth + 1)) {
+                if (!all) all = *r;
+                else all = Rect{std::min(all->x0, r->x0), std::min(all->y0, r->y0), std::max(all->x1, r->x1), std::max(all->y1, r->y1)};
             }
-            out += !r ? " (unreadable)" : *r == end ? " (end)" : " (...)";
+            child = read.u32(*child + kObjectNext);
+        }
+        const auto x = read_float(read, *data + kDataX), y = read_float(read, *data + kDataY);
+        if (!all || !x || !y) return std::nullopt;
+        return Rect{all->x0 + *x, all->y0 + *y, all->x1 + *x, all->y1 + *y};
+    }
+    return std::nullopt;
+}
+
+std::vector<IconBar> icon_bars(const GuestReader& read) {
+    std::vector<IconBar> out;
+    const auto head = read.u32(kFEngPackageManager + 4);
+    if (!head || *head == 0) return out;
+    auto link = read.u32(*head);
+    for (int count = 0; link && *link != 0 && *link != *head && count < kFEngMaxPackages; ++count) {
+        const uint32_t node = *link - 4;
+        link = read.u32(*link);
+        const auto screen = read.u32(node + kFEngNodeScreenOffset);
+        if (!screen || *screen == 0) continue;
+        const auto list = read.u32(*screen + kScreenList);
+        if (!list || *list != kOptionListVtable) continue;
+        IconBar bar;
+        bar.screen = *screen;
+        bar.vtable = read.u32(*screen).value_or(0);
+        if (const auto name = read.u32(*screen + kScreenName); name && *name) bar.name = read_name(read, *name);
+        bar.wraps = read.u8(*screen + kScreenWraps).value_or(0) != 0;
+        bar.vertical = read.u8(*screen + kScreenVertical).value_or(1) != 0;
+        bar.input_on = read.u8(*screen + kScreenInputOn).value_or(0) != 0;
+        bar.counter = read.u32(*screen + kScreenCounter).value_or(0);
+        bar.selected_item = read.u32(*screen + kScreenSelected).value_or(0);
+        bar.selected_index = read.u32(*screen + kScreenIndex).value_or(0);
+        const uint32_t end = *screen + kScreenListHead;
+        auto n = read.u32(end);
+        bool ended = false;
+        for (int i = 0; n && i < kMaxItems; ++i) {
+            if (*n == end) { ended = true; break; }
+            if (*n == 0) break;
+            BarIcon icon;
+            icon.item = *n - 4;
+            icon.id = read.u32(icon.item + kItemId).value_or(0);
+            icon.object = read.u32(icon.item + kItemObject).value_or(0);
+            icon.type = icon.object ? read.u32(icon.object + kObjectType).value_or(0) : 0;
+            icon.disabled = read.u8(icon.item + kItemDisabled).value_or(1) != 0;
+            icon.rect = fe_object_rect(read, icon.object);
+            if (icon.item == bar.selected_item) bar.selected = int(bar.icons.size());
+            bar.icons.push_back(icon);
+            n = read.u32(*n);                // [node] = the next node, [node + 4] = the previous one (0x51f820, 0x543ce5)
+        }
+        if (!ended) bar.icons.clear();   // a broken list: not used
+        out.push_back(std::move(bar));
+    }
+    return out;
+}
+
+BarStep icon_bar_step(const GuestReader& read) {
+    const auto p = pointer(read);
+    if (!p) return {};
+    const std::vector<IconBar> bars = icon_bars(read);
+    for (auto bar = bars.rbegin(); bar != bars.rend(); ++bar) {
+        if (bar->icons.size() < 2 || bar->selected < 0) continue;
+        int hit = -1;
+        for (size_t i = 0; i < bar->icons.size() && hit < 0; ++i)
+            if (bar->icons[i].rect && inside(*bar->icons[i].rect, p->first, p->second)) hit = int(i);
+        if (hit < 0) continue;
+        if (!bar->input_on || hit == bar->selected || bar->icons[size_t(hit)].disabled) return {};
+        // The game's cursor moves one item at a time and skips the disabled ones: count the enabled items passed on the way.
+        int steps = 0;
+        const int dir = hit > bar->selected ? 1 : -1;
+        for (int i = bar->selected + dir; i != hit + dir; i += dir)
+            if (!bar->icons[size_t(i)].disabled) ++steps;
+        return {dir * steps, bar->vertical};
+    }
+    return {};
+}
+
+std::string describe_icon_bars(const GuestReader& read) {
+    char buf[200];
+    std::string out = "icon bars:";
+    const std::vector<IconBar> bars = icon_bars(read);
+    if (bars.empty()) out += " none";
+    for (const IconBar& b : bars) {
+        std::snprintf(buf, sizeof buf, " | %s screen %08x vtable %08x vertical %d wraps %d input %d counter %u selected %08x (#%d, index %u), items:",
+                      b.name.empty() ? "?" : b.name.c_str(), b.screen, b.vtable, b.vertical, b.wraps, b.input_on, b.counter, b.selected_item,
+                      b.selected, b.selected_index);
+        out += buf;
+        for (const BarIcon& i : b.icons) {
+            if (i.rect)
+                std::snprintf(buf, sizeof buf, " [id %08x type %u%s %.0f,%.0f..%.0f,%.0f]", i.id, i.type, i.disabled ? " off" : "", i.rect->x0, i.rect->y0,
+                              i.rect->x1, i.rect->y1);
+            else
+                std::snprintf(buf, sizeof buf, " [id %08x type %u%s no rect]", i.id, i.type, i.disabled ? " off" : "");
+            out += buf;
         }
     }
-    const auto x = read.u32(kMouseX);
-    const auto y = read.u32(kMouseX + 4);
-    const auto middle_bits = read.u32(kInterfaceMiddleX);
-    float middle = 0;
-    if (middle_bits) std::memcpy(&middle, &*middle_bits, 4);
-    std::snprintf(buf, sizeof buf, "; pointer %d,%d, middle %.1f", x ? int32_t(*x) : -1, y ? int32_t(*y) : -1, middle);
-    out += buf;
+    if (const auto p = pointer(read)) {
+        std::snprintf(buf, sizeof buf, "; pointer from the middle %.0f,%.0f", p->first, p->second);
+        out += buf;
+    }
     return out;
 }
 

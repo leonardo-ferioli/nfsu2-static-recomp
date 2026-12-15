@@ -35,6 +35,14 @@ int main() {
     check(near(r.x0, 18) && near(r.y0, 27), "16:9: a top-left button keeps its corner");
     r = place_touch_element(right_bottom, 1200, 1200);   // taller, scale 1 by width
     check(near(r.y1, 1200 - 100) && near(r.x0, 1000), "taller screen: stays at the bottom");
+    const TouchElement middle_top{"pause", "", 568, 24, 64, 64, 0};   // centred across
+    r = place_touch_element(middle_top, 1280, 720);
+    check(near(0.5f * (r.x0 + r.x1), 640) && near(r.y0, 24 * 0.9f) && near(r.x1 - r.x0, 64 * 0.9f), "16:9: a centred button stays in the middle");
+    r = place_touch_element(middle_top, 2400, 1080);
+    check(near(0.5f * (r.x0 + r.x1), 1200), "20:9: a centred button stays in the middle");
+    const TouchElement almost{"z", "", 570, 24, 64, 64, 0};          // two units right of the middle: anchored to the right edge as before
+    r = place_touch_element(almost, 1280, 720);
+    check(near(r.x1, 1280 - (1200 - 634) * 0.9f), "off the middle: the nearer edge as before");
 
     // ---- the movement controls
     const auto els = movement_touch_elements();

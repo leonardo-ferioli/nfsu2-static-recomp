@@ -232,6 +232,31 @@ struct TouchHud::Impl {
         pulse_actions = uint64_t(1) << action;
         pulse_until_ns = now_ns() + 90'000'000;     // a few of the game's polls
     }
+    // Steps of an icon bar, one at a time: the action held for a few polls, then let go a few polls, as a key would be pressed again.
+    uint8_t step_action = 0;
+    int steps_left = 0;
+    bool step_down = false;
+    int64_t step_until_ns = 0;
+    void queue_steps(int steps, bool vertical) {
+        step_action = vertical ? (steps < 0 ? 27 : 28) : (steps < 0 ? 29 : 30);
+        steps_left = steps < 0 ? -steps : steps;
+        step_down = false;
+        step_until_ns = 0;
+    }
+    uint64_t stepping() {   // the step action's bit while it is held
+        if (steps_left <= 0) return 0;
+        const int64_t now = now_ns();
+        if (now < step_until_ns) return step_down ? uint64_t(1) << step_action : 0;
+        if (!step_down) {
+            step_down = true;
+            step_until_ns = now + 80'000'000;
+            return uint64_t(1) << step_action;
+        }
+        step_down = false;
+        step_until_ns = now + 70'000'000;
+        --steps_left;
+        return 0;
+    }
     // NFSU2_TOUCH_TRACE: after a tap, what the game's mouse object (0x8763d0) read: x, y (its 640 x 480 screen), left held, left pressed.
     int tap_trace_polls = 0;
     void trace_game_mouse() {
@@ -251,11 +276,12 @@ struct TouchHud::Impl {
         if (!game_mouse) return;
         switch (click.poll(now_ns())) {
         case TapClick::Step::press:
-            // The main menu's bar: a finger on an icon beside the selected one (the game lit nothing under it) is a step toward it.
-            if (trace) say("touch tap: " + describe_main_menu_bar(live_guest_reader()));
-            if (const int step = main_menu_bar_step(live_guest_reader()); step != 0) {
-                pulse(step < 0 ? 29 : 30);
-                if (trace) say(std::string("touch tap: the main menu's bar, one step ") + (step < 0 ? "left" : "right"));
+            // The game's icon bars (main menu, pause; main_menu_bar.hpp): a finger on an icon other than the selected one moves the bar to it,
+            // that many steps of the game's own menu actions (its bar ignores a click there).
+            if (trace) say("touch tap: " + describe_icon_bars(live_guest_reader()));
+            if (const BarStep bar = icon_bar_step(live_guest_reader()); bar.steps != 0) {
+                queue_steps(bar.steps, bar.vertical);
+                if (trace) say("touch tap: the icon bar, " + std::to_string(bar.steps) + " step(s)" + (bar.vertical ? " (vertical)" : ""));
                 break;
             }
             game_mouse->button(true, now_ns());
@@ -275,6 +301,7 @@ struct TouchHud::Impl {
         uint64_t held = hud::current_hud_mode() == hud::HudMode::touch ? held_actions_now.load() : 0;
         if (pulse_actions.load() && now_ns() < pulse_until_ns.load()) held |= pulse_actions.load();
         else pulse_actions = 0;
+        held |= stepping();
         if (held == 0 && game_actions.applied() == 0) return;
         const bool ok = game_actions.apply(live_guest_memory(), held);
         if (ok && !actions_reported) {
@@ -311,6 +338,9 @@ struct TouchHud::Impl {
     TouchControls controls;
     float screen_w = 0, screen_h = 0;
     std::atomic<bool> controls_shown{false};
+    // Drag: its needle panel (cea0) came with the race; the controls stay until the race is left or paused (the needle, once it moves, is
+    // drawn under other keys).
+    std::atomic<bool> drag_hud_seen{false};
     PadSink pad_sink;
     PadOutput last_output;
 
@@ -455,18 +485,34 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
     } else {
         m.say("touch HUD: built-in layout (no " + layout_file.string() + ")");
     }
-    m.overlay = std::make_unique<hud::TouchOverlay>(assets, elements, [] {
-        if (hud::current_hud_mode() != hud::HudMode::touch || !nfsu2raw::mods::fe_in_race()) return false;
+    m.overlay = std::make_unique<hud::TouchOverlay>(assets, elements, [&m] {
+        if (hud::current_hud_mode() != hud::HudMode::touch || !nfsu2raw::mods::fe_in_race()) {
+            m.drag_hud_seen = false;                       // paused, or out of the race: a restarted race waits for its needle again
+            return false;
+        }
 #ifndef __ANDROID__
         if (hudlab::hud_lab_scene_busy()) return false;   // the lab's "scene" frames show the game alone
         // The race intro, the talking before a race: the game hides its own HUD, and the player cannot drive yet. While the lab runs it sees
         // the game's HUD pieces, so the controls show only with them. (Without the lab nothing tells; the controls show with the race.)
+        // Two modes (the user's choice): drag waits for its needle panel cea0 (it comes with the race, after the intro); everything else is
+        // the general mode and waits for the speedometer (the lab's check).
         bool known = false;
-        if (const bool drawn = hudlab::hud_lab_game_hud_drawn(known); known && !drawn) return false;
+        const RaceHud race = active_race_hud(live_guest_reader());
+        if (race != RaceHud::drag) m.drag_hud_seen = false;
+        else if (hudlab::hud_lab_key_drawn(0xcea0, known)) m.drag_hud_seen = true;
+        const bool drawn = race == RaceHud::drag ? m.drag_hud_seen.load()   // `known` set just above
+                                                 : hudlab::hud_lab_game_hud_drawn(known);
+        if (known && !drawn) return false;
 #endif
         return true;
     }, m.say);
     m.overlay->watch_layout(layout_file);   // edits to touch_layout.ini and to the art show at once
+    // Two modes: touch_layout_drag.ini in drag races (when the file exists), touch_layout.ini in everything else (race_hud.hpp).
+    m.overlay->set_layout_chooser([assets, layout_file] {
+        const fs::path own = assets / touch_layout_file_name(active_race_hud(live_guest_reader()));
+        std::error_code ec;
+        return fs::exists(own, ec) ? own : layout_file;
+    });
     if (touch_trace_requested()) {
         m.trace = std::make_unique<GameTrace>(m.say);
         m.say("touch HUD: NFSU2_TOUCH_TRACE on: the game's state goes to this log when it changes");

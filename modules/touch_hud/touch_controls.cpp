@@ -17,6 +17,8 @@ const char* name(Control c) {
         case Control::pause: return "pause";
         case Control::phone: return "phone";
         case Control::map: return "map";
+        case Control::shift_up: return "shift_up";
+        case Control::shift_down: return "shift_down";
         default: return "none";
     }
 }
@@ -31,6 +33,8 @@ Control control_of(const std::string& id) {
     if (id == "pause") return Control::pause;
     if (id == "phone") return Control::phone;
     if (id == "map") return Control::map;
+    if (id == "shift_up") return Control::shift_up;
+    if (id == "shift_down") return Control::shift_down;
     return Control::none;
 }
 
@@ -62,18 +66,23 @@ Control TouchControls::hit(float x, float y) const {
 
 static bool steering(Control c) { return c == Control::steer_left || c == Control::steer_right; }
 static bool pedal(Control c) { return c == Control::gas || c == Control::nitro || c == Control::brake || c == Control::handbrake; }
+static bool gear(Control c) { return c == Control::shift_up || c == Control::shift_down; }
+static bool left_hand(Control c) { return steering(c) || gear(c); }   // the steering and the gears: one finger slides between them
+
+// The gears are taken a little outside their picture too (when a finger goes down, and sliding): a larger reach than the others.
+static constexpr float kGearReach = 0.8f;   // of its smaller side: in the user's drag layout (40 wide) about 32 units around it
 
 // A sliding finger takes a control of its group as soon as it comes near: within kSlideReach of the control's smaller side around it. Of the
 // controls in reach, the nearest (distance to the rectangle, 0 inside; the centre decides between overlapping ones).
 static constexpr float kSlideReach = 0.5f;
 
-Control TouchControls::nearby(float x, float y, bool (*group)(Control)) const {
+Control TouchControls::nearby(float x, float y, bool (*group)(Control), float reach_of_side) const {
     Control best = Control::none;
     float best_d = std::numeric_limits<float>::max(), best_c = best_d;
     for (const Area& a : areas_) {
         if (!group(a.control)) continue;
         const hud::ScreenRect& r = a.rect;
-        const float reach = kSlideReach * std::min(r.x1 - r.x0, r.y1 - r.y0);
+        const float reach = (gear(a.control) ? std::max(reach_of_side, kGearReach) : reach_of_side) * std::min(r.x1 - r.x0, r.y1 - r.y0);
         const float dx = std::max({r.x0 - x, 0.0f, x - r.x1}), dy = std::max({r.y0 - y, 0.0f, y - r.y1});
         const float d = std::sqrt(dx * dx + dy * dy);
         if (d > reach) continue;
@@ -86,7 +95,8 @@ Control TouchControls::nearby(float x, float y, bool (*group)(Control)) const {
 
 bool TouchControls::finger_down(uint32_t finger, float x, float y) {
     if (fingers_.count(finger)) finger_up(finger);        // a down for a finger already held: start it again
-    const Control c = hit(x, y);
+    Control c = hit(x, y);
+    if (c == Control::none) c = nearby(x, y, gear, kGearReach);   // just off a gear button still presses it
     if (c == Control::none) return false;                 // not on a control: the finger is ignored until it lifts
     fingers_[finger] = Finger{c, x, y};
     if (c != Control::phone) hold(c, +1);                 // the phone counts once it is slid
@@ -112,12 +122,13 @@ bool TouchControls::finger_motion(uint32_t finger, float x, float y) {
         hold(under, +1);
         return true;
     }
-    if (!steering(now)) return false;                     // a button stays held where the finger went down
-    const Control under = nearby(x, y, steering);
-    const Control next = steering(under) ? under : Control::none;
+    if (!left_hand(now)) return false;                    // a button stays held where the finger went down
+    // The steering and the gears: the finger takes whichever it slides near (the gears with their larger reach), and lets go away from them.
+    const Control under = nearby(x, y, left_hand, kSlideReach);
+    const Control next = left_hand(under) ? under : Control::none;
     if (next == now) return false;
     hold(now, -1);
-    if (next == Control::none) { fingers_.erase(it); return true; }   // slid off the steering: lets go
+    if (next == Control::none) { fingers_.erase(it); return true; }   // slid off the steering and the gears: lets go
     it->second.control = next;
     hold(next, +1);
     return true;
@@ -149,6 +160,8 @@ PadOutput TouchControls::output() const {
     o.nitro = pressed(Control::nitro);
     o.pause = pressed(Control::pause);
     o.map = pressed(Control::map);
+    o.shift_up = pressed(Control::shift_up);
+    o.shift_down = pressed(Control::shift_down);
     for (const auto& [id, f] : fingers_)
         if (f.control == Control::phone) o.phone |= f.slid;
     return o;

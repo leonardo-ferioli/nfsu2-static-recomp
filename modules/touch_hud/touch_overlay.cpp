@@ -178,8 +178,9 @@ struct TouchOverlay::Impl {
     bool images_read = false;
     d9::Device* device = nullptr;        // the device the textures belong to
 
-    // Live editing (watch_layout).
+    // Live editing (watch_layout), and the file of the race type (set_layout_chooser).
     fs::path layout_file;
+    std::function<fs::path()> chooser;
     fs::file_time_type layout_stamp{};
     std::vector<fs::file_time_type> image_stamps;   // one per element, when its image was read
     uint32_t frames_since_check = 0;
@@ -215,6 +216,13 @@ struct TouchOverlay::Impl {
     void check_for_edits(d9::Device& d) {
         if (layout_file.empty() || ++frames_since_check < 30) return;
         frames_since_check = 0;
+        if (chooser) {
+            if (fs::path wanted = chooser(); !wanted.empty() && wanted != layout_file) {
+                if (log) log("touch HUD: the layout for this race: " + wanted.string());
+                layout_file = std::move(wanted);
+                layout_stamp = {};             // read now
+            }
+        }
         bool reload_images = false;
         const auto now = stamp_of(layout_file);
         if (now != layout_stamp) {
@@ -311,6 +319,7 @@ struct TouchOverlay::Impl {
         const bool now_shown = visible && visible() && width != 0 && height != 0;
         if (now_shown != was_shown) {
             was_shown = now_shown;
+            if (now_shown) frames_since_check = 29;   // the race's own layout file at once (set_layout_chooser), not half a second later
             if (shown) shown(now_shown);
         }
         if (!now_shown) return;
@@ -369,6 +378,8 @@ void TouchOverlay::set_touch_side(Pressed pressed, LayoutSeen layout_seen, Shown
     impl_->layout_seen = std::move(layout_seen);
     impl_->shown = std::move(shown);
 }
+
+void TouchOverlay::set_layout_chooser(LayoutChooser chooser) { impl_->chooser = std::move(chooser); }
 
 void TouchOverlay::watch_layout(std::filesystem::path layout_file) {
     impl_->layout_stamp = Impl::stamp_of(layout_file);

@@ -61,6 +61,11 @@ void build_list(FakeMemory& m, const std::vector<std::string>& packages) {
 int main() {
     // ---- names
     check(race_hud_from_package("HUD_SingleRace.fng") == RaceHud::single_race, "HUD_SingleRace is the race HUD");
+    check(touch_layout_file_name(RaceHud::drag) == "touch_layout_drag.ini", "the drag race has its own touch layout file");
+    check(touch_layout_file_name(RaceHud::drift) == "touch_layout.ini", "drift uses the general layout (two modes: general and drag)");
+    check(touch_layout_file_name(RaceHud::short_track) == "touch_layout.ini", "short track uses the general layout");
+    check(touch_layout_file_name(RaceHud::single_race) == "touch_layout.ini", "a single race uses the normal layout");
+    check(touch_layout_file_name(RaceHud::none) == "touch_layout.ini", "free roam uses the normal layout");
     check(race_hud_from_package("HUD_Drag.fng") == RaceHud::drag, "HUD_Drag");
     check(race_hud_from_package("HUD_Drift.fng") == RaceHud::drift, "HUD_Drift");
     check(race_hud_from_package("HUD_Short_Track.fng") == RaceHud::short_track, "HUD_Short_Track");

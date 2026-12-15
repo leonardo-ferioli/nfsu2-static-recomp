@@ -19,7 +19,7 @@
 
 namespace nfsu2::touchhud {
 
-enum class Control : uint8_t { none, steer_left, steer_right, gas, brake, handbrake, nitro, pause, phone, map, count };
+enum class Control : uint8_t { none, steer_left, steer_right, gas, brake, handbrake, nitro, pause, phone, map, shift_up, shift_down, count };
 const char* name(Control c);
 Control control_of(const std::string& element_id);   // steer_left_pad / steer_left -> steer_left ...; unknown ids -> none
 
@@ -30,6 +30,7 @@ struct PadOutput {
     bool handbrake = false, nitro = false, pause = false;
     uint8_t phone = 0;               // the phone slid: kPhoneUp, kPhoneRight (a gamepad's d-pad directions)
     bool map = false;                // a finger on the map
+    bool shift_up = false, shift_down = false;   // the gear buttons (the game's Shift Up / Shift Down)
     bool operator==(const PadOutput&) const = default;
 };
 
@@ -54,7 +55,8 @@ private:
     struct Area { Control control; hud::ScreenRect rect; };
     struct Finger { Control control; float x0, y0; uint8_t slid = 0; };   // where it went down; the phone's slide once decided
     Control hit(float x, float y) const;                  // the control under the point (the nearest centre when several overlap)
-    Control nearby(float x, float y, bool (*group)(Control)) const;   // for a sliding finger: the control of the group it is near, or none
+    // For a sliding finger: the control of the group it is near (within `reach` of its smaller side around it), or none.
+    Control nearby(float x, float y, bool (*group)(Control), float reach = 0.5f) const;
     void hold(Control c, int delta) { held_[size_t(c)] += delta; }
 
     std::vector<Area> areas_;
