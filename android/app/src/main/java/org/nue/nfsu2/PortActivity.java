@@ -29,7 +29,7 @@ import java.util.List;
  *       native code can read them as ordinary files and the HUD lab can write its layouts there. A new APK replaces them (the folder it replaces is
  *       kept as {@code touch.bak}).</li>
  * </ul>
- * The game's own data is not in the APK: it is pushed to {@code <files>/game} (or read from an OBB), see android/README.md.
+ * The game's own data is not in the APK: it is copied into the app's private folder {@code <internal files>/game} (or read from an OBB), see android/README.md.
  *
  * <p>The launcher's command line comes from {@code <files>/launcher_args.txt} (words separated by spaces) or, for one start, from an intent extra:
  * {@code adb shell am start -n org.nue.nfsu2/.PortActivity --es args "--hud classic"}. Without {@code --config} the file {@code <files>/launcher.ini}
@@ -104,7 +104,7 @@ public class PortActivity extends NueActivity {
         File ini = new File(dir, "launcher.ini");
         if (!ini.exists()) {
             String text = new String(readAll(assets.open("launcher.ini.in")), StandardCharsets.UTF_8);
-            writeAll(ini, text.replace("@FILES@", dir.getAbsolutePath().replace('\\', '/')).getBytes(StandardCharsets.UTF_8));
+            writeAll(ini, text.replace("@FILES@", dir.getAbsolutePath().replace('\\', '/')).replace("@INTERNAL@", getFilesDir().getAbsolutePath()).getBytes(StandardCharsets.UTF_8));
             Log.i(TAG, "made " + ini);
         }
 
