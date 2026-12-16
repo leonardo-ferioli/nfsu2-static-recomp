@@ -5,6 +5,8 @@
 ; <files>/game belong to the shell user and the app cannot read them (Android 16 on a Nothing A015: "folder not found"), so the data is copied in with
 ; adb exec-in ... run-as (android/README.md).
 game_dir=@INTERNAL@/game
+; The packages come made from the PC (packs/main, the .nuepack folder): nothing is converted on the phone. auto converts the loose files on a GPU without BC.
+convert_packs=off
 ; Logs where adb pull can reach them (nfsu2_launcher64.log, console.log).
 log_dir=@FILES@/logs
 
