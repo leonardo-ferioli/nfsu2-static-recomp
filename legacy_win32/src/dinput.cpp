@@ -659,7 +659,10 @@ std::vector<DeviceInstance> DirectInput::enum_devices(uint32_t filter, uint32_t 
     DeviceInstance k;
     k.instance = kGuidSysKeyboard; k.product = kGuidSysKeyboard; k.device_type = devtype::keyboard | (4u << 8); k.instance_name = "Keyboard"; k.product_name = "Keyboard";
     all.push_back(k);
-    if (impl_->input.mouse_present()) {
+    {
+        // The system mouse is always there, as on Windows (CreateDevice(GUID_SysMouse) succeeds with no mouse plugged in): games take it for granted and do not
+        // check the result. NFS Underground 2 dereferences the device it got, so a phone with no mouse crashed right after DirectInput8Create. With no mouse
+        // the device simply reports no movement (a touch HUD feeds its own clicks).
         DeviceInstance m;
         m.instance = kGuidSysMouse; m.product = kGuidSysMouse; m.device_type = devtype::mouse | (1u << 8); m.instance_name = "Mouse"; m.product_name = "Mouse";
         all.push_back(m);
