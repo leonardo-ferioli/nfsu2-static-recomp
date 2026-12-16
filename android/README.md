@@ -43,17 +43,22 @@ files/
 
 ## The game's data (not in the APK)
 
-Shortest way for a first test: the PC copy of the game, as it is, pushed loose into `files/game` (the launcher recognises the game folder by its `GLOBAL` folder, reads it, and on a GPU
-without BC textures converts it on the first start into `files/nfsu2/packs/main`; needs about the size of the copy again in free space). No special permission, no PC tool:
+**Not with `adb push` into `files/game`.** What `adb push` writes under `/sdcard/Android/data/<package>/` belongs to the `shell` user, and on Android 16 (Nothing A015, tested) the
+app cannot see it: the launcher says it does not find the folder with `GLOBAL`. The data goes into the app's private storage instead, with `run-as` (the APK is debuggable),
+streamed from the PC, no permission and no root. The launcher recognises the game folder by its `GLOBAL` folder, reads it, and on a GPU without BC textures converts it on the
+first start into `nfsu2/packs/main` (needs about the size of the copy again in free space). `launcher.ini` (made on the first start) points `game_dir` at
+`/data/user/0/org.nue.nfsu2/files/game`.
+
+PowerShell, from the PC's game folder (the one that holds `GLOBAL`), one folder at a time (`adb exec-in` is in platform-tools 35 or later):
 
 ```
-adb shell mkdir -p /sdcard/Android/data/org.nue.nfsu2/files/game
-adb push "<the PC game folder>/." /sdcard/Android/data/org.nue.nfsu2/files/game/
+adb exec-in "run-as org.nue.nfsu2 sh -c 'mkdir -p files/game'"
+tar -cf - GLOBAL FRONTEND LANGUAGES SUBTITLES CREDITS NIS SOUND SDATA CARS TRACKS MOVIES | adb exec-in "run-as org.nue.nfsu2 sh -c 'tar -xf - -C files/game'"
 ```
 
-(`/.` after the folder pushes its contents; `GLOBAL` has to end up at `files/game/GLOBAL`.) The other ways exist in the code (`docs/APP_FOLDERS.md`): the precompiled OBB
-(`tools/make_obb.py`, `adb push main.1.org.nue.nfsu2.obb /sdcard/Android/obb/org.nue.nfsu2/`) and the user's copy through the Storage Access Framework (a design, not wired to a picker yet).
-The OBB needs the converter built for Windows and knowing the phone's GPU family; the loose copy needs neither.
+(1.7 GB; about 4-6 MB/s over wifi. `.log` files, executables and dumps of a developer's folder are not needed.) The other ways exist in the code (`docs/APP_FOLDERS.md`): the
+precompiled OBB (`tools/make_obb.py`, `adb push main.1.org.nue.nfsu2.obb /sdcard/Android/obb/org.nue.nfsu2/`: the OBB folder is the app's to read, whether the
+shell-owned file is readable there is not tested) and the user's copy through the Storage Access Framework (a design, not wired to a picker yet).
 
 ## Touch assets without the APK
 
