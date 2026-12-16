@@ -49,6 +49,26 @@ uint32_t find_object(uint32_t object) { return call_function("fn_console_hub_fin
 void hide(uint32_t object) { if (object) call_function("fn_console_hub_hide", 0, 0, {object}); }
 void show(uint32_t object) { if (object) call_function("fn_console_hub_show", 0, 0, {object}); }
 
+// The front end's "open a package" (thiscall; the package's name is the second argument): the PC's help bar is refused, the rest go on.
+bool guest_name_is(uint32_t name, const char* wanted) {
+    if (!name) return false;
+    for (uint32_t i = 0;; ++i) {
+        const char a = char(u8_at(name + i)), b = wanted[i];
+        const auto low = [](char ch) { return ch >= 'A' && ch <= 'Z' ? char(ch + 32) : ch; };
+        if (low(a) != low(b)) return false;
+        if (!b) return true;
+    }
+}
+
+void push_package(Cpu& c) {
+    if (g_answers.hide_pc_help_bar && guest_name_is(argument(c, 1), "UI_PC_Help_Bar.fng")) {
+        set_reg(c, EAX, 0);
+        return;
+    }
+    set_reg(c, EAX, call_original("console_hub_push_package", reg(c, ECX), reg(c, EDX),
+                                  {argument(c, 0), argument(c, 1), argument(c, 2), argument(c, 3), argument(c, 4)}));
+}
+
 void loading_screen_frame() {
     const bool up = (call_function("fn_console_hub_screen_up", 0, 0, {g_loading_name}) & 0xff) != 0;
     if (!up) {
@@ -94,6 +114,10 @@ std::string install_console_hub_details(const ConsoleHubAnswers& answers) {
     if (answers.help_glyph) {
         install_hook("console_hub_help_glyph", help_glyph);
         done += std::string(done.empty() ? "" : "; ") + "the texts' button tokens draw the console's icons";
+    }
+    if (answers.hide_pc_help_bar) {
+        install_hook("console_hub_push_package", push_package);
+        done += std::string(done.empty() ? "" : "; ") + "the PC's help bar stays closed";
     }
     if (answers.loading_screen && answers.fill_loading_screen) {
         static const std::string name = answers.loading_screen;   // the 32-bit host hands the guest this very string: keep it alive

@@ -40,6 +40,12 @@ name: every instruction that holds the address of "PC_Loading.fng" reads it from
 module points at "Loading_Controller.fng"; with the PC profile it stays the original. What fills the screen is the module's, through the
 front end's own helpers, named here (fn_console_hub_*): is a package up, find an object or a text object of a package by name, show, hide,
 set a text's language key, set an object's texture. All are the PC twins of the Xbox helpers the console code uses, found by their bytes.
+
+The PC's own help bar. The screens are the same on the three builds and carry the consoles' button bar ("$JOY_EVENT_FENG_HELP$ Help"),
+but the PC's classes also open UI_PC_Help_Bar.fng (its mouse buttons, "Continue", "Quit Game"), which is drawn over that bar. They open
+it through the front end's push (FUN_00555d00, thiscall, five arguments, the package's name second), about forty times, each after asking
+whether it is up. A hook on the whole function lets the module refuse that one package with a console profile: nothing opens it, every
+"is it up" says no, and everything else that touches it finds no package.
 """
 import json
 import sys
@@ -79,6 +85,9 @@ def rdata_string(address):
     if not 0 <= start < len(data):
         raise ValueError(f"{address:#x} is not in .rdata")
     return data[start: data.index(b"\0", start) + 1]
+
+
+PUSH_PACKAGE = "A1 ?? ?? ?? ?? 53 55 56 57 50 8B F9 E8 ?? ?? ?? ?? 33 D2"   # FUN_00555d00: open a package by name (ret 0x14)
 
 
 def call_target(site):
@@ -134,6 +143,7 @@ def build():
     s.named_address("fn_console_hub_find_text", call_target(labels + 36))
     s.named_address("fn_console_hub_set_text_key", call_target(labels + 45))
     s.named_address("fn_console_hub_set_texture", call_target(STATE3_TARGETS[0] + 11))
+    s.function_hook("console_hub_push_package", P.get(PUSH_PACKAGE, count=1), 0x14)
     return s
 
 

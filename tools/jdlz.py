@@ -115,6 +115,98 @@ def compress_stored(data: bytes) -> bytes:
     return MAGIC + VERSION + struct.pack("<II", len(data), total) + bytes(body)
 
 
+NEAR_DISTANCE = 16              # a near reference: 1..16 bytes back, 3..4098 long (runs and padding)
+NEAR_LENGTH = 0xFFF + 3
+FAR_DISTANCE = 0x7FF + 17       # a far one: 17..2064 bytes back, 3..34 long
+FAR_LENGTH = 0x1F + 3
+MIN_LENGTH = 3
+
+
+def compress(data: bytes, chain: int = 24) -> bytes:
+    """A JDLZ stream with back-references, smaller than the data for anything but noise, in the layout the game reads (and decompress
+    above): the kind and shape bytes of each run of eight tokens go where the reader refills them, right after the token that spent the
+    last bit, and never after the last token.
+
+    The game unpacks a bundle in place: the packed stream sits at the end of the buffer the unpacked data fills from the front. A stream
+    bigger than its data (compress_stored) makes the output overrun the input, so a bundle the game loads must be packed with this.
+    Greedy matching over a hash of three bytes, `chain` candidates each."""
+    size = len(data)
+    body = bytearray(b"\x00\x00")
+    kind_at, kind_bits, kind_count = 0, 0, 0
+    shape_at, shape_bits, shape_count = 1, 0, 0
+    heads: dict[bytes, list[int]] = {}
+    position = 0
+
+    def remember(at: int) -> None:
+        if at + MIN_LENGTH <= size:
+            bucket = heads.setdefault(data[at : at + MIN_LENGTH], [])
+            bucket.append(at)
+            if len(bucket) > 4 * chain:
+                del bucket[: len(bucket) - chain]
+
+    while position < size:
+        best_length, best_distance = 0, 0
+        if position + MIN_LENGTH <= size:
+            # A run against the last 16 bytes first: the near shape goes long.
+            for distance in range(1, min(NEAR_DISTANCE, position) + 1):
+                limit = min(NEAR_LENGTH, size - position)
+                length = 0
+                while length < limit and data[position + length] == data[position + length - distance]:
+                    length += 1
+                if length > best_length:
+                    best_length, best_distance = length, distance
+                    if length == limit:
+                        break
+            if best_length < FAR_LENGTH:
+                for candidate in reversed(heads.get(data[position : position + MIN_LENGTH], ())[-chain:]):
+                    distance = position - candidate
+                    if distance > FAR_DISTANCE:
+                        break
+                    if distance <= NEAR_DISTANCE:
+                        continue
+                    limit = min(FAR_LENGTH, size - position)
+                    length = 0
+                    while length < limit and data[position + length] == data[candidate + length]:
+                        length += 1
+                    if length > best_length:
+                        best_length, best_distance = length, distance
+                        if length == limit:
+                            break
+        is_reference = best_length >= MIN_LENGTH
+        if is_reference:
+            kind_bits |= 1 << kind_count
+            count = best_length - 3
+            if best_distance <= NEAR_DISTANCE:
+                shape_bits |= 1 << shape_count
+                body += bytes((((count >> 4) & 0xF0) | (best_distance - 1), count & 0xFF))
+            else:
+                far = best_distance - 17
+                body += bytes((((far >> 3) & 0xE0) | count, far & 0xFF))
+            shape_count += 1
+            for at in range(position, position + min(best_length, 64)):
+                remember(at)
+            position += best_length
+        else:
+            body.append(data[position])
+            remember(position)
+            position += 1
+        kind_count += 1
+        if position >= size:
+            break
+        if kind_count == 8:
+            body[kind_at] = kind_bits
+            kind_at, kind_bits, kind_count = len(body), 0, 0
+            body.append(0)
+        if is_reference and shape_count == 8:
+            body[shape_at] = shape_bits
+            shape_at, shape_bits, shape_count = len(body), 0, 0
+            body.append(0)
+    body[kind_at] = kind_bits
+    body[shape_at] = shape_bits
+    total = HEADER + len(body)
+    return MAGIC + VERSION + struct.pack("<II", size, total) + bytes(body)
+
+
 def unpack_if_needed(data: bytes) -> bytes:
     """The bundles are sometimes packed and sometimes not; this takes either."""
     return decompress(data) if is_jdlz(data) else data
