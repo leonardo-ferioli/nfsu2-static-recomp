@@ -1,11 +1,19 @@
 package org.nue.nfsu2;
 
+import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.Settings;
 import android.util.Log;
+import android.widget.Toast;
 
+import org.libsdl.app.SDLActivity;
 import org.nue.engine.NueActivity;
 
 import java.io.ByteArrayOutputStream;
@@ -29,7 +37,8 @@ import java.util.List;
  *       native code can read them as ordinary files and the HUD lab can write its layouts there. A new APK replaces them (the folder it replaces is
  *       kept as {@code touch.bak}).</li>
  * </ul>
- * The game's own data is not in the APK: it is copied into the app's private folder {@code <internal files>/game} (or read from an OBB), see android/README.md.
+ * The game's own data is not in the APK: the launcher finds the user's PC copy in {@code Documents/NUE Recomp/nfsu2} (all files access, asked on the first
+ * start) and converts it on the first start, or reads an OBB; see android/README.md.
  *
  * <p>The launcher's command line comes from {@code <files>/launcher_args.txt} (words separated by spaces) or, for one start, from an intent extra:
  * {@code adb shell am start -n org.nue.nfsu2/.PortActivity --es args "--hud classic"}. Without {@code --config} the file {@code <files>/launcher.ini}
@@ -57,6 +66,43 @@ public class PortActivity extends NueActivity {
             Log.e(TAG, "preparing the files folder failed", e);
         }
         super.onCreate(savedInstanceState);
+        if (askForStorage()) finish(); // the settings screen is open; the game starts on the next launch, with the grant
+    }
+
+    // ---- reading the user's copy of the PC game: Documents/NUE Recomp/<game>
+
+    /**
+     * The launcher finds the user's PC copy in {@code Documents/NUE Recomp/nfsu2} by itself and converts it on the first start (launcher.ini needs nothing). Since
+     * Android 11 an app reads a shared folder by path only with "all files access": asked here once, on the first start that lacks it. Returns true when the
+     * settings screen was opened (the activity then closes: the game would not find its files yet). A later start without the grant goes on (the OBB or the
+     * app's own packs may be all the game needs); the marker {@code <files>/storage_asked} records that it was asked.
+     */
+    private boolean askForStorage() {
+        if (SDLActivity.mBrokenLibraries) return false;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
+                requestPermissions(new String[] {Manifest.permission.READ_EXTERNAL_STORAGE}, 1); // Android 10: the legacy permission
+            return false;
+        }
+        if (Environment.isExternalStorageManager()) return false;
+        File marker = new File(filesDir(), "storage_asked");
+        if (marker.exists()) {
+            Log.w(TAG, "no access to Documents/NUE Recomp (all files access not granted): the game only reads the app's own files");
+            return false;
+        }
+        try {
+            writeAll(marker, new byte[0]);
+        } catch (IOException e) {
+            Log.w(TAG, "storage_asked not written", e);
+        }
+        Toast.makeText(this, "Permite \"acceso a todos los archivos\" para leer Documents/NUE Recomp y vuelve a abrir el juego", Toast.LENGTH_LONG).show();
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
+        } catch (RuntimeException e) {
+            startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+        }
+        Log.i(TAG, "asked for all files access (Documents/NUE Recomp/<game>, the user's copy of the PC game)");
+        return true;
     }
 
     @Override

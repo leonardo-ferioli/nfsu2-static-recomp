@@ -1,12 +1,11 @@
 ; launcher.ini of the Android APK. PortActivity writes it to <files>/launcher.ini the first time (@FILES@ becomes the app's external files folder,
-; @INTERNAL@ its private one) and never overwrites it afterwards: edit it there (adb pull / adb push).
+; @INTERNAL@ its private one) and never overwrites it afterwards: edit it there (adb pull / adb push). Nothing here has to be edited to play.
 [launcher]
-; The game's own folder (GLOBAL, CARS, TRACKS, ... of the PC game) in the app's private storage (@INTERNAL@/game). Files that adb push puts in
-; <files>/game belong to the shell user and the app cannot read them (Android 16 on a Nothing A015: "folder not found"), so the data is copied in with
-; adb exec-in ... run-as (android/README.md).
-game_dir=@INTERNAL@/game
-; The packages come made from the PC (packs/main, the .nuepack folder): nothing is converted on the phone. auto converts the loose files on a GPU without BC.
-convert_packs=off
+; The game is found by itself: the user's copy of the PC game in Documents/NUE Recomp/nfsu2 (GLOBAL, CARS, TRACKS... copied there from the PC; the app asks
+; once for "all files access" to read it), then the app's own folder. On the first start the copy is converted for this GPU (convert_packs=auto, the default)
+; into the app's packs/main; the copy itself is only read. An OBB in Android/obb/org.nue.nfsu2 is read too.
+; game_dir=      a folder of your own instead
+; convert_packs= off: no conversion (packages made on the PC and copied in)
 ; Logs where adb pull can reach them (nfsu2_launcher64.log, console.log).
 log_dir=@FILES@/logs
 
