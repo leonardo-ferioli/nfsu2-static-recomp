@@ -394,15 +394,16 @@ def steer_chevron(path, left, pressed):
     cv.save(path)
 
 
-def plate(cv, cx, cy, hw, hh, rad, pressed, rim_top, rim_bottom, accent, shape=None):
+def plate(cv, cx, cy, hw, hh, rad, pressed, rim_top, rim_bottom, accent, shape=None, glass=1.0):
+    """`glass` scales the fill of the plate (1 = the pedals; less = more see-through, the rim and the icon unchanged)."""
     body = shape or round_rect(cx, cy, hw, hh, rad)
     soft_shadow(cv, body, hw * 0.16, 0.40, dy=hh * 0.03)
     if pressed:
         glow(cv, body, hw * 0.38, accent, 0.85)
     # Frosted glass (a middle ground between the dark glass and the reference video's light frosted plates): a light tint over the
     # road, lighter at the top.
-    cv.paint(body, vertical((0.10, 0.11, 0.13, 0.42), (0.04, 0.05, 0.06, 0.55), cy - hh, cy + hh))
-    cv.paint(body, vertical(WHITE + (0.24,), WHITE + (0.10,), cy - hh, cy + hh))
+    cv.paint(body, vertical((0.10, 0.11, 0.13, 0.42 * glass), (0.04, 0.05, 0.06, 0.55 * glass), cy - hh, cy + hh))
+    cv.paint(body, vertical(WHITE + (0.24 * glass,), WHITE + (0.10 * glass,), cy - hh, cy + hh))
     if pressed:
         cv.paint(body, vertical(accent[:3] + (0.28,), accent[:3] + (0.55,), cy - hh, cy + hh))
     mesh(cv, lambda x, y: body(x, y) + hw * 0.05, hw * 0.16, 0.06 if pressed else 0.045)
@@ -577,6 +578,23 @@ def pause(path, pressed, resume):
     cv.save(path)
 
 
+def shift(path, pressed, up):
+    """The gear buttons: a tall capsule of the pedals' frosted glass (plate(), the gas pedal's look, rounded fully at the ends) with a
+    single open chevron (rounded ends) pointing up (shift up) or down (shift down), centred. White icon with a gradient and a drop
+    shadow. The capsule is about 50 x 88 on the reference screen (4x here, plus the shadow margin)."""
+    w, h = 200, 320
+    cv = Canvas(w, h)
+    cx, cy, hw, hh = w / 2, h / 2, w * 0.40, h * 0.44
+    plate(cv, cx, cy, hw, hh, hw, pressed, (1, 1, 1, 1.0), (0.55, 0.58, 0.62, 0.95 if pressed else 0.75), WHITE + (1.0,), glass=0.45)
+    t = w * 0.034                                          # line half-width
+    k = -1.0 if up else 1.0                                # the way the chevron points (screen y grows downwards)
+    head_w, head_h = hw * 0.52, hw * 0.44
+    tip_y = cy + k * head_h / 2                            # the chevron centred on the button
+    head = union(segment(cx - head_w, tip_y - k * head_h, cx, tip_y, t), segment(cx + head_w, tip_y - k * head_h, cx, tip_y, t))
+    icon(cv, head, top=(1, 1, 1, 0.96), bottom=(0.80, 0.84, 0.89, 0.96), y0=cy - hh * 0.4, y1=cy + hh * 0.4, shadow=3)
+    cv.save(path)
+
+
 def job_table():
     """Every picture: file name -> function(path)."""
     jobs = []
@@ -592,6 +610,8 @@ def job_table():
             (f"handbrake_{st}.png", lambda f, p=p: handbrake(f, p)),
             (f"pause_{st}.png", lambda f, p=p: pause(f, p, False)),
             (f"resume_{st}.png", lambda f, p=p: pause(f, p, True)),
+            (f"shift_up_{st}.png", lambda f, p=p: shift(f, p, True)),
+            (f"shift_down_{st}.png", lambda f, p=p: shift(f, p, False)),
         ]
     jobs += [("nitro_rest.png", lambda f: nitro(f, "rest")), ("nitro_pressed.png", lambda f: nitro(f, "pressed")),
              ("nitro_empty.png", lambda f: nitro(f, "empty"))]

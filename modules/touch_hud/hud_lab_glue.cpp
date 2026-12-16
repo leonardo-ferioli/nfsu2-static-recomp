@@ -399,6 +399,18 @@ bool hud_lab_game_hud_drawn(bool& known) {
     return g_session->lab->known_hud_drawn(10);   // a few frames: a piece the game draws every other frame does not blink the controls
 }
 
+bool hud_lab_key_drawn(uint16_t key, bool& known) {
+    known = g_session && g_session->lab;
+    if (!known) return false;
+    return g_session->lab->key_drawn(key, 10);
+}
+
+bool hud_lab_any_hud_on_screen(bool& known) {
+    known = g_session && g_session->lab;
+    if (!known) return false;
+    return g_session->lab->any_hud_on_screen(10);
+}
+
 std::string install_hud_lab(const std::string& directory, const std::string& layout, nue_gfx gfx) {
     if (g_session) return "the HUD lab is already installed";
     if (!gfx) return "no graphics device";

@@ -144,6 +144,34 @@ int main() {
         check(p.finger_motion(41, gx, gy) && p.output().gas == 1.0f && !p.output().handbrake, "slid from the handbrake to the gas");
     }
 
+    {   // the gear buttons: their own controls, not pedals (a finger sliding off the gas does not take them)
+        std::vector<nfsu2::hud::TouchElement> els = nfsu2::hud::movement_touch_elements();
+        nfsu2::hud::TouchElement up, down;
+        up.id = "shift_up"; up.image = "buttons/shift_up_rest.png"; up.x = 100; up.y = 300; up.w = 80; up.h = 80;
+        down.id = "shift_down"; down.image = "buttons/shift_down_rest.png"; down.x = 100; down.y = 420; down.w = 80; down.h = 80;
+        els.push_back(up);
+        els.push_back(down);
+        TouchControls g;
+        g.set_layout(els, 1200, 800);
+        check(control_of("shift_up") == Control::shift_up && control_of("shift_down") == Control::shift_down, "the gear buttons' ids");
+        check(g.finger_down(7, 140, 340) && g.output().shift_up && !g.output().shift_down && g.pressed(Control::shift_up), "shift up held");
+        check(g.finger_up(7) && !g.output().shift_up, "shift up let go");
+        check(g.finger_down(8, 140, 460) && g.output().shift_down && !g.output().shift_up, "shift down held");
+        check(g.finger_up(8) && !g.output().shift_down, "shift down let go");
+        // A larger reach: a finger just off the button presses it; far off, nothing.
+        check(g.finger_down(9, 140, 270) && g.output().shift_up, "30 px above shift up (its reach is 64): pressed");
+        check(g.finger_up(9) && !g.output().shift_up, "and let go");
+        g.finger_down(10, 140, 200);   // (the built-in map is up there)
+        check(!g.output().shift_up && !g.pressed(Control::shift_up), "100 px above: not the gear");
+        g.finger_up(10);
+        // Sliding: from the steering up onto the gears, from one gear to the other, off them: let go.
+        check(g.finger_down(11, 124, 675) && g.output().steer == -1.0f, "a finger on the left steering pad");
+        check(g.finger_motion(11, 124, 540) && g.output().shift_down && g.output().steer == 0.0f, "slid up near shift down: takes it, lets the steering go");
+        check(g.finger_motion(11, 140, 340) && g.output().shift_up && !g.output().shift_down, "slid on to shift up");
+        check(g.finger_motion(11, 600, 200) && !g.output().shift_up && !g.output().shift_down, "slid away from them: let go");
+        check(!g.finger_motion(11, 140, 340) && !g.output().shift_up, "the finger let go: coming back does not press");
+        g.finger_up(11);
+    }
     if (failures == 0) std::printf("PASS touch_controls\n");
     return failures == 0 ? 0 : 1;
 }

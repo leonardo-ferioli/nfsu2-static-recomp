@@ -21,11 +21,10 @@
 #include "game_trace.hpp"
 #include "touch_controls.hpp"
 #include "touch_layout.hpp"
+#include "main_menu_bar.hpp"
 #include "tap_click.hpp"
 #include "touch_overlay.hpp"
-#ifndef __ANDROID__
 #include "hud_lab_glue.hpp"
-#endif
 
 namespace nfsu2raw::mods {
 bool fe_in_race();                 // mods_frontend.cpp: a race or free roam is on screen (the race HUD is drawn)
@@ -231,6 +230,31 @@ struct TouchHud::Impl {
         pulse_actions = uint64_t(1) << action;
         pulse_until_ns = now_ns() + 90'000'000;     // a few of the game's polls
     }
+    // Steps of an icon bar, one at a time: the action held for a few polls, then let go a few polls, as a key would be pressed again.
+    uint8_t step_action = 0;
+    int steps_left = 0;
+    bool step_down = false;
+    int64_t step_until_ns = 0;
+    void queue_steps(int steps, bool vertical) {
+        step_action = vertical ? (steps < 0 ? 27 : 28) : (steps < 0 ? 29 : 30);
+        steps_left = steps < 0 ? -steps : steps;
+        step_down = false;
+        step_until_ns = 0;
+    }
+    uint64_t stepping() {   // the step action's bit while it is held
+        if (steps_left <= 0) return 0;
+        const int64_t now = now_ns();
+        if (now < step_until_ns) return step_down ? uint64_t(1) << step_action : 0;
+        if (!step_down) {
+            step_down = true;
+            step_until_ns = now + 80'000'000;
+            return uint64_t(1) << step_action;
+        }
+        step_down = false;
+        step_until_ns = now + 70'000'000;
+        --steps_left;
+        return 0;
+    }
     // NFSU2_TOUCH_TRACE: after a tap, what the game's mouse object (0x8763d0) read: x, y (its 640 x 480 screen), left held, left pressed.
     int tap_trace_polls = 0;
     void trace_game_mouse() {
@@ -250,6 +274,14 @@ struct TouchHud::Impl {
         if (!game_mouse) return;
         switch (click.poll(now_ns())) {
         case TapClick::Step::press:
+            // The game's icon bars (main menu, pause; main_menu_bar.hpp): a finger on an icon other than the selected one moves the bar to it,
+            // that many steps of the game's own menu actions (its bar ignores a click there).
+            if (trace) say("touch tap: " + describe_icon_bars(live_guest_reader()));
+            if (const BarStep bar = icon_bar_step(live_guest_reader()); bar.steps != 0) {
+                queue_steps(bar.steps, bar.vertical);
+                if (trace) say("touch tap: the icon bar, " + std::to_string(bar.steps) + " step(s)" + (bar.vertical ? " (vertical)" : ""));
+                break;
+            }
             game_mouse->button(true, now_ns());
             tap_trace_polls = 8;
             if (trace) say("touch tap: press");
@@ -267,6 +299,7 @@ struct TouchHud::Impl {
         uint64_t held = hud::current_hud_mode() == hud::HudMode::touch ? held_actions_now.load() : 0;
         if (pulse_actions.load() && now_ns() < pulse_until_ns.load()) held |= pulse_actions.load();
         else pulse_actions = 0;
+        held |= stepping();
         if (held == 0 && game_actions.applied() == 0) return;
         const bool ok = game_actions.apply(live_guest_memory(), held);
         if (ok && !actions_reported) {
@@ -303,6 +336,10 @@ struct TouchHud::Impl {
     TouchControls controls;
     float screen_w = 0, screen_h = 0;
     std::atomic<bool> controls_shown{false};
+    // Drag: its needle panel (cea0) came with the race; the controls stay until the race is left or paused (the needle, once it moves, is
+    // drawn under other keys).
+    std::atomic<bool> drag_hud_seen{false};
+    fs::path assets_dir;                       // the touch assets folder ([touch] hud_layout's layout is there too)
     PadSink pad_sink;
     PadOutput last_output;
 
@@ -351,7 +388,8 @@ struct TouchHud::Impl {
             const float dx = x - swipe_x, dy = y - swipe_y;
             if (std::max(std::fabs(dx), std::fabs(dy)) < step) return;
             uint8_t action;
-            if (std::fabs(dx) >= std::fabs(dy)) action = dx < 0 ? 29 : 30;   // finger to the left: the item on the left (the left arrow)
+            // Sideways the bar follows the finger like a phone's: pulled to the left, the item on the right comes in (the right arrow).
+            if (std::fabs(dx) >= std::fabs(dy)) action = dx < 0 ? 30 : 29;
             else action = dy < 0 ? 27 : 28;
             pulse(action);
             swiped = true;
@@ -435,6 +473,7 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
     // The touch controls over the game: the user's images, drawn while the HUD is touch and a race or free roam is on screen; the layout from
     // touch_layout.ini in the assets folder (modules/touch_hud/tools/touch_hud_editor.html, the lab's touch commands), else the built-in one.
     const fs::path assets = settings.assets.empty() ? program_dir / "touch" : settings.assets;
+    m.assets_dir = assets;
     const fs::path layout_file = assets / "touch_layout.ini";
     std::vector<hud::TouchElement> elements = hud::movement_touch_elements();
     if (std::error_code ec; fs::exists(layout_file, ec)) {
@@ -446,18 +485,32 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
     } else {
         m.say("touch HUD: built-in layout (no " + layout_file.string() + ")");
     }
-    m.overlay = std::make_unique<hud::TouchOverlay>(assets, elements, [] {
-        if (hud::current_hud_mode() != hud::HudMode::touch || !nfsu2raw::mods::fe_in_race()) return false;
-#ifndef __ANDROID__
+    m.overlay = std::make_unique<hud::TouchOverlay>(assets, elements, [&m] {
+        if (hud::current_hud_mode() != hud::HudMode::touch || !nfsu2raw::mods::fe_in_race()) {
+            m.drag_hud_seen = false;                       // paused, or out of the race: a restarted race waits for its needle again
+            return false;
+        }
         if (hudlab::hud_lab_scene_busy()) return false;   // the lab's "scene" frames show the game alone
         // The race intro, the talking before a race: the game hides its own HUD, and the player cannot drive yet. While the lab runs it sees
         // the game's HUD pieces, so the controls show only with them. (Without the lab nothing tells; the controls show with the race.)
+        // Two modes (the user's choice): drag waits for its needle panel cea0 (it comes with the race, after the intro); everything else is
+        // the general mode and waits for the speedometer (the lab's check).
         bool known = false;
-        if (const bool drawn = hudlab::hud_lab_game_hud_drawn(known); known && !drawn) return false;
-#endif
+        const RaceHud race = active_race_hud(live_guest_reader());
+        if (race != RaceHud::drag) m.drag_hud_seen = false;
+        else if (hudlab::hud_lab_key_drawn(0xcea0, known)) m.drag_hud_seen = true;
+        const bool drawn = race == RaceHud::drag ? m.drag_hud_seen.load()   // `known` set just above
+                                                 : hudlab::hud_lab_game_hud_drawn(known);
+        if (known && !drawn) return false;
         return true;
     }, m.say);
     m.overlay->watch_layout(layout_file);   // edits to touch_layout.ini and to the art show at once
+    // Two modes: touch_layout_drag.ini in drag races (when the file exists), touch_layout.ini in everything else (race_hud.hpp).
+    m.overlay->set_layout_chooser([assets, layout_file] {
+        const fs::path own = assets / touch_layout_file_name(active_race_hud(live_guest_reader()));
+        std::error_code ec;
+        return fs::exists(own, ec) ? own : layout_file;
+    });
     if (touch_trace_requested()) {
         m.trace = std::make_unique<GameTrace>(m.say);
         m.say("touch HUD: NFSU2_TOUCH_TRACE on: the game's state goes to this log when it changes");
@@ -512,9 +565,7 @@ void TouchHud::set_pad_sink(PadSink sink) {
 }
 
 uint32_t TouchHud::gfx_flags() const {
-#ifndef __ANDROID__
-    if (impl_->settings.lab) return NUE_GFX_CAPTURE;   // the lab's screenshots (the next presented frame)
-#endif
+    if (impl_->settings.lab) return NUE_GFX_CAPTURE;   // the lab's screenshots (the next presented frame); not while only playing a layout
     return 0;
 }
 
@@ -530,18 +581,20 @@ TouchHud::Overlay TouchHud::overlay() {
 }
 
 std::string TouchHud::install(nue_gfx gfx) {
-#ifndef __ANDROID__
     const TouchHudSettings& s = impl_->settings;
-    if (!s.lab) return "HUD lab: off";
+    if (!s.lab && !s.hud_layout.empty()) {
+        // [touch] hud_layout: the layout from the touch assets folder, applied while playing (the lab's tools are there but nobody calls them).
+        const std::string folder = reinterpret_cast<const char*>(impl_->assets_dir.u8string().c_str());
+        const std::string error = hudlab::install_hud_lab(folder, s.hud_layout, gfx);
+        if (!error.empty()) return "HUD layout " + s.hud_layout + ": not applied: " + error;
+        return "HUD layout: " + s.hud_layout + " from " + impl_->assets_dir.string() + " (the game's HUD moved for touch; the touch controls wait for it)";
+    }
+    if (!s.lab) return "HUD lab: off (no [touch] hud_layout: the game's HUD as it is, the touch controls show with the race)";
     // Before the widescreen layer: it installs the interface hooks the lab rides on. The game is not changed otherwise.
     const std::string error = hudlab::install_hud_lab(s.lab_dir, s.lab_layout, gfx);
     if (!error.empty()) return "HUD lab: not started: " + error;
     return "HUD lab: on, folder " + fs::absolute(fs::path(std::u8string(s.lab_dir.begin(), s.lab_dir.end()))).string() + ", layout " +
            (s.lab_layout.empty() ? "original" : s.lab_layout) + " (it edits the touch HUD: its changes show only while the HUD is touch, --hud touch on a PC)";
-#else
-    (void)gfx;
-    return "HUD lab: not on Android";
-#endif
 }
 
 }  // namespace nfsu2::touchhud

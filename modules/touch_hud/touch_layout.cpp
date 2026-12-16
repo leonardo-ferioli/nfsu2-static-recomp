@@ -1,5 +1,7 @@
 #include "touch_layout.hpp"
 
+#include <cmath>
+
 #include <algorithm>
 #include <cstdlib>
 #include <sstream>
@@ -11,10 +13,13 @@ ScreenRect place_touch_element(const TouchElement& e, float width, float height,
     const float pad = with_pad ? e.pad : 0.0f;
     const float x = e.x - pad, y = e.y - pad, w = e.w + 2 * pad, h = e.h + 2 * pad;
     // Anchored by the button's centre: left half -> distance to the left edge, right half -> distance to the right edge (same for top / bottom).
-    const bool right = e.x + 0.5f * e.w > 0.5f * kTouchReferenceWidth;
+    // A button centred across (its centre within half a unit of the middle) stays in the middle of any screen.
+    const float centre_x = e.x + 0.5f * e.w;
+    const bool middle = std::fabs(centre_x - 0.5f * kTouchReferenceWidth) <= 0.5f;
+    const bool right = centre_x > 0.5f * kTouchReferenceWidth;
     const bool bottom = e.y + 0.5f * e.h > 0.5f * kTouchReferenceHeight;
     ScreenRect r;
-    r.x0 = right ? width - (kTouchReferenceWidth - x) * s : x * s;
+    r.x0 = middle ? 0.5f * width - (0.5f * kTouchReferenceWidth - x) * s : right ? width - (kTouchReferenceWidth - x) * s : x * s;
     r.y0 = bottom ? height - (kTouchReferenceHeight - y) * s : y * s;
     r.x1 = r.x0 + w * s;
     r.y1 = r.y0 + h * s;

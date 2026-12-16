@@ -256,6 +256,21 @@ bool Lab::known_hud_drawn(uint32_t frames) const {
     return false;
 }
 
+bool Lab::key_drawn(uint16_t key, uint32_t frames) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = seen_.find(key);
+    return it != seen_.end() && frame_ - it->second.last_frame <= frames;
+}
+
+bool Lab::any_hud_on_screen(uint32_t frames) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& [key, g] : seen_) {
+        if (frame_ - g.last_frame > frames) continue;
+        if (g.original.max_y > 0.0f && g.original.min_y < 480.0f) return true;
+    }
+    return false;
+}
+
 std::string Lab::name_of(uint16_t key) const {
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = layout_.names.find(key);
