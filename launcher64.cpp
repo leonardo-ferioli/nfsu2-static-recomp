@@ -358,6 +358,7 @@ struct AppLayout {
     nfsu2::platform::folders::AppFolders folders;
     bool enabled = false;                    // the app layout (Layout::app); false = the system's usual folders, none of this is made or read
     std::vector<fs::path> pack_roots;        // highest priority first: --pack-dir, packs/patch, patch OBB, packs/main, main OBB (a folder, or an .obb file)
+    bool main_obb = false;                   // a main expansion file is mounted: it is the precompiled package, convert_packs=auto converts nothing
 };
 AppLayout g_layout;
 
@@ -421,6 +422,7 @@ void resolve_layout(const Config& config) {
     for (const auto& f : patch_obb) g_layout.pack_roots.push_back(f);
     if (fs::is_directory(g_layout.folders.packs_main, ec)) g_layout.pack_roots.push_back(g_layout.folders.packs_main);
     for (const auto& f : main_obb) g_layout.pack_roots.push_back(f);
+    g_layout.main_obb = !main_obb.empty();
 }
 
 // The folder of the game's files: --game-dir; or where the program is, the working directory, the user's copy of the PC game; or, with packages that hold the data folders, any
@@ -607,6 +609,11 @@ std::unique_ptr<nfsu2::platform::Storage> make_game_files(const Config& config) 
 void convert_assets(const Config& config, nue_gfx gfx, const fs::path& game) {
     namespace nb = nfsu2::platform::nue_backend;
     if (config.convert_packs == "off" || !g_layout.folders.valid()) return;
+    if (config.convert_packs == "auto" && g_layout.main_obb) {
+        // The expansion file is the package made on a PC: the loose files next to it are the ones it does not hold (sound, movies, ...), nothing to convert.
+        logger.info("package conversion: a main expansion file (.obb) is mounted, it is the precompiled package; nothing converted (convert_packs=on converts anyway)");
+        return;
+    }
     uint32_t variants = 0;
     if (config.pack_variants == "auto") {
         nue_tex_caps caps;
