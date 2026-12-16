@@ -28,6 +28,8 @@ def main():
         rel = path.relative_to(game)
         if rel.parts[0].lower() == "userfiles" or rel.name.upper() == "VINYLS.BIN":
             continue
+        if len(rel.parts) == 1 and rel.name.lower() in ("ps_active.bin", "vs_active.bin"):   # dumps a diagnostic build wrote next to the game: not part of the game
+            continue
         digest = hashlib.sha256()
         with path.open("rb") as f:
             for block in iter(lambda: f.read(1 << 20), b""):
