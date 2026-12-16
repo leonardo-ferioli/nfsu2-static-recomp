@@ -652,6 +652,7 @@ int run(int argc, char** argv) {
             say(std::string("console hub: icons ") + ch::name(console_pads->glyphs()) + ", scheme " + std::string(console_pads->scheme().key));
             nfsu2raw::ConsoleHubAnswers answers{ch::engage_dpad_now, ch::help_glyph_now};
             if (config.console_hub.profile != ch::ConsolePlatform::pc) {
+                answers.hide_pc_help_bar = true;
                 answers.loading_screen = ch::kLoadingControllerScreen;
                 answers.fill_loading_screen = [](int language, nfsu2raw::LoadingScreenFill& out) {
                     // Away from the free roam the consoles mark four callouts "Not Used"; which mode the PC is in is not read yet, so the

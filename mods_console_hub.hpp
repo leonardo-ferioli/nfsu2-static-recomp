@@ -30,6 +30,8 @@ struct ConsoleHubAnswers {
     // and what to put in it, asked each time it comes up with the game's language id. Both or neither.
     const char* loading_screen = nullptr;
     bool (*fill_loading_screen)(int language, LoadingScreenFill& out) = nullptr;
+    // Keep the PC's own help bar (UI_PC_Help_Bar.fng, mouse buttons) closed, so the console's bar the screens carry shows.
+    bool hide_pc_help_bar = false;
 };
 // Returns a description for the log. Called before the entry point runs.
 std::string install_console_hub_details(const ConsoleHubAnswers&);

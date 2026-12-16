@@ -43,7 +43,7 @@ from console_tpk import (DATA_ALIGN, ENTRY_SIZE, PACK, PACK_CONSOLE, PACK_DATA, 
                          PACK_STREAMED, PSMCT32, PSMT4, PSMT8, STREAMED_SIZE, TpkError, _collect, chunks, csm1,
                          find_packs, morton_order, ps2_alpha, ps2_unswizzle_order, read_pack)
 from ea_huff import decompress as huff_decompress, is_huff  # noqa: E402
-from jdlz import compress_stored, decompress as jdlz_decompress, is_jdlz  # noqa: E402
+from jdlz import compress, decompress as jdlz_decompress, is_jdlz  # noqa: E402
 
 PC_RECORD = 32
 TABLES = 0xB3310000
@@ -358,7 +358,10 @@ def pc_streamed_from_console(pc_file: bytes, console_file: bytes, platform: str)
         entry = bytearray(tex.entry)
         image_at = struct.unpack_from("<I", entry, 0x30)[0]
         struct.pack_into("<I", entry, 0x34, image_at + len(tex.image) if tex.palette else 0)
-        blobs.append(compress_stored(tex.image + tex.palette + bytes(entry) + tex.record))
+        # Packed for real, so the stream is smaller than the data, as the PC's own blobs are (at most 54% of theirs): the game unpacks a
+        # .lzc in place and a stream bigger than its data overran it; a streamed texture may be unpacked the same way. Only noise does not
+        # shrink, and JDLZ is the only form a blob takes, so such a blob goes as it comes out.
+        blobs.append(compress(tex.image + tex.palette + bytes(entry) + tex.record))
     unpacked = [len(t.image) + len(t.palette) + ENTRY_SIZE + len(t.record) for t in textures]
 
     def assemble(offsets: list[int] | None) -> bytes:

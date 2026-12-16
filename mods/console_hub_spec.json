@@ -23,6 +23,10 @@
   {
    "name": "console_hub_loading_screen",
    "default": 7931700
+  },
+  {
+   "name": "hook_console_hub_push_package",
+   "default": 0
   }
  ],
  "immediates": [],
@@ -183,6 +187,13 @@
    "end": null,
    "mode": "before",
    "pop": 0
+  },
+  {
+   "name": "console_hub_push_package",
+   "begin": 5594368,
+   "end": null,
+   "mode": "function",
+   "pop": 20
   }
  ],
  "data": [
@@ -220,6 +231,11 @@
    "name": "fn_console_hub_set_texture",
    "address": 5294480,
    "byte": 5294480
+  },
+  {
+   "name": "fn_console_hub_push_package",
+   "address": 5594368,
+   "byte": 5594368
   }
  ],
  "retargets": [],

@@ -33,7 +33,7 @@ from typing import Callable
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from ea_huff import decompress as huff_decompress, is_huff  # noqa: E402
-from jdlz import compress_stored, decompress, is_jdlz, unpack_if_needed  # noqa: E402
+from jdlz import compress, decompress, is_jdlz, unpack_if_needed  # noqa: E402
 
 SCREEN_CHUNKS = (0x00030210, 0x00030203)
 TEXTURE_PACK = 0xB3300000
@@ -326,7 +326,12 @@ def main(argv: list[str] | None = None) -> int:
         except PortError as exc:
             print(f"  {relative}: no se puede construir: {exc}", file=sys.stderr)
             return 2
-        packed = compress_stored(hybrid) if is_jdlz(pc_packed) else hybrid
+        # The game unpacks a .lzc in place, its packed stream at the end of the buffer the data fills from the front: the stream must be
+        # smaller than the data, or the output overruns the input (a literals-only stream did, and the game crashed in its JDLZ reader).
+        packed = compress(hybrid) if is_jdlz(pc_packed) else hybrid
+        if is_jdlz(pc_packed) and len(packed) >= len(hybrid):
+            print(f"  {relative}: empaquetado ({len(packed):,} B) no menor que los datos ({len(hybrid):,} B)", file=sys.stderr)
+            return 2
         # Check what was written reads back as what was meant before trusting it.
         if unpack_if_needed(packed) != hybrid:
             print(f"  {relative}: lo escrito no se lee igual", file=sys.stderr)
