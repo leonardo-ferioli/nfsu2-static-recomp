@@ -1,7 +1,8 @@
 # NFS Underground 2 - NUE, v0.1.0
 
 The first general version of the 64-bit static recompilation. Every branch with live work is brought together on `integrate-port`,
-on the NUE engine pin below. Status: **experimental**. Tag: `v0.1.0` (annotated), on `integrate-port`. There is no GitHub Release.
+on NUE-Engine **v0.2.0** (`60a2134`, API 0.2.0). Status: **experimental**. Tag: `v0.1.0` (annotated); `main`, the default
+branch, points at it. There is no GitHub Release.
 
 You need your own copy of the game (PC, the supported `SPEED2.EXE`). No game data files are in the package.
 
@@ -15,6 +16,10 @@ You need your own copy of the game (PC, the supported `SPEED2.EXE`). No game dat
 - Win32, DirectInput, Direct3D 9 (on bgfx through NUE's legacy-d3d9 layer) and DirectSound (NUE layer, now on every 64-bit host: Windows, Linux, Android).
 - DirectInput: the system mouse always exists, as on Windows; pad GUIDs use the whole 32-bit pad id (synthetic touch pad and real pads never share one).
 - Frame wait: the game's spin loop becomes a precise sleep (`frame_wait=sleep`, default): about 60 fps at a quarter of a core.
+- Upscaling through NUE's upscale module (`[upscale]` in `launcher.ini`, `--upscaler`, `--render`): the game renders at a size
+  with the screen's aspect ratio and a spatial upscaler draws it into the window; `auto` picks SGSR 1, then FSR 1, then bilinear
+  on phones and tablets, and is off elsewhere.
+- The desktop resolution is always in the game's resolution list.
 
 **Files, saves and packages**
 - The game's files through NUE's virtual file system and `.nuepack` packages; the original bytes are rebuilt from the package.
@@ -33,6 +38,7 @@ You need your own copy of the game (PC, the supported `SPEED2.EXE`). No game dat
 
 **Android**
 - `android/` project and the `android-arm64` CI job: `libmain.so` and a debug APK (`nfsu2-android-apk` artifact).
+- Android plays from the expansion file (OBB) only; `console.log` on the device; FSAA off by default.
 
 ## What is not verified
 
@@ -45,7 +51,12 @@ You need your own copy of the game (PC, the supported `SPEED2.EXE`). No game dat
 
 ## Checks run for this version
 
-See the tag message: x64 build, ctest, `tools/test_launcher64.py`, headless boot (`speed_fast64 --boot64`) and the `port64` CI (linux-x64, android-arm64).
+On Windows x64, on NUE v0.2.0:
+- full build; ctest 83/83 (`fast64_boot` failed once and passed 3 of 3 on rerun: a known race in the order of two threads' imports);
+- `tools/test_launcher64.py` 27/27;
+- headless boot (`speed_fast64 --boot64`, mods on): 60 fps, no stop;
+- package `dist/NFSU2-x64` built;
+- `port64` CI on linux-x64 and android-arm64 (see the tag message for the run).
 
 ## Not included
 
