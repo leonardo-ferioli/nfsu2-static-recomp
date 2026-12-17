@@ -629,6 +629,35 @@ bool prepare_saves(const saves::Location& at, const fs::path& game, const AppSav
     return true;
 }
 
+// The game thread's performance hint (NUE nue_perf_hint: Android's ADPF hint session, bookkeeping elsewhere). Without it a phone's governor sees a
+// thread that is busy most of the time and still runs it below the big cores' top clock (simpleperf: 2.2 of 2.5 GHz on average, moving between cores).
+// Every Present reports the frame's work: the time since the last Present minus what the end-of-frame wait slept (mods_pacing.hpp), against a
+// 60 fps target. It changes only how fast the thread runs, never what it computes.
+struct FrameHint {
+    nue_perf_hint hint = nullptr;
+    std::chrono::steady_clock::time_point last{};
+    nue::d3d9::PresentHook next = nullptr;   // the upscaler's hook, run after the report
+    void* next_user = nullptr;
+    static inline std::atomic<int64_t> slept_ns{0};   // the frame wait's sleeps since the last Present (the game thread only)
+    static void wait(int64_t ns) {
+        const auto t = std::chrono::steady_clock::now();
+        nue_sleep_ns(ns, NUE_SLEEP_PRECISE);
+        slept_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t).count(), std::memory_order_relaxed);
+    }
+    static bool present(const nue::d3d9::PresentSource& s, void* user) {
+        auto* h = static_cast<FrameHint*>(user);
+        const auto now = std::chrono::steady_clock::now();
+        const int64_t slept = slept_ns.exchange(0, std::memory_order_relaxed);
+        if (h->hint && h->last.time_since_epoch().count()) {
+            const int64_t work = std::chrono::duration_cast<std::chrono::nanoseconds>(now - h->last).count() - slept;
+            if (work > 0 && work < 1000000000) nue_perf_hint_report(h->hint, work);   // a load or a pause in the background is not a frame
+        }
+        h->last = now;
+        return h->next ? h->next(s, h->next_user) : false;
+    }
+    ~FrameHint() { if (hint) nue_perf_hint_destroy(hint); }
+};
+
 // A failure: in the log and, through its echo, on the console. (A message box needs a NUE dialog API: until then a start from the desktop leaves the
 // reason in the log.)
 void report_failure(const std::string& text) { logger.error(text); }
@@ -939,11 +968,13 @@ int run(int argc, char** argv) {
         auto options = parse_win32_layer("all", error);
         options.window = &touch_hud->game_window(*services.window);   // the platform's window; the mouse pointer stays hidden while the HUD is touch
         options.display = services.display.get();
-        options.d3d9_device = [base = d3d9_device_on_nue_gfx(gfx), &upscaling, &config](uint32_t hwnd, uint32_t width, uint32_t height, const nue::d3d9::LayerOptions& layer_options, std::string& error) {
+        FrameHint frame_hint;   // the game thread's performance hint: created below on this thread (the guest's main thread), reported at each Present
+        if (upscaling.provider != NUE_UPSCALER_NONE) { frame_hint.next = &nfsu2::launcher::Upscaling::present; frame_hint.next_user = &upscaling; }
+        options.d3d9_device = [base = d3d9_device_on_nue_gfx(gfx), &frame_hint, &config](uint32_t hwnd, uint32_t width, uint32_t height, const nue::d3d9::LayerOptions& layer_options, std::string& error) {
             nue::d3d9::LayerOptions options_for_run = layer_options;
             if (const uint32_t msaa = nfsu2::launcher::msaa_override(config.upscale)) options_for_run.msaa_override = msaa;   // [upscale] msaa (auto: none on phones)
             auto device = base(hwnd, width, height, options_for_run, error);
-            if (device && upscaling.provider != NUE_UPSCALER_NONE) device->set_present_hook(&nfsu2::launcher::Upscaling::present, &upscaling);
+            if (device) device->set_present_hook(&FrameHint::present, &frame_hint);   // reports the frame, then the upscaler's hook (if any) draws
             return device;
         };
         if (config.nue_files) options.storage_factory = [&config] { return make_game_files(config); };
@@ -993,7 +1024,7 @@ int run(int argc, char** argv) {
         say(install_detail(config.detail));
         // The end-of-frame wait (mods_pacing.hpp): NUE's precise sleep (an OS sleep for most of it, then a short spin) instead of the game's loop on
         // QueryPerformanceCounter, which keeps a core busy for the whole wait.
-        say(install_frame_wait(config.frame_wait_sleep ? +[](int64_t ns) { nue_sleep_ns(ns, NUE_SLEEP_PRECISE); } : nullptr));
+        say(install_frame_wait(config.frame_wait_sleep ? &FrameHint::wait : nullptr));   // FrameHint::wait: the sleep, counted out of the frame's work
         // The console hub module: the details the console's code picks (DETAILS.md), answered for the profile in force. The pads are followed
         // while the game runs (console_hub_live.hpp): the texts' button icons are the connected pad's ([console_hub] glyphs=auto; the profile's
         // own with none) and the control scheme its console's, so plugging another pad in changes them at once.
@@ -1024,6 +1055,10 @@ int run(int argc, char** argv) {
 
         const fs::path trace = config.trace ? config.log_dir / "native_trace.log" : fs::path();
         say("Platform64: " + facade.installed_report());
+        if (config.power != "off") {
+            const nue_result hinted = nue_perf_hint_create(nullptr, 0, 16666667, &frame_hint.hint);   // this thread runs the guest's main thread
+            say(std::string("performance hint for the game thread (60 fps target): ") + (NUE_SUCCEEDED(hinted) ? "on" : std::string("not available (") + nue_get_last_error_message() + ")"));
+        }
         say("starting the translated entry point");
 #if defined(__ANDROID__)
         // Once a minute: the process' mappings and resident memory. A phone has a hard limit of mappings per process (vm.max_map_count, not readable by
