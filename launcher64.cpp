@@ -358,6 +358,7 @@ struct AppLayout {
     nfsu2::platform::folders::AppFolders folders;
     bool enabled = false;                    // the app layout (Layout::app); false = the system's usual folders, none of this is made or read
     std::vector<fs::path> pack_roots;        // highest priority first: --pack-dir, packs/patch, patch OBB, packs/main, main OBB (a folder, or an .obb file)
+    std::map<std::string, std::vector<std::string>> archive_folders;   // an expansion file root (a file) -> the first-level folders it holds (GLOBAL, CARS...)
     bool main_obb = false;                   // a main expansion file is mounted: it is the precompiled package, convert_packs=auto converts nothing
 };
 AppLayout g_layout;
@@ -373,11 +374,28 @@ bool has_packages(const fs::path& root) {
         if (it->is_regular_file(ec) && it->path().extension() == ".nuepack") return true;
     return false;
 }
+// A package root has a folder of the game: a package folder with the subfolder, or an expansion file (.obb) that holds entries of that folder.
+bool root_has_folder(const fs::path& root, const char* name) {
+    std::error_code ec;
+    if (fs::is_directory(root / name, ec)) return true;
+    const auto found = g_layout.archive_folders.find(root.string());
+    if (found == g_layout.archive_folders.end()) return false;
+    const std::string wanted = lower(name);
+    for (const auto& f : found->second) if (lower(f) == wanted) return true;
+    return false;
+}
 bool any_data_folder(const fs::path& folder, const char* name) {
     std::error_code ec;
     if (fs::is_directory(folder / name, ec)) return true;
-    for (const auto& root : g_layout.pack_roots) if (fs::is_directory(root / name, ec)) return true;
+    for (const auto& root : g_layout.pack_roots) if (root_has_folder(root, name)) return true;
     return false;
+}
+
+// The folders each expansion file among the package roots holds, for recognising a game folder that only the archive has.
+void read_archive_folders() {
+    std::error_code ec;
+    for (const fs::path& root : g_layout.pack_roots)
+        if (fs::is_regular_file(root, ec)) g_layout.archive_folders[root.string()] = nfsu2::platform::nue_backend::archive_top_folders(utf8_text(root));
 }
 
 void resolve_layout(const Config& config) {
@@ -388,7 +406,7 @@ void resolve_layout(const Config& config) {
     if (!config.pack_dir.empty()) g_layout.pack_roots.push_back(config.pack_dir);
     logger.info(std::string("folders: ") + fo::layout_name(layout) + (config.layout == "auto" ? " (the default of this build)" : " (--layout)") +
                 (layout == fo::Layout::system ? ": the game folder and the system's usual places, no NUE Recomp tree, no conversion" : ""));
-    if (layout == fo::Layout::system) return;
+    if (layout == fo::Layout::system) { read_archive_folders(); return; }
     fo::Inputs in;
     in.layout = layout;
     in.game = config.game_id;
@@ -401,7 +419,7 @@ void resolve_layout(const Config& config) {
     if (nue_vfs_has_root("documents") && nue_vfs_get_root_path("documents", buffer, sizeof buffer, &size) == NUE_OK && size) in.nue_documents_root = utf8_path(std::string(buffer, strnlen(buffer, sizeof buffer)));
     std::string error;
     g_layout.folders = fo::resolve(in, &error);
-    if (!g_layout.folders.valid()) { logger.info("app folders: " + error); return; }
+    if (!g_layout.folders.valid()) { logger.info("app folders: " + error); read_archive_folders(); return; }
     g_layout.enabled = true;
     const fs::path bad = fo::create(g_layout.folders);
     if (!bad.empty()) logger.info("app folders: cannot make " + bad.string());
@@ -423,6 +441,7 @@ void resolve_layout(const Config& config) {
     if (fs::is_directory(g_layout.folders.packs_main, ec)) g_layout.pack_roots.push_back(g_layout.folders.packs_main);
     for (const auto& f : main_obb) g_layout.pack_roots.push_back(f);
     g_layout.main_obb = !main_obb.empty();
+    read_archive_folders();
 }
 
 // The folder of the game's files: --game-dir; or where the program is, the working directory, the user's copy of the PC game; or, with packages that hold the data folders, any
@@ -442,7 +461,7 @@ fs::path resolve_game_dir(const Config& config, const fs::path& program_dir, std
         tried.push_back(c.string());
         std::error_code ec;
         if (fs::is_directory(c / "GLOBAL", ec)) return fs::absolute(c);   // the game folder is recognised by its data folders
-        for (const auto& root : g_layout.pack_roots) if (fs::is_directory(root / "GLOBAL", ec) && fs::is_directory(c, ec)) return fs::absolute(c);
+        for (const auto& root : g_layout.pack_roots) if (root_has_folder(root, "GLOBAL") && fs::is_directory(c, ec)) return fs::absolute(c);   // packages or an OBB hold the game: any folder will do
     }
     return {};
 }

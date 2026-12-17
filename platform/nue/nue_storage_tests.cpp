@@ -717,6 +717,70 @@ void test_expansion_files(const fs::path& work) {
     check(all_same && packs2->stats().rebuilds == 1, "concurrent opens of a packaged file in an expansion file rebuild it once");
     nue_assets_context_destroy(ctx);
 }
+
+// ---- 6. the whole game in an expansion file: packages and files stored as they are
+
+void test_whole_game_archive(const fs::path& work) {
+    nue_assets_context ctx = nullptr;
+    nue_assets_context_create(nullptr, &ctx);
+    const fs::path empty_game = work / "wg_game", obb_dir = work / "wg_obb";
+    fs::create_directories(empty_game);
+    const auto bun = make_bun(400), music = noise(300000, 7), patched_music = noise(1000, 8), movie = noise(70000, 9), damaged_original = make_bun(401);
+    const auto pack = make_package(ctx, "GLOBALA.BUN", bun);
+    write_file(obb_dir / "main.1.org.nue.test.obb", make_zip({
+        {"GLOBAL/GLOBALA.BUN.nuepack", pack}, {"SOUND/music.mus", music}, {"MOVIES/intro.vp6", movie}, {"SDATA/empty.dat", {}},
+        {"TRACKS/DAMAGED.BUN.nuepack", noise(2000, 5)}, {"TRACKS/DAMAGED.BUN", damaged_original}, {"Support/ereg.bin", noise(33, 3)}}));
+    write_file(obb_dir / "patch.2.org.nue.test.obb", make_zip({{"SOUND/music.mus", patched_music}}));
+    namespace fo = nfsu2::platform::folders;
+    const auto tops = nue_backend::archive_top_folders((obb_dir / "main.1.org.nue.test.obb").string());
+    check(std::find(tops.begin(), tops.end(), "GLOBAL") != tops.end() && std::find(tops.begin(), tops.end(), "SOUND") != tops.end() && std::find(tops.begin(), tops.end(), "SDATA") != tops.end() && tops.size() == 6, "the archive's first-level folders");
+    check(nue_backend::archive_top_folders((work / "nothing.obb").string()).empty(), "an archive that is not there has none");
+    nue_backend::PackStorage* packs = nullptr;
+    auto s = app_stack(empty_game, {obb_dir / "patch.2.org.nue.test.obb", obb_dir / "main.1.org.nue.test.obb"}, {}, &packs);
+    check(s != nullptr && packs != nullptr, "a stack over an archive that holds the whole game opens, with no game folder behind it");
+    if (!s) return;
+    check(packs->stats().packages == 2 && packs->stats().archived_files == 5, "two packages and five stored files (the patch's music wins over main's; the damaged package's raw file is its fallback; the zip's readme.txt)");
+    check(slurp(*s, "data:GLOBAL/GLOBALA.BUN") == bun, "a package of the archive rebuilds the game's file");
+    check(slurp(*s, "data:SOUND/music.mus") == patched_music, "a stored file: the patch's one wins");
+    check(slurp(*s, "data:movies/INTRO.VP6") == movie && slurp(*s, "data:Support/ereg.bin") == noise(33, 3), "stored files, any case");
+    Status st;
+    check(slurp(*s, "data:SDATA/empty.dat", &st).empty() && st == Status::ok, "an empty stored file opens and reads zero bytes");
+    check(slurp(*s, "data:TRACKS/DAMAGED.BUN", &st) == damaged_original && st == Status::ok && packs->stats().failures == 1, "a package that cannot be rebuilt falls back to the stored file of the same name");
+    check(slurp(*s, "data:TRACKS/DAMAGED.BUN") == damaged_original && packs->stats().failures == 1, "and does not try again");
+    StatInfo info;
+    check(s->stat("data:MOVIES/intro.vp6", info) == Status::ok && info.kind == EntryKind::file && info.size == movie.size() && info.read_only, "stat of a stored file: its size, nothing rebuilt");
+    check(s->stat("data:TRACKS/DAMAGED.BUN", info) == Status::ok && info.size == damaged_original.size(), "stat after the fallback");
+    check(s->stat("data:SOUND", info) == Status::ok && info.kind == EntryKind::directory && s->stat("data:NOPE", info) == Status::not_found, "folders come from the names");
+    const auto sound = names(*s, "data:SOUND");
+    check(sound == std::vector<std::string>{"music.mus:1000"}, "listing shows the stored file with its size");
+    const auto root = names(*s, "data:");
+    check(std::count(root.begin(), root.end(), "SOUND/") == 1 && std::count(root.begin(), root.end(), "SDATA/") == 1 && std::count(root.begin(), root.end(), "MOVIES/") == 1, "the root lists the archive's folders");
+    // positioned and sequential reads out of the mapping, and many readers of one stored file
+    auto h = s->open("data:MOVIES/intro.vp6", open_flags::read);
+    check(h.status == Status::ok, "open a stored file");
+    std::vector<std::byte> buf(1000);
+    size_t got = 0;
+    uint64_t pos = 0;
+    check(s->read_at(h.value, 69500, buf, got) == Status::ok && got == 500 && std::memcmp(buf.data(), movie.data() + 69500, 500) == 0, "read_at across the end");
+    check(s->seek(h.value, 100, SeekOrigin::set, pos) == Status::ok && s->read(h.value, buf, got) == Status::ok && got == 1000 && std::memcmp(buf.data(), movie.data() + 100, 1000) == 0, "seek and read");
+    check(s->seek(h.value, 0, SeekOrigin::end, pos) == Status::ok && pos == movie.size() && s->read(h.value, buf, got) == Status::ok && got == 0, "the end");
+    size_t w = 0;
+    std::byte one{};
+    check(s->write(h.value, {&one, 1}, w) != Status::ok, "stored files cannot be written");
+    s->close(h.value);
+    std::vector<std::thread> threads;
+    bool same = true;
+    for (int k = 0; k < 4; ++k) threads.emplace_back([&] { for (int i = 0; i < 5; ++i) if (slurp(*s, "data:SOUND/../MOVIES/intro.vp6") != movie || slurp(*s, "data:GLOBAL/GLOBALA.BUN") != bun) same = false; });
+    for (auto& th : threads) th.join();
+    check(same, "concurrent readers");
+    // writes still go below, next to a stored file of the same name
+    s->create_directory("data:UserFiles");
+    auto wh = s->open("data:UserFiles/profile.dat", open_flags::write | open_flags::create);
+    check(wh.status == Status::ok, "a save can be written in the folder behind the archive");
+    if (wh) s->close(wh.value);
+    (void)fo::Layout::app;
+    nue_assets_context_destroy(ctx);
+}
 }  // namespace
 
 int main() {
@@ -735,6 +799,7 @@ int main() {
     test_load_order(work);
     test_conversion(work);
     test_expansion_files(work);
+    test_whole_game_archive(work);
     nue_shutdown();
     std::error_code ec;
     fs::remove_all(work, ec);

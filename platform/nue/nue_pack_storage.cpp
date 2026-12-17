@@ -18,17 +18,27 @@ namespace {
 constexpr uint32_t kPackHandleBit = 0x80000000u;
 constexpr const char* kSuffix = ".nuepack";
 
-// The bytes of one rebuilt file (nue_alloc memory of the assets module).
+// The bytes of one file: rebuilt from a package (nue_alloc memory of the assets module), or a stored entry of an archive mapped in place.
 struct Blob {
     void* data = nullptr;
     size_t size = 0;
-    ~Blob() { if (data) nue_free(data); }
+    nue_file file = 0;                  // mapped: the archive, kept open for the mapping
+    nue_file_map_info map{};
+    bool mapped = false;
+    ~Blob() {
+        if (mapped) nue_file_unmap(file, &map);
+        if (file) nue_file_close(file);
+        if (!mapped && data) nue_free(data);
+    }
 };
 
 struct Entry {
     std::string vfs_path;           // "nfsu2-pk-1:TRACKS/STREAML4RA.BUN.nuepack", or the path of the archive (.obb) that holds it
     uint64_t archive_offset = 0, archive_size = 0;   // with an archive: where the package's bytes are in it (stored, not compressed)
     bool in_archive = false;
+    int root = 0;                   // the index of the package root it came from (0 = highest priority)
+    bool raw = false;               // not a package: a file of the game stored as it is in the archive, served by mapping it
+    std::shared_ptr<Entry> fallback;   // a package: the file of the same name stored raw (a lower root or the same archive), for when the package cannot be rebuilt
     std::string display;            // "TRACKS/STREAML4RA.BUN" as the package is named
     std::mutex rebuild;             // one rebuild of this file at a time; the others wait for its result
     std::shared_ptr<Blob> blob;     // the cache's reference (guarded by Impl::cache_mutex_)
@@ -70,6 +80,44 @@ bool ends_with_folded(const std::string& name, const char* suffix) {
     return name.size() > n && path::fold(std::string_view(name).substr(name.size() - n)) == suffix;
 }
 
+struct ZipEntry { std::string name; uint16_t method = 0; uint32_t csize = 0, usize = 0, local = 0; };
+
+// The central directory of a zip file (no zip64).
+bool read_zip_directory(const std::string& path, std::vector<ZipEntry>& out, std::string& why) {
+    nue_file file = 0;
+    if (nue_file_open(path.c_str(), NUE_OPEN_READ | NUE_OPEN_RANDOM, &file) < 0) { why = "cannot open the archive '" + path + "'"; return false; }
+    struct Closer { nue_file f; ~Closer() { nue_file_close(f); } } closer{file};
+    uint64_t total = 0;
+    nue_file_size(file, &total);
+    if (total < 22) { why = "'" + path + "' is not a zip archive"; return false; }
+    const size_t tail = size_t(std::min<uint64_t>(total, 22 + 65535));
+    std::vector<uint8_t> buf(tail);
+    size_t got = 0;
+    nue_file_read_at(file, total - tail, buf.data(), tail, &got);
+    size_t eocd = std::string::npos;
+    for (size_t i = got >= 22 ? got - 22 + 1 : 0; i-- > 0;) if (le32(&buf[i]) == 0x06054b50u) { eocd = i; break; }
+    if (eocd == std::string::npos) { why = "'" + path + "' is not a zip archive (no end record)"; return false; }
+    const uint32_t count = le16(&buf[eocd + 10]), cd_size = le32(&buf[eocd + 12]), cd_offset = le32(&buf[eocd + 16]);
+    if (count == 0xFFFF || cd_size == 0xFFFFFFFFu || cd_offset == 0xFFFFFFFFu) { why = "'" + path + "' needs zip64 (over 4 GB or 65535 entries): not supported"; return false; }
+    std::vector<uint8_t> cd(cd_size);
+    if (cd_size && (nue_file_read_at(file, cd_offset, cd.data(), cd_size, &got) < 0 || got != cd_size)) { why = "'" + path + "': the central directory cannot be read"; return false; }
+    size_t pos = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (pos + 46 > cd.size() || le32(&cd[pos]) != 0x02014b50u) { why = "'" + path + "': damaged central directory"; return false; }
+        const uint16_t name_len = le16(&cd[pos + 28]), extra_len = le16(&cd[pos + 30]), comment_len = le16(&cd[pos + 32]);
+        if (pos + 46 + name_len > cd.size()) { why = "'" + path + "': damaged central directory"; return false; }
+        ZipEntry e;
+        e.method = le16(&cd[pos + 10]);
+        e.csize = le32(&cd[pos + 20]);
+        e.usize = le32(&cd[pos + 24]);
+        e.local = le32(&cd[pos + 42]);
+        e.name.assign(reinterpret_cast<const char*>(&cd[pos + 46]), name_len);
+        out.push_back(std::move(e));
+        pos += 46 + size_t(name_len) + extra_len + comment_len;
+    }
+    return true;
+}
+
 class Impl final : public PackStorage {
 public:
     Impl(std::unique_ptr<Storage> inner, const PackOptions& o) : inner_(std::move(inner)), options_(o), game_root_(path::fold(o.game_root)) {}
@@ -95,6 +143,7 @@ public:
         std::string first_problem;
         bool any_root = false;
         for (const std::string& native : roots) {   // the first root wins for a file that several have (patch before main)
+            current_root_ = int(&native - roots.data());
             {   // an archive (an Android OBB: a zip with the packages stored in it) instead of a folder
                 nue_stat st;
                 NUE_STRUCT_INIT(&st);
@@ -132,66 +181,64 @@ public:
                     if (f.directory) { pending.push_back(rel); continue; }
                     if (!ends_with_folded(f.name, kSuffix)) continue;
                     const std::string display = rel.substr(0, rel.size() - std::strlen(kSuffix));
-                    if (packages_.count(path::fold(display))) continue;   // an earlier root has it
                     auto entry = std::make_shared<Entry>();
                     entry->vfs_path = mount_root + ":" + rel;
                     entry->display = display;
-                    packages_[path::fold(entry->display)] = entry;
-                    add_to_tree(entry->display);
+                    entry->root = current_root_;
+                    add_source(std::move(entry));
                 }
             }
             any_root = any_root || listed;
         }
         if (!any_root) return fail(first_problem.empty() ? "no readable package root" : first_problem);
-        stats_.packages = packages_.size();
+        for (const auto& kv : packages_) (kv.second->raw ? stats_.archived_files : stats_.packages)++;
         return true;
     }
 
-    // The packages of a zip file whose entries are stored, not compressed (tools/make_obb.py): the central directory is read, the packages stay in the file and are mapped when used.
-    // No zip64: the file is under 4 GB.
+    // The entries of a zip file whose entries are stored, not compressed (tools/make_obb.py): packages (X.nuepack, rebuilt into the game's file when used) and the game's other
+    // files as they are (served by mapping them). The central directory is read once; the bytes stay in the file. No zip64: the file is under 4 GB.
     bool index_archive(const std::string& path, std::string& why) {
+        std::vector<ZipEntry> entries;
+        if (!read_zip_directory(path, entries, why)) return false;
         nue_file file = 0;
         if (nue_file_open(path.c_str(), NUE_OPEN_READ | NUE_OPEN_RANDOM, &file) < 0) { why = "cannot open the archive '" + path + "'"; return false; }
         struct Closer { nue_file f; ~Closer() { nue_file_close(f); } } closer{file};
-        uint64_t total = 0;
-        nue_file_size(file, &total);
-        if (total < 22) { why = "'" + path + "' is not a zip archive"; return false; }
-        const size_t tail = size_t(std::min<uint64_t>(total, 22 + 65535));
-        std::vector<uint8_t> buf(tail);
-        size_t got = 0;
-        nue_file_read_at(file, total - tail, buf.data(), tail, &got);
-        size_t eocd = std::string::npos;
-        for (size_t i = got >= 22 ? got - 22 + 1 : 0; i-- > 0;) if (le32(&buf[i]) == 0x06054b50u) { eocd = i; break; }
-        if (eocd == std::string::npos) { why = "'" + path + "' is not a zip archive (no end record)"; return false; }
-        const uint32_t count = le16(&buf[eocd + 10]), cd_size = le32(&buf[eocd + 12]), cd_offset = le32(&buf[eocd + 16]);
-        if (count == 0xFFFF || cd_size == 0xFFFFFFFFu || cd_offset == 0xFFFFFFFFu) { why = "'" + path + "' needs zip64 (over 4 GB): not supported"; return false; }
-        std::vector<uint8_t> cd(cd_size);
-        if (cd_size && (nue_file_read_at(file, cd_offset, cd.data(), cd_size, &got) < 0 || got != cd_size)) { why = "'" + path + "': the central directory cannot be read"; return false; }
-        size_t pos = 0;
-        for (uint32_t i = 0; i < count; ++i) {
-            if (pos + 46 > cd.size() || le32(&cd[pos]) != 0x02014b50u) { why = "'" + path + "': damaged central directory"; return false; }
-            const uint16_t method = le16(&cd[pos + 10]), name_len = le16(&cd[pos + 28]), extra_len = le16(&cd[pos + 30]), comment_len = le16(&cd[pos + 32]);
-            const uint32_t csize = le32(&cd[pos + 20]), usize = le32(&cd[pos + 24]), local = le32(&cd[pos + 42]);
-            if (pos + 46 + name_len > cd.size()) { why = "'" + path + "': damaged central directory"; return false; }
-            std::string name(reinterpret_cast<const char*>(&cd[pos + 46]), name_len);
-            pos += 46 + size_t(name_len) + extra_len + comment_len;
-            if (name.empty() || name.back() == '/' || !ends_with_folded(name, kSuffix)) continue;
-            if (method != 0 || csize != usize) { if (why.empty()) why = "'" + path + "': '" + name + "' is compressed; the archive must store its packages (tools/make_obb.py)"; continue; }
+        for (const ZipEntry& e : entries) {
+            if (e.name.empty() || e.name.back() == '/') continue;
+            if (e.method != 0 || e.csize != e.usize) { if (why.empty()) why = "'" + path + "': '" + e.name + "' is compressed; the archive must store its entries (tools/make_obb.py)"; continue; }
             uint8_t local_header[30];
-            if (nue_file_read_at(file, local, local_header, sizeof local_header, &got) < 0 || got != sizeof local_header || le32(local_header) != 0x04034b50u) { why = "'" + path + "': damaged entry '" + name + "'"; continue; }
-            const std::string display = name.substr(0, name.size() - std::strlen(kSuffix));
-            if (packages_.count(path::fold(display))) continue;   // an earlier root has it
+            size_t got = 0;
+            if (nue_file_read_at(file, e.local, local_header, sizeof local_header, &got) < 0 || got != sizeof local_header || le32(local_header) != 0x04034b50u) { why = "'" + path + "': damaged entry '" + e.name + "'"; continue; }
+            const bool is_package = ends_with_folded(e.name, kSuffix);
             auto entry = std::make_shared<Entry>();
             entry->vfs_path = path;
             entry->in_archive = true;
-            entry->archive_offset = uint64_t(local) + 30 + le16(local_header + 26) + le16(local_header + 28);
-            entry->archive_size = usize;
-            entry->display = display;
-            packages_[path::fold(display)] = entry;
-            add_to_tree(display);
+            entry->raw = !is_package;
+            entry->root = current_root_;
+            entry->archive_offset = uint64_t(e.local) + 30 + le16(local_header + 26) + le16(local_header + 28);
+            entry->archive_size = e.usize;
+            entry->display = is_package ? e.name.substr(0, e.name.size() - std::strlen(kSuffix)) : e.name;
+            if (entry->raw) entry->known_size = e.usize;
+            add_source(std::move(entry));
         }
         why.clear();
         return true;
+    }
+    // A package or a raw file by the game's name; the first root that has the name wins (patch before main), and a raw file of the same name behind a package is that package's fallback.
+    void add_source(std::shared_ptr<Entry> entry) {
+        const std::string key = path::fold(entry->display);
+        const auto it = packages_.find(key);
+        if (it == packages_.end()) {
+            add_to_tree(entry->display, entry->raw ? entry->archive_size : 0);
+            packages_[key] = std::move(entry);
+            return;
+        }
+        Entry& have = *it->second;
+        if (!have.raw && entry->raw && !have.fallback) have.fallback = std::move(entry);
+        else if (have.raw && !entry->raw && have.root == entry->root) {   // the archive holds both forms of one file: the package is preferred, the raw file backs it up
+            entry->fallback = it->second;
+            it->second = std::move(entry);
+        }
     }
 
     // ------------------------------------------------------------------------------------------------------------ PackStorage
@@ -218,11 +265,15 @@ public:
             auto loose = inner_->open(p, flags);
             if (loose.status != Status::not_found) return loose;
         }
-        if (entry->broken) { auto loose = inner_->open(p, flags); return loose.status == Status::not_found ? Result<FileHandle>{Status::io_error, {}} : loose; }
         auto file = std::make_shared<PackFile>();
-        file->entry = std::move(entry);
-        // Rebuilt now, not at the first read: a package that cannot be rebuilt is found out here, where the inner storage's file can still take over.
-        if (ensure(*file) != Status::ok) {
+        // Rebuilt (or mapped) now, not at the first read: a package that cannot be rebuilt is found out here, where the raw file of the same name in the archive, or the inner storage's
+        // file, can still take over.
+        for (entry = usable(entry); entry; entry = usable(entry->fallback)) {
+            file->entry = entry;
+            file->blob.reset();
+            if (ensure(*file) == Status::ok) break;
+        }
+        if (!entry) {
             auto loose = inner_->open(p, flags);
             return loose.status == Status::not_found ? Result<FileHandle>{Status::io_error, {}} : loose;
         }
@@ -293,10 +344,9 @@ public:
     Status flush(FileHandle h) override { return h.value & kPackHandleBit ? Status::ok : inner_->flush(h); }
 
     Status stat(std::string_view p, StatInfo& out) override {
-        std::shared_ptr<Entry> entry = find(p);
-        if (entry && entry->broken) entry = nullptr;
+        std::shared_ptr<Entry> entry = usable(find(p));
         if (entry && options_.policy == PackPolicy::pack_first) {
-            if (stat_pack(*entry, out) == Status::ok) return Status::ok;
+            for (; entry; entry = usable(entry->fallback)) if (stat_pack(*entry, out) == Status::ok) return Status::ok;
             return inner_->stat(p, out);
         }
         const Status s = inner_->stat(p, out);
@@ -323,16 +373,21 @@ public:
             e.name = child.name;
             e.info.kind = child.directory ? EntryKind::directory : EntryKind::file;
             e.info.read_only = true;
-            if (!child.directory) e.info.size = cached_size(dir.empty() ? child.name : dir + "/" + child.name);
+            if (!child.directory) e.info.size = child.size ? child.size : cached_size(dir.empty() ? child.name : dir + "/" + child.name);
             out.push_back(std::move(e));
         }
         return Status::ok;
     }
 
 private:
-    struct Child { std::string name; bool directory; };
+    struct Child { std::string name; bool directory; uint64_t size = 0; };
 
-    void add_to_tree(const std::string& display) {
+    // The entry itself, or the first of its fallbacks that has not failed; null when none is left.
+    static std::shared_ptr<Entry> usable(std::shared_ptr<Entry> e) {
+        while (e && e->broken) e = e->fallback;
+        return e;
+    }
+    void add_to_tree(const std::string& display, uint64_t size = 0) {
         std::vector<std::string> segments;
         path::normalize_relative(display, segments);
         std::string dir;
@@ -340,7 +395,7 @@ private:
             auto& children = tree_[path::fold(dir)];
             const bool last = i + 1 == segments.size();
             const std::string key = path::fold(segments[i]);
-            if (std::none_of(children.begin(), children.end(), [&](const Child& c) { return path::fold(c.name) == key; })) children.push_back({segments[i], !last});
+            if (std::none_of(children.begin(), children.end(), [&](const Child& c) { return path::fold(c.name) == key; })) children.push_back({segments[i], !last, last ? size : 0});
             if (!last) dir = dir.empty() ? segments[i] : dir + "/" + segments[i];
         }
         // every folder with children is a key of tree_ even when only its children are packaged
@@ -437,6 +492,20 @@ private:
         return nue_pack_open_memory(ctx_, out.map.data, out.map.size, 0, &out.pack);
     }
 
+    std::shared_ptr<Blob> map_raw(const Entry& entry, std::string& why) {
+        auto blob = std::make_shared<Blob>();
+        if (entry.archive_size == 0) return blob;   // an empty file: nothing to map (a size of 0 would mean "to the end")
+        nue_result r = nue_file_open(entry.vfs_path.c_str(), NUE_OPEN_READ | NUE_OPEN_RANDOM, &blob->file);
+        if (r < 0) { why = std::string("cannot open the archive: ") + nue_get_last_error_message(); return nullptr; }
+        NUE_STRUCT_INIT(&blob->map);
+        r = nue_file_map(blob->file, entry.archive_offset, size_t(entry.archive_size), &blob->map);
+        if (r < 0) { why = std::string("cannot map the entry: ") + nue_get_last_error_message(); return nullptr; }
+        blob->mapped = true;
+        blob->data = const_cast<void*>(blob->map.data);
+        blob->size = blob->map.size;
+        return blob;
+    }
+
     // The game's file from its package: from the cache, or rebuilt (and cached when it fits the budget).
     std::shared_ptr<Blob> acquire(Entry& entry, std::string& why) {
         {
@@ -449,6 +518,16 @@ private:
             if (entry.blob) { ++stats_.cache_hits; touch(entry); return entry.blob; }
         }
         const auto started = std::chrono::steady_clock::now();
+        if (entry.raw) {   // a stored file of an archive: mapped where it is, not cached (the operating system's page cache is the cache)
+            auto mapped = map_raw(entry, why);
+            if (!mapped) {
+                entry.broken = true;
+                std::lock_guard lock(cache_mutex_);
+                ++stats_.failures;
+                stats_.last_failure = entry.display + ": " + why;
+            }
+            return mapped;
+        }
         auto blob = std::make_shared<Blob>();
         if (!rebuild(entry, *blob, why)) {
             entry.broken = true;
@@ -522,6 +601,7 @@ private:
     std::string game_root_;
     nue_assets_context ctx_ = nullptr;
     std::vector<std::string> mount_roots_;
+    int current_root_ = 0;
     std::map<std::string, std::shared_ptr<Entry>> packages_;        // folded relative path of the game's file -> its package
     std::map<std::string, std::vector<Child>> tree_;                 // folded folder -> what the packages put in it
     std::mutex cache_mutex_;
@@ -538,6 +618,20 @@ std::unique_ptr<PackStorage> make_pack_storage(std::unique_ptr<Storage> inner, c
     auto impl = std::make_unique<Impl>(std::move(inner), options);
     if (!impl->init(error)) return nullptr;
     return impl;
+}
+
+std::vector<std::string> archive_top_folders(const std::string& archive_path) {
+    std::vector<ZipEntry> entries;
+    std::string why;
+    std::vector<std::string> out;
+    if (!read_zip_directory(archive_path, entries, why)) return out;
+    for (const ZipEntry& e : entries) {
+        const size_t slash = e.name.find('/');
+        if (slash == std::string::npos || slash == 0) continue;
+        const std::string top = e.name.substr(0, slash);
+        if (std::find(out.begin(), out.end(), top) == out.end()) out.push_back(top);
+    }
+    return out;
 }
 
 }  // namespace nfsu2::platform::nue_backend

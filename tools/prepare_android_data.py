@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
-"""Prepares, on the PC, what the Android app needs so that it plays without converting anything: the expansion file (OBB) and the loose files the OBB does not hold.
+"""Prepares, on the PC, what the Android app needs to play with nothing else on the phone: ONE expansion file (OBB) that holds the whole game.
 
     python tools/prepare_android_data.py --package org.nue.nfsu2 --game "<game folder>" --packs "<folder of .nuepack>" --out "<output folder>"
-                                         [--version 1] [--game-id nfsu2] [--unrebuildable list.txt]
+                                         [--version 1] [--unrebuildable list.txt]
 
-Writes, in the layout of the phone (copy each folder to the same place on the device):
-    <out>/Android/obb/<package>/main.<version>.<package>.obb       the packages (tools/make_obb.py)
-    <out>/Documents/NUE Recomp/<game-id>/...                         the loose files: what the OBB does not serve and the game needs
-    <out>/LEEME.txt                                                  where each thing goes
+Writes <out>/Android/obb/<package>/main.<version>.<package>.obb (copy it to /sdcard/Android/obb/<package>/) and <out>/LEEME.txt. The OBB is a zip with its entries stored (tools/make_obb.py)
+holding: every package of --packs (ASTC textures: the program rebuilds the game's .BUN/.LZC/.BIN from it) except the ones --unrebuildable names, and every other file the game needs as it
+is, named by its own path (SOUND/, MOVIES/, SDATA, the vinyls, the files with no package, the packages the program cannot rebuild yet: their original files). The program serves both from
+the archive by mapping them; nothing is extracted, nothing is needed in Documents.
 
-The loose folder holds every file of the game folder that is not (a) served by a package in the OBB (b) a developer's leftover (logs, executables, dumps, installer, saves). It is
-only COPIED from the game folder: nothing there is modified. --unrebuildable names the game files whose packages the program cannot rebuild yet (nue_pack_real_tests prints them
-as NOREB): their packages stay out of the OBB and their loose files go in the loose folder.
-
-Checked at the end, against assets/game_manifest.txt (SHA-256 and size of every resource file): each of those files is either a package of the OBB or a loose file whose SHA-256
-is the expected one, and the six data folders the launcher looks for exist in the loose folder. Game data: never commit the output."""
+Left out (a developer's leftovers, the installer, the program, the saves): logs, .exe/.dll/.pdb, #JIMBO, Uninstall, UserFiles, Support (except ereg.bin), two diagnostic dumps.
+The game folder is only read. Checked at the end against assets/game_manifest.txt (SHA-256 and size of every resource file): each is a package of the OBB or a stored entry with the expected
+SHA-256, every stored entry equals its source file, and the six folders the launcher looks for (GLOBAL, FRONTEND, CARS, TRACKS, SOUND, LANGUAGES) are in the OBB. Game data: never commit the output."""
 import argparse
 import hashlib
 import shutil
@@ -70,7 +67,6 @@ def main():
     parser.add_argument("--game", required=True, help="the game folder (the PC copy)")
     parser.add_argument("--packs", required=True, help="folder of .nuepack files made from it (tools/make_nuepack.py --platform mali)")
     parser.add_argument("--out", required=True)
-    parser.add_argument("--game-id", default="nfsu2")
     parser.add_argument("--unrebuildable", help="text file: game files (relative paths) whose packages are left out of the OBB")
     args = parser.parse_args()
     game, packs, out = Path(args.game), Path(args.packs), Path(args.out)
@@ -82,77 +78,80 @@ def main():
         excluded = {l.strip().replace("\\", "/").lower() for l in Path(args.unrebuildable).read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")}
 
     obb_dir = out / "Android" / "obb" / args.package
-    loose_dir = out / "Documents" / "NUE Recomp" / args.game_id
-    for folder in (obb_dir, loose_dir):
-        if folder.exists():
-            sys.exit(f"{folder} exists: remove it first (this script never overwrites)")
+    if obb_dir.exists():
+        sys.exit(f"{obb_dir} exists: remove it first (this script never overwrites)")
     obb_dir.mkdir(parents=True)
 
-    # 1. the expansion file
-    command = [sys.executable, str(HERE / "make_obb.py"), "--package", args.package, "--version", str(args.version), "--packs", str(packs), "--out", str(obb_dir)]
+    # 1. what goes in: the packages that are not excluded, then every wanted file of the game that no package stands for
+    package_names = {p.relative_to(packs).as_posix()[:-len(".nuepack")].lower() for p in packs.rglob("*.nuepack") if p.is_file()} - excluded
+    loose = []
+    for path in sorted(game.rglob("*")):
+        if path.is_file():
+            rel = path.relative_to(game).as_posix()
+            if wanted(rel) and rel.lower() not in package_names:
+                loose.append(rel)
+    list_file = out / "loose_list.txt"
+    list_file.write_text("\n".join(loose) + "\n", encoding="utf-8")
+    command = [sys.executable, str(HERE / "make_obb.py"), "--package", args.package, "--version", str(args.version), "--packs", str(packs), "--out", str(obb_dir),
+               "--loose-root", str(game), "--loose-list", str(list_file)]
     if args.unrebuildable:
         command += ["--exclude", args.unrebuildable]
     print(" ".join(command))
-    if subprocess.run(command).returncode:
+    code = subprocess.run(command).returncode
+    list_file.unlink()
+    if code:
         sys.exit("make_obb.py failed")
     obb = obb_dir / f"main.{args.version}.{args.package}.obb"
+
+    # 2. checks, reading the archive back
+    problems = []
     import zipfile
     with zipfile.ZipFile(obb) as zf:
-        in_obb = {i.filename[:-len(".nuepack")].lower() for i in zf.infolist() if i.filename.endswith(".nuepack")}
-
-    # 2. the loose files: everything wanted that the OBB does not serve
-    copied, skipped_served, total = 0, 0, 0
-    for path in sorted(game.rglob("*")):
-        if not path.is_file():
-            continue
-        rel = path.relative_to(game).as_posix()
-        if not wanted(rel):
-            continue
-        if rel.lower() in in_obb:
-            skipped_served += 1
-            continue
-        target = loose_dir / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, target)
-        copied += 1
-        total += path.stat().st_size
-    print(f"loose files: {copied} ({total / 1048576:.0f} MB); {skipped_served} game files are served by the OBB instead")
-
-    # 3. checks
-    problems = []
-    for key, (sha, size, rel) in sorted(manifest.items()):
-        if key in in_obb:
-            continue
-        loose = loose_dir / rel
-        if not loose.is_file():
-            problems.append(f"{rel}: neither in the OBB nor in the loose files")
-        elif loose.stat().st_size != size or sha256(loose) != sha:
-            problems.append(f"{rel}: the loose file is not the expected one")
-    for name in REQUIRED_DIRS:
-        folder = loose_dir / name
-        if not folder.is_dir() or not any(p.is_file() for p in folder.rglob("*")):
-            problems.append(f"{name}/: the loose folder has no file in it (the launcher looks for the folder)")
-    print(f"manifest check: {len(manifest)} resource files, {len(in_obb)} in the OBB, {len(manifest) - len(in_obb)} loose, {len(problems)} problem(s)")
+        infos = {i.filename: i for i in zf.infolist()}
+        if any(i.compress_type != zipfile.ZIP_STORED for i in infos.values()):
+            problems.append("an entry is compressed")
+        stored_packages = {n[:-len(".nuepack")].lower() for n in infos if n.endswith(".nuepack")}
+        stored_raw = {n.lower(): n for n in infos if not n.endswith(".nuepack")}
+        for key, (sha, size, rel) in sorted(manifest.items()):
+            if key in stored_packages:
+                continue
+            name = stored_raw.get(key)
+            if name is None:
+                problems.append(f"{rel}: in neither form in the OBB")
+                continue
+            digest = hashlib.sha256()
+            with zf.open(name) as f:
+                for block in iter(lambda: f.read(1 << 20), b""):
+                    digest.update(block)
+            if infos[name].file_size != size or digest.hexdigest() != sha:
+                problems.append(f"{rel}: the stored file is not the expected one")
+        for key, name in sorted(stored_raw.items()):   # every stored entry is its source file (the ones the manifest does not list too)
+            src = game / name
+            if key in manifest or not src.is_file():
+                continue
+            if infos[name].file_size != src.stat().st_size:
+                problems.append(f"{name}: the stored size differs from the source")
+        tops = {n.split("/")[0] for n in infos if "/" in n}
+        for name in REQUIRED_DIRS:
+            if name not in tops:
+                problems.append(f"{name}/: not in the OBB (the launcher looks for the folder)")
+    raw_bytes = sum(infos[n].file_size for n in stored_raw.values())
+    print(f"OBB: {len(stored_packages)} packages and {len(stored_raw)} stored files ({raw_bytes / 1048576:.0f} MB), {obb.stat().st_size / 1048576:.0f} MB in all; manifest check: {len(manifest)} resource files, {len(problems)} problem(s)")
     for p in problems:
         print("  PROBLEM:", p)
 
-    (out / "LEEME.txt").write_text(f"""NFS Underground 2 for Android: data prepared on the PC (do not commit: game data)
+    (out / "LEEME.txt").write_text(f"""NFS Underground 2 for Android: the whole game in one expansion file (do not commit: game data)
 
-Copy each folder to the same place on the phone (internal storage, /storage/emulated/0/):
+  Android/obb/{args.package}/main.{args.version}.{args.package}.obb   ({obb.stat().st_size / 1048576:.0f} MB)
+      -> /storage/emulated/0/Android/obb/{args.package}/
 
-  Android/obb/{args.package}/main.{args.version}.{args.package}.obb
-      -> /storage/emulated/0/Android/obb/{args.package}/      the packages (textures for ASTC GPUs, Mali). One file, {obb.stat().st_size / 1048576:.0f} MB.
-  Documents/NUE Recomp/{args.game_id}/
-      -> /storage/emulated/0/Documents/NUE Recomp/{args.game_id}/   the files the OBB does not hold: sound, movies, SDATA, vinyls, the files with no package
-         and the {len(excluded)} packages the program cannot rebuild yet. {copied} files, {total / 1048576:.0f} MB.
+Nothing else goes on the phone: no Documents/NUE Recomp folder, no conversion. The OBB holds {len(stored_packages)} packages (ASTC textures for Mali and the other ASTC GPUs; the program rebuilds the
+game's own files from them) and {len(stored_raw)} files as they are (sound, movies, SDATA, the vinyls, the {len(excluded)} files whose packages the program cannot rebuild yet...).
 
 With adb (from this folder):
   adb shell mkdir -p /sdcard/Android/obb/{args.package}
   adb push Android/obb/{args.package}/main.{args.version}.{args.package}.obb /sdcard/Android/obb/{args.package}/
-  adb shell mkdir -p "/sdcard/Documents/NUE Recomp"
-  adb push "Documents/NUE Recomp/{args.game_id}" "/sdcard/Documents/NUE Recomp/"
 
-The first start of the app asks for access to all files (the loose folder is read from Documents). With the OBB present the app converts nothing.
 Made by tools/prepare_android_data.py from the game folder and the packages of tools/make_nuepack.py --platform mali.
 """, encoding="utf-8")
     sys.exit(1 if problems else 0)

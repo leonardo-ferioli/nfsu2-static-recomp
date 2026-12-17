@@ -7,6 +7,8 @@
 //   nue_pack_real_tests <game dir> <package dir> --all              every file that has a package (about 750 files, minutes) except the biggest ones
 //   nue_pack_real_tests <game dir> <package dir> --all --big        also the 100 MB+ track streaming files
 //   ... --strict                                                    a package NUE cannot rebuild (47 of 768 today) is a failure instead of a note
+//   ... --obb FILE --obb-only                                       with nothing behind the archive (an empty folder is the game folder): every file of the real game folder that the archive names is
+//                                                                   read through the storage and compared with the real one
 //   ... --obb FILE                                                  read the packages out of an expansion file made by tools/make_obb.py instead of the folder
 //   nue_pack_real_tests <game dir> <package dir> --measure REL      one file in this process only, for its time and memory: REL = "TRACKS/STREAML4RD.BUN"
 // Without a game folder or a package folder it says so and passes.
@@ -157,7 +159,7 @@ int main(int argc, char** argv) {
     const fs::path game = fs::u8path(argv[1]), package_dir = fs::u8path(argv[2]);
     std::error_code ec;
     if (!fs::is_directory(game / "GLOBAL", ec) || !fs::is_directory(package_dir / "GLOBAL", ec)) { std::puts("nue_pack_real_tests: skipped (no game folder or no packages)"); return 0; }
-    bool all = false, big = false, strict = false;
+    bool all = false, big = false, strict = false, obb_only = false;
     std::string measure, convert_to, obb, only, variants_text = "astc";
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
@@ -168,6 +170,7 @@ int main(int argc, char** argv) {
         else if (a == "--convert-to" && i + 1 < argc) convert_to = argv[++i];
         else if (a == "--only" && i + 1 < argc) only = argv[++i];
         else if (a == "--obb" && i + 1 < argc) obb = argv[++i];
+        else if (a == "--obb-only") obb_only = true;
         else if (a == "--variants" && i + 1 < argc) variants_text = argv[++i];
     }
     nue_init_desc init;
@@ -189,6 +192,7 @@ int main(int argc, char** argv) {
         MountDesc m;
         m.root = "data";
         m.native_path = game.string();
+        if (obb_only) { m.native_path = (fs::temp_directory_path() / ("nfsu2_pack_real_empty_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))).string(); m.create_directory = true; }
         if (inner->mount(m) != Status::ok) { std::fprintf(stderr, "cannot mount %s\n", game.string().c_str()); return 1; }
         nue_backend::PackOptions o;
         o.package_root = obb.empty() ? package_dir.string() : obb;   // --obb FILE: the packages are read out of that expansion file (tools/make_obb.py)
@@ -272,7 +276,50 @@ int main(int argc, char** argv) {
                 if (bad) status = 1;
             }
         } else
-        if (!measure.empty()) {
+        if (obb_only) {
+            // The whole game from the expansion file alone: nothing behind it (an empty folder is the game folder). Every file of the real game folder that the archive names (a package
+            // or a stored file) is read through the storage and compared with the real file: SHA-256 for the files that are the game's own bytes, decoded content for a .LZC.
+            uint32_t checked = 0, raw_checked = 0, wrong = 0, missing_from_archive = 0;
+            uint64_t bytes = 0;
+            const auto t = std::chrono::steady_clock::now();
+            std::vector<std::string> names;
+            for (auto it = fs::recursive_directory_iterator(game, ec); it != fs::recursive_directory_iterator(); it.increment(ec)) {
+                if (ec) break;
+                if (it->is_regular_file()) names.push_back(fs::relative(it->path(), game).generic_string());
+            }
+            std::sort(names.begin(), names.end());
+            for (const auto& rel : names) {
+                if (!packs->has_package("data:" + rel)) { ++missing_from_archive; continue; }
+                std::vector<uint8_t> served;
+                const uint64_t fails = packs->stats().failures;
+                if (!read_all(*packs, "data:" + rel, served) || packs->stats().failures != fails) { std::printf("  CANNOT READ %s\n", rel.c_str()); ++wrong; continue; }
+                StatInfo info;
+                if (packs->stat("data:" + rel, info) != Status::ok || info.size != served.size()) { std::printf("  STAT SIZE %s\n", rel.c_str()); ++wrong; continue; }
+                const bool lzc = rel.size() > 4 && (rel.substr(rel.size() - 4) == ".lzc" || rel.substr(rel.size() - 4) == ".LZC");
+                uint8_t a[32], b[32];
+                uint64_t n = 0;
+                bool same;
+                if (lzc && served.size() != fs::file_size(game / rel, ec)) {   // a package's recompressed stream: the decoded content must be the same
+                    const auto loose = read_loose(game / rel);
+                    void *x = nullptr, *y = nullptr;
+                    size_t xs = 0, ys = 0;
+                    same = nue_assets_codec_decode(ctx, "jdlz", loose.data(), loose.size(), &x, &xs) >= 0 && nue_assets_codec_decode(ctx, "jdlz", served.data(), served.size(), &y, &ys) >= 0 && xs == ys && std::memcmp(x, y, xs) == 0;
+                    if (x) nue_free(x);
+                    if (y) nue_free(y);
+                } else {
+                    same = hash_loose(game / rel, a, n);
+                    nue_sha256(served.data(), served.size(), b);
+                    same = same && n == served.size() && std::memcmp(a, b, 32) == 0;
+                    ++raw_checked;
+                }
+                if (!same) { std::printf("  DIFFERENT %s\n", rel.c_str()); ++wrong; }
+                ++checked;
+                bytes += served.size();
+            }
+            std::printf("from the archive alone: %u file(s) read and compared (%u byte for byte, %.0f MB), %u wrong, %u files of the game folder are not in it (%.1f s); %llu packages, %llu stored files; peak working set %.0f MB\n",
+                        checked, raw_checked, double(bytes) / 1048576.0, wrong, missing_from_archive, seconds_since(t), (unsigned long long)packs->stats().packages, (unsigned long long)packs->stats().archived_files, memory_now().peak_working_mb);
+            status = wrong ? 1 : 0;
+        } else if (!measure.empty()) {
             const Memory before = memory_now();
             std::vector<uint8_t> bytes;
             const auto t = std::chrono::steady_clock::now();
