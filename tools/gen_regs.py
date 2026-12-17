@@ -371,6 +371,7 @@ def emit_page_regs(GF, RegEmitter, prog, page, insns, live_out):
         dyn = dyn_mask_of(fn, prog)
         em = RegEmitter(page, addrs, {start}, prog, start, written, dyn)
         em.block_info = GF.analyze_blocks(fn, {start})
+        em.x87_runs = GF.x87_run_plan(fn, em.block_info, addrs, em.on_page)
         body = "".join(em.instruction(i) for i in fn)
         referenced |= em.referenced
         pieces.append(emit_function(GF, prog, start, fn, written, dyn, body))
@@ -397,7 +398,8 @@ def emit_page_regs(GF, RegEmitter, prog, page, insns, live_out):
 def emit_function(GF, prog, start, fn, written, dyn, body):
     out = [f"PN u32 blk_{start:x}({declare_args()}){{"]
     # Arena hosts: the base of guest memory is read once per function (fast_arena.hpp).
-    out.append(("NFSU2_ARENA_LOCAL " if GF.HOST != "x86_32" else "") + "u8* const R=c.regs.data();u32 nx=0,fpc=0;const char* fm=nullptr;")
+    out.append(("NFSU2_ARENA_LOCAL " if GF.HOST != "x86_32" else "") + "u8* const R=c.regs.data();u32 nx=0,fpc=0;const char* fm=nullptr;"
+               + ("X87_RUN_VARS" if "XB();" in body else ""))
     out.append("alignas(4) u8 G[32];alignas(16) u8 F[32];")
     out.append("".join(f"w4(G+{4 * k},a{k});" for k in PASSED) + f"__builtin_memcpy(F,R+{F_LO},{F_HI - F_LO});")
     spill_flags = ""

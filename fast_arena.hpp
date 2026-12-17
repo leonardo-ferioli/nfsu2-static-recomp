@@ -6,7 +6,7 @@
 // translated code runs (it is set when the arena is created and cleared when it is destroyed).
 #include "fast.hpp"
 #ifndef NFSU2_GUEST_IDENTITY
-#define NFSU2_ARENA_LOCAL [[maybe_unused]] ::nfsu2raw::u8* const AB_ = ::nfsu2::guest::g_arena_base;
+#define NFSU2_ARENA_LOCAL [[maybe_unused]] ::nfsu2raw::u8* const AB_ = ::nfsu2::guest::g_arena_base; __builtin_assume_separate_storage(AB_, &c);
 #define gp(a) static_cast<void*>(AB_ + static_cast<::nfsu2raw::u32>(a))
 #define m1(a) r1(gp(a))
 #define m2(a) r2(gp(a))

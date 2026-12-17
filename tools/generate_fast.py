@@ -342,6 +342,52 @@ def x87_defines():
             + ("#define NFSU2_X87_CHECK_STACK 1\n" if X87_CHECK else "") + ("#define NFSU2_X87_SHADOW 1\n" if X87_SHADOW else "") + "#include " + chr(34) + "x87v.hpp" + chr(34) + "\n")
 
 
+X87_RUN_CACHE = True   # --no-x87-runs: every virtual x87 instruction on the stack in Cpu::regs (x87_cached)
+
+
+def x87_cacheable(raw):
+    """Encodings that touch the x87 stack only through ST(i), push and pop (x87v.hpp CacheStack); the ones that read or write TOP or the whole
+    state (FNSTSW, FNSTENV/FLDENV, FNSAVE/FRSTOR, FNINIT, FDECSTP/FINCSTP) run on Cpu::regs between runs."""
+    body = raw[1:] if raw[:1] == bytes([0x9b]) else raw
+    op, modrm = body[0], body[1]
+    if modrm >> 6 != 3:
+        reg = (modrm >> 3) & 7
+        return not ((op == 0xd9 and reg in (4, 6)) or (op == 0xdd and reg in (4, 6, 7)))
+    return not ((op == 0xdf and modrm == 0xe0) or (op == 0xdb and modrm == 0xe3) or (op == 0xd9 and modrm in (0xf6, 0xf7)))
+
+
+def x87_run_plan(fn, block_info, page_addrs, on_page):
+    """{address: (first, last)} for the x87 instructions of a function that run on the cached stack: maximal runs of consecutive cacheable x87
+    instructions with no label a goto can reach inside them (a block leader, the end of a mod's replaced range, the next instruction of a mod
+    nop) and no mod prologue. Only the double virtual x87 without the validation modes."""
+    if not (X87_RUN_CACHE and X87_MODE == "double" and not X87_CHECK and not X87_SHADOW):
+        return {}
+    entries = set()
+    for ins in fn:
+        if ins.addr in MOD_HOOKS and MOD_HOOKS[ins.addr][1] is not None:
+            entries.add(MOD_HOOKS[ins.addr][1])
+        if ins.addr in MOD_NOPS:
+            entries.add(ins.addr + ins.length)
+    ok = []
+    for ins in fn:
+        raw = x87_encoding(ins)
+        ok.append(raw is not None and x87_cacheable(raw) and ins.addr not in MOD_HOOKS and ins.addr not in MOD_NOPS and ins.addr not in MOD_FORCE_JUMPS)
+    plan = {}
+    i = 0
+    while i < len(fn):
+        if not ok[i]:
+            i += 1
+            continue
+        j = i
+        while (j + 1 < len(fn) and ok[j + 1] and fn[j + 1].addr == fn[j].addr + fn[j].length and fn[j + 1].addr not in entries
+               and not block_info[fn[j + 1].addr][0] and fn[j + 1].addr in page_addrs and on_page(fn[j + 1].addr)):
+            j += 1
+        for k in range(i, j + 1):
+            plan[fn[k].addr] = (k == i, k == j)
+        i = j + 1
+    return plan
+
+
 def x87_encoding(ins):
     """The FPU opcode bytes of an x87 instruction (optionally after FWAIT), or None for anything else."""
     mnemonic = ins.asm.split()[0] if ins.asm else ""
@@ -630,6 +676,9 @@ class Emitter:
     def x87_virtual(self, ins, raw):
         """One x87 instruction on the virtual FPU of x87v.hpp (--x87 double | soft80): a template instance per encoding."""
         a = ins.addr
+        run = getattr(self, "x87_runs", {}).get(a)
+        if run is not None:
+            return self.x87_cached(ins, raw, *run)
         out = [self.head(a)]
         out.extend(self.mod_prologue(a, ins.length))
         memory = x87_address(raw, self.reg)
@@ -646,6 +695,33 @@ class Emitter:
                 out.append(f"x87v::insn<0x{body[0]:02x},0x{body[1]:02x}>(R,nullptr);")
         nxt = a + ins.length
         if nxt not in self.page_addrs or not self.on_page(nxt):
+            out.append(self.exit_static(nxt))
+        out.append("}")
+        return "\n".join(out) + "\n"
+
+    def x87_cached(self, ins, raw, first, last):
+        """An x87 instruction inside a run of them (x87_run_plan): the stack is the function's eight doubles XV, rotated by the TOP read when the
+        run begins, so every stack slot is a fixed element and the compiler keeps the values in registers; XB() loads the run, XE() writes back
+        the slots it changed and TOP (x87v.hpp)."""
+        a = ins.addr
+        out = [self.head(a)]
+        if first:
+            out.append("XB();")
+        memory = x87_address(raw, self.reg)
+        if memory is not None:
+            prefix, opcode, reg, expression = memory
+            if ins.mod_addresses:
+                expression = f"u32(r4(MODV+{ins.mod_addresses[0][1] * 4}))"
+            out.append(f"{{u32 ea_={expression};x87v::cinsn<0x{opcode:02x},0x{reg << 3:02x}>(R,XV,XDp,XDm,gp(ea_));}}")
+        else:
+            body = raw[1:] if raw[:1] == bytes([0x9b]) else raw
+            out.append(f"x87v::cinsn<0x{body[0]:02x},0x{body[1]:02x}>(R,XV,XDp,XDm,nullptr);")
+        if last:
+            out.append("XE();")
+        nxt = a + ins.length
+        if nxt not in self.page_addrs or not self.on_page(nxt):
+            if not last:
+                raise ValueError(f"x87 run at {a:x} leaves the function without its write-back")
             out.append(self.exit_static(nxt))
         out.append("}")
         return "\n".join(out) + "\n"
@@ -901,6 +977,44 @@ def write_if_changed(path, text):
                 time.sleep(0.25 * (attempt + 1))
 
 
+HASH_BITS = 19   # 524,288 slots for ~178,000 block entries: a load of one third, at most a few probes
+
+
+def write_hash_dispatch(f, regs, blocks):
+    """ent_dispatch of the aarch64 host: an open-addressing hash table from guest address to block function (linear probing, key 0 =
+    empty slot). The switch on the page and then on the address that the other hosts use becomes, on arm64, a binary search of eight to
+    ten compares per dynamic transfer (sparse cases get no jump table there): 9% of the game thread on a phone (simpleperf, ent_<page> and
+    ent_dispatch). A transfer to an address that is not a block entry still ends in ent_missing."""
+    size, shift = 1 << HASH_BITS, 32 - HASH_BITS
+    keys, fns = [0] * size, [None] * size
+    longest = 0
+    for a in blocks:
+        if a == 0:
+            raise ValueError("a block at guest address 0 would be the empty key of the dispatch table")
+        h = ((a * 0x9E3779B1) & 0xFFFFFFFF) >> shift
+        probes = 1
+        while keys[h]:
+            h = (h + 1) & (size - 1)
+            probes += 1
+        keys[h], fns[h] = a, a
+        longest = max(longest, probes)
+    for a in blocks:
+        f.write(f"PN u32 blk_{a:x}({regs.declare_args()});\n")
+    first = f"blk_{blocks[0]:x}"
+    f.write(f"// {len(blocks)} block entries in {size} slots, longest probe sequence {longest}\n")
+    f.write(f"using BlockFn=decltype(&{first});\n")
+    f.write(f"alignas(64) static const u32 kDispatchKeys[{size}]={{")
+    f.write(",".join(f"0x{k:x}" if k else "0" for k in keys))
+    f.write("};\n")
+    f.write(f"alignas(64) static const BlockFn kDispatchFns[{size}]={{")
+    f.write(",".join(f"blk_{k:x}" if k else "ent_missing" for k in fns))   # an empty slot matches only pc 0, which is no block either
+    f.write("};\n")
+    f.write(f"PN u32 ent_dispatch({regs.declare_args()}){{const u32 pc=c.pc;u32 h=u32(pc*0x9E3779B1u)>>{shift};\n"
+            f"for(;;){{const u32 k=kDispatchKeys[h];if(__builtin_expect(k==pc,1)){{[[clang::musttail]] return kDispatchFns[h]({regs.arg_names()});}}"
+            f"if(!k)break;h=(h+1)&{size - 1}u;}}\n"
+            f"[[clang::musttail]] return ent_missing({regs.arg_names()});}}\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--pages", help="comma-separated hex pages (e.g. 573,574) for development builds")
@@ -915,6 +1029,8 @@ def main():
                              "shape of the differential trace build). See tools/gen_regs.py and docs/REGISTER_PARAMS.md")
     parser.add_argument("--no-tail-calls", dest="tail_calls", action="store_false",
                         help="return to the dispatch loop on every page transfer")
+    parser.add_argument("--no-x87-runs", dest="x87_runs", action="store_false",
+                        help="virtual x87 (double): every instruction on the stack in Cpu::regs instead of runs of them on a cached stack in locals")
     parser.add_argument("--no-x87-passthrough", dest="x87_passthrough", action="store_false",
                         help="alias of --x87 pcode")
     parser.add_argument("--leaders", choices=("conservative", "tight"), default=None,
@@ -952,8 +1068,9 @@ def main():
         # The product shape unless an option that only exists in the page shape was asked for.
         page_only = args.local_regs or args.track_pc or not args.liveness or not args.tail_calls or args.pages
         args.reg_params = "off" if page_only else "x86:3"
-    global HOST, X87_MODE, X87_EA64, X87_CHECK, X87_SHADOW
+    global HOST, X87_MODE, X87_EA64, X87_CHECK, X87_SHADOW, X87_RUN_CACHE
     HOST = args.host
+    X87_RUN_CACHE = args.x87_runs
     X87_SHADOW = args.x87_shadow
     X87_CHECK = args.x87_check
     X87_MODE = args.x87 or ("double" if HOST == "aarch64" else "host")
@@ -1086,10 +1203,13 @@ def main():
             # The default of every dispatch switch is a tail call too: a plain call there (missing_instruction is cdecl) made each
             # switch save and restore XMM4-7 (regcall callee-saved) on every dynamic transfer.
             f.write(f"__attribute__((noinline)) PN u32 ent_missing({regs.declare_args()}){{missing_instruction(c.pc);}}\n")
-            f.write(f"PN u32 ent_dispatch({regs.declare_args()}){{switch(c.pc>>12){{\n")
-            for p in sorted(pages):
-                f.write(f"case 0x{p:x}:[[clang::musttail]] return ent_{p:x}({regs.arg_names()});\n")
-            f.write(f"default:[[clang::musttail]] return ent_missing({regs.arg_names()});}}}}\n")
+            if HOST == "aarch64":
+                write_hash_dispatch(f, regs, sorted(a for a in program.blocks if (a >> 12) in pages))
+            else:
+                f.write(f"PN u32 ent_dispatch({regs.declare_args()}){{switch(c.pc>>12){{\n")
+                for p in sorted(pages):
+                    f.write(f"case 0x{p:x}:[[clang::musttail]] return ent_{p:x}({regs.arg_names()});\n")
+                f.write(f"default:[[clang::musttail]] return ent_missing({regs.arg_names()});}}}}\n")
             # Speed layer (speed.hpp): a dynamic transfer outside the image, made from translated code through g_native_hook; when the
             # hook declines (or after a call that returns outside the image) this returns to the dispatch loop like XIT does.
             lo, hi = min(pages), max(pages)
