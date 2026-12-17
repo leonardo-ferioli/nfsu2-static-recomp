@@ -215,8 +215,9 @@ bool Platform64::dispatch(Cpu& c){
         return false;
     }
     if(token==exception_handler_token || token==exception_unwind_token || token==exception_filter_token)return exception_return(c);
-    // The common case (no trace, no stop, no callers count, no failure trace, no per-call frame timing: plain_, set by run()): a Direct3D method or an
-    // import with a handler goes straight to it, the same calls and the same results as the general path below without its checks.
+    // The common case (no stop, no callers count, no failure trace, no per-call frame timing: plain_, set by run()): a Direct3D method or an import with
+    // a handler goes straight to it, the same calls and the same results as the general path below without its checks. With the trace on, a handler's
+    // first call still takes the general path, which writes it to the trace.
     if(plain_ && !(token&15)){
         Handler* handler=nullptr;
         if(token>=method_token_base && token<method_token_base+method_token_slots*16){
@@ -226,7 +227,7 @@ bool Platform64::dispatch(Cpu& c){
             const size_t index=(token-import_token_base)>>4;
             if(index<std::size(imports))handler=slots_[index].get();
         }
-        if(handler){
+        if(handler && (!trace_open_ || ::nfsu2::atomic_ref<bool>(handler->noted).load(std::memory_order_relaxed))){
             ++handler->calls;
             if(handler->raw){handler->fn(c);return true;}
             const uint32_t value=handler->fn(c);
@@ -359,7 +360,8 @@ uint32_t Platform64::call_guest_words(uint32_t address,uint32_t ecx,uint32_t edx
 void Platform64::run(uint64_t budget,const std::filesystem::path& log){
     if(!log.empty()){trace_.open(log);if(!trace_)throw Fault("cannot create the platform trace");}   // empty: no trace (the launcher's trace=off)
     trace_<<"entry="<<hex(main_.pc)<<'\n';
-    plain_=!trace_.is_open() && stop_at_.empty() && callers_of_.empty() && !trace_fails_ && !frame_trace::calls_enabled();
+    trace_open_=trace_.is_open();
+    plain_=stop_at_.empty() && callers_of_.empty() && !trace_fails_ && !frame_trace::calls_enabled();
     try{
         execute(main_,return_sentinel,budget);
         throw Fault("guest entry point returned");
