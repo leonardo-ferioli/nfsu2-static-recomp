@@ -51,6 +51,7 @@ def main():
     parser.add_argument("--nue-pack", help="path of nue_pack(.exe)")
     parser.add_argument("--platform", default="mali", choices=("mali", "android", "apple", "pc", "all"), help="variants for make_nuepack.py with --game (default mali: ASTC)")
     parser.add_argument("--base", help="patch: the packages of the main file; only packages that differ are stored")
+    parser.add_argument("--exclude", help="a text file of game files (one relative path per line, e.g. GLOBAL/DYNTEX.BIN) whose packages are left out, for example the ones the program cannot rebuild yet")
     parser.add_argument("--keep", action="store_true", help="with --game: keep the packages made (in <out>/packs) instead of a temporary folder")
     args = parser.parse_args()
     if bool(args.packs) == bool(args.game):
@@ -78,8 +79,13 @@ def main():
             sys.exit(f"no .nuepack under {packs}")
         base = Path(args.base) if args.base else None
         chosen = []
+        excluded = set()
+        if args.exclude:
+            excluded = {line.strip().replace("\\", "/").lower() for line in Path(args.exclude).read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")}
         for f in files:
             rel = f.relative_to(packs).as_posix()
+            if rel[:-len(".nuepack")].lower() in excluded:
+                continue
             if base is not None:
                 old = base / rel
                 if old.is_file() and old.stat().st_size == f.stat().st_size and sha256(old) == sha256(f):
