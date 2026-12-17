@@ -93,7 +93,7 @@ adb pull /sdcard/Android/data/org.nue.nfsu2/files/logs
 The CI is the build. The steps it runs (Linux, NDK r28c, JDK 21, Gradle 9.8.2, SDK platform 36 and build tools 36.0.0):
 
 1. `python tools/generate_fast.py --host aarch64 --export-only --out generated_fast64`
-2. CMake with the NDK toolchain (`-DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26`), target `nfsu2_launcher64` -> `build/libmain.so`
+2. CMake with the NDK toolchain (`-DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29`), target `nfsu2_launcher64` -> `build/libmain.so`
 3. copy it to `android/build/native/arm64-v8a/` and run `gradle :app:assembleDebug -Pnfsu2.libs=build/native` in `android/`.
 
 Local builds of other targets than Windows are not made on this project's PC.
