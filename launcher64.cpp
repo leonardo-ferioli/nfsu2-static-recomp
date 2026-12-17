@@ -384,6 +384,7 @@ struct AppLayout {
     std::vector<fs::path> pack_roots;        // highest priority first: --pack-dir, packs/patch, patch OBB, packs/main, main OBB (a folder, or an .obb file)
     std::map<std::string, std::vector<std::string>> archive_folders;   // an expansion file root (a file) -> the first-level folders it holds (GLOBAL, CARS...)
     bool main_obb = false;                   // a main expansion file is mounted: it is the precompiled package, convert_packs=auto converts nothing
+    fs::path obb_folder;                     // where the expansion files were looked for (Android/obb/<package> or --obb-dir)
 };
 AppLayout g_layout;
 
@@ -445,6 +446,9 @@ void resolve_layout(const Config& config) {
     g_layout.folders = fo::resolve(in, &error);
     if (!g_layout.folders.valid()) { logger.info("app folders: " + error); read_archive_folders(); return; }
     g_layout.enabled = true;
+    // Android plays from the expansion file made on a PC and nothing else: no copy of the PC game in Documents is looked for (it would need all files access) unless
+    // --source-dir names one.
+    if (fo::current_host() == fo::Host::android && config.source_dir.empty()) g_layout.folders.documents.clear();
     const fs::path bad = fo::create(g_layout.folders);
     if (!bad.empty()) logger.info("app folders: cannot make " + bad.string());
     logger.info(std::string("app folders (") + fo::origin_name(g_layout.folders.app_data_origin) + "): " + g_layout.folders.app_data.string() + " (saves, mods, packs/main, packs/patch)");
@@ -452,6 +456,8 @@ void resolve_layout(const Config& config) {
     // OBB expansion files (Android: Android/obb/<package>; anywhere with --obb-dir): patch before main, each after the loose folder of its kind
     fs::path obb_folder = config.obb_dir;
     if (obb_folder.empty() && layout == fo::Layout::app && fo::current_host() == fo::Host::android) obb_folder = fo::obb_folder(in.nue_user_root);
+    g_layout.obb_folder = obb_folder;
+    logger.info("expansion files looked for in: " + (obb_folder.empty() ? std::string("(no folder known: pass --obb-dir)") : obb_folder.string()) + " and " + g_layout.folders.packs.string());
     std::vector<fs::path> patch_obb, main_obb;
     std::error_code ec;
     for (const fs::path& folder : {obb_folder, g_layout.folders.packs}) {   // Android/obb/<package> (or --obb-dir), and the app's own packs/
@@ -629,6 +635,7 @@ std::unique_ptr<nfsu2::platform::Storage> make_game_files(const Config& config) 
     if (!o.package_roots.empty()) {
         o.policy = effective_pack_first(config) ? nb::PackPolicy::pack_first : nb::PackPolicy::loose_first;
         o.cache_bytes = uint64_t(config.pack_cache_mb) << 20;
+        o.log = [](const std::string& text) { logger.info(text); };   // big rebuilds and mappings: time and the process' memory (a phone's limit)
         std::string error;
         auto packs = nb::make_pack_storage(std::move(storage), o, &error);
         if (!packs) throw std::runtime_error("the package folders cannot be used: " + error);
@@ -652,6 +659,11 @@ std::unique_ptr<nfsu2::platform::Storage> make_game_files(const Config& config) 
 void convert_assets(const Config& config, nue_gfx gfx, const fs::path& game) {
     namespace nb = nfsu2::platform::nue_backend;
     if (config.convert_packs == "off" || !g_layout.folders.valid()) return;
+    if (config.convert_packs == "auto" && nfsu2::platform::folders::current_host() == nfsu2::platform::folders::Host::android) {
+        // The phone never converts: its packages come made from the PC, in the expansion file.
+        logger.info("package conversion: off on Android (the expansion file made on a PC is the game; convert_packs=on converts anyway)");
+        return;
+    }
     if (config.convert_packs == "auto" && g_layout.main_obb) {
         // The expansion file is the package made on a PC: the loose files next to it are the ones it does not hold (sound, movies, ...), nothing to convert.
         logger.info("package conversion: a main expansion file (.obb) is mounted, it is the precompiled package; nothing converted (convert_packs=on converts anyway)");
@@ -736,6 +748,13 @@ int run(int argc, char** argv) {
     logger.info(describe(config));
 
     resolve_layout(config);
+    if (nfsu2::platform::folders::current_host() == nfsu2::platform::folders::Host::android && config.game_dir.empty() && config.pack_dir.empty() && !g_layout.main_obb) {
+        // The phone's game is the expansion file and nothing else (android/README.md): without it there is nothing to play.
+        report_failure("Falta el archivo del juego (main.<version>.org.nue.nfsu2.obb). Copielo del PC a:\n  " +
+                       (g_layout.obb_folder.empty() ? std::string("/sdcard/Android/obb/org.nue.nfsu2/") : g_layout.obb_folder.string()) +
+                       "\n(tools/prepare_android_data.py lo prepara; android/README.md dice como copiarlo).");
+        return Exit::game_files;
+    }
     std::vector<std::string> tried;
     const fs::path game = resolve_game_dir(config, program_dir, tried);
     if (game.empty()) {

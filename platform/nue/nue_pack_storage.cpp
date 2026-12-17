@@ -11,6 +11,8 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <cstdio>
+#include <string>
 
 namespace nfsu2::platform::nue_backend {
 namespace {
@@ -70,6 +72,33 @@ struct Opened {
 
 uint16_t le16(const uint8_t* p) { return uint16_t(p[0] | (p[1] << 8)); }
 uint32_t le32(const uint8_t* p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24); }
+
+// The process' resident memory and its peak, in KiB (Linux and Android: /proc/self/status VmRSS / VmHWM); false elsewhere.
+bool resident_kib(uint64_t& rss, uint64_t& peak) {
+#if defined(__linux__)
+    std::FILE* f = std::fopen("/proc/self/status", "r");
+    if (!f) return false;
+    char line[256];
+    rss = peak = 0;
+    while (std::fgets(line, sizeof line, f)) {
+        unsigned long long v = 0;
+        if (std::sscanf(line, "VmRSS: %llu", &v) == 1) rss = v;
+        else if (std::sscanf(line, "VmHWM: %llu", &v) == 1) peak = v;
+    }
+    std::fclose(f);
+    return rss != 0;
+#else
+    (void)rss; (void)peak;
+    return false;
+#endif
+}
+// Starts a new peak (Linux: "5" to /proc/self/clear_refs resets VmHWM to the current resident size); harmless where it is refused.
+void reset_resident_peak() {
+#if defined(__linux__)
+    if (std::FILE* f = std::fopen("/proc/self/clear_refs", "w")) { std::fputs("5", f); std::fclose(f); }
+#endif
+}
+std::string mib(uint64_t bytes) { return std::to_string((bytes + (1u << 19)) >> 20) + " MB"; }
 
 int64_t micros_since(std::chrono::steady_clock::time_point t) {
     return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t).count();
@@ -522,21 +551,40 @@ private:
             auto mapped = map_raw(entry, why);
             if (!mapped) {
                 entry.broken = true;
+                if (options_.log) options_.log("pack: " + entry.display + " (stored, " + mib(entry.archive_size) + ") cannot be mapped: " + why);
                 std::lock_guard lock(cache_mutex_);
                 ++stats_.failures;
                 stats_.last_failure = entry.display + ": " + why;
+            } else if (options_.log && entry.archive_size >= options_.log_min_bytes) {
+                uint64_t rss = 0, peak = 0;
+                const bool known = resident_kib(rss, peak);
+                options_.log("pack: mapped " + entry.display + " (stored, " + mib(entry.archive_size) + ") in " + std::to_string(micros_since(started) / 1000) + " ms" +
+                             (known ? "; process resident " + mib(rss << 10) + ", peak " + mib(peak << 10) : std::string()));
             }
             return mapped;
         }
+        uint64_t rss_before = 0, peak_before = 0;
+        const bool measure_memory = options_.log && resident_kib(rss_before, peak_before);
+        if (measure_memory) reset_resident_peak();
         auto blob = std::make_shared<Blob>();
         if (!rebuild(entry, *blob, why)) {
             entry.broken = true;
+            if (options_.log) options_.log("pack: " + entry.display + " cannot be rebuilt (" + why + "): the stored or loose file of that name is used if there is one");
             std::lock_guard lock(cache_mutex_);
             ++stats_.failures;
             stats_.last_failure = entry.display + ": " + why;
             return nullptr;
         }
         const uint64_t micros = uint64_t(micros_since(started));
+        if (options_.log && blob->size >= options_.log_min_bytes) {
+            uint64_t rss = 0, peak = 0;
+            const bool known = measure_memory && resident_kib(rss, peak);
+            options_.log("pack: rebuilt " + entry.display + " (" + mib(blob->size) + ") in " + std::to_string(micros / 1000) + " ms" +
+                         (known ? "; process resident " + mib(rss_before << 10) + " before, " + mib(rss << 10) + " after, peak " + mib(peak << 10) + " during (" +
+                                      mib(peak > rss_before ? (peak - rss_before) << 10 : 0) + " over the start; other threads count too)"
+                                : std::string()) +
+                         (blob->size <= options_.cache_bytes ? ", cached" : ", bigger than the cache: rebuilt on every open"));
+        }
         std::lock_guard lock(cache_mutex_);
         entry.known_size = blob->size;
         ++stats_.rebuilds;

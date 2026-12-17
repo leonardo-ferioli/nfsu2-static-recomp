@@ -19,6 +19,7 @@
 #pragma once
 #include "platform/storage.hpp"
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -33,6 +34,10 @@ struct PackOptions {
     std::string game_root = "data";             // the root of the inner storage the packages stand for
     PackPolicy policy = PackPolicy::loose_first;
     uint64_t cache_bytes = 256ull << 20;        // rebuilt files kept for the next open; one bigger than this is rebuilt on every open
+    // Measurements for the log (a phone's memory): every rebuild and every mapping of a stored entry at least `log_min_bytes` big is reported with its time and,
+    // where the system tells it (Linux, Android), the process' resident memory and its peak during the operation. Called from the game's loader threads.
+    std::function<void(const std::string&)> log;
+    uint64_t log_min_bytes = 16ull << 20;
 };
 
 struct PackStats {
