@@ -345,20 +345,29 @@ function fromIni(text) {
 function hudIni() {
   const name = (scene && scene.layout && scene.layout !== 'original') ? scene.layout : 'tactil_v1';
   const groups = new Map(scene ? scene.groups : []);       // everything layout.ini had, pieces off screen included
-  for (const p of pieces) groups.set(p.key, {name: p.name, dx: p.dx, dy: p.dy, scale: p.scale, hide: p.hide});
+  for (const p of pieces) groups.set(p.key, Object.assign({}, groups.get(p.key) || {}, {name: p.name, dx: p.dx, dy: p.dy, scale: p.scale, hide: p.hide}));
   let t = '# NUE HUD lab layout. Units: virtual interface units of the original layout (480 tall). Written by modules/touch_hud/tools/touch_hud_editor.html.\n';
   t += `[layout]\nname=${name}\nbased_on=${name}\n`;
+  if (scene && scene.layoutWidth) t += `virtual_width=${scene.layoutWidth}\n`;
   for (const [key, g] of [...groups].sort((a, b) => a[0] < b[0] ? -1 : 1)) {
     t += `\n[group ${key}]\n`;
     if (g.name) t += `name=${g.name}\n`;
+    // The interface width the key was taken at (hud_lab.hpp: keys of other screen shapes): the layout's for its groups, this scene's for new ones.
+    const width = g.width || (scene && !scene.groups.has(key) && scene.vw ? scene.vw.toFixed(3) : '');
+    if (width) t += `width=${width}\n`;
     if (g.dx !== undefined) t += `dx=${num(g.dx)}\ndy=${num(g.dy)}\nscale=${num(g.scale)}\nhide=${g.hide ? 1 : 0}\n`;
+    if (g.region && g.dx !== undefined) t += `region=${g.region}\n`;
   }
   return t;
+}
+function layoutWidth(text) {   // the [layout] section's virtual_width= (the width its keys were taken at)
+  const s = sections(text).find(s => s.name === 'layout');
+  return s && s.values.virtual_width ? s.values.virtual_width : '';
 }
 function layoutGroups(text) {
   const m = new Map();
   for (const s of sections(text)) if (s.name === 'group') {
-    const v = s.values, g = {name: v.name || ''};
+    const v = s.values, g = {name: v.name || '', width: v.width || '', region: v.region || ''};
     if ('dx' in v) Object.assign(g, {dx: parseFloat(v.dx) || 0, dy: parseFloat(v.dy) || 0, scale: parseFloat(v.scale) || 1, hide: v.hide === '1'});
     m.set(s.rest, g);
   }
@@ -575,7 +584,8 @@ function loadScene(iniText, layoutText, urlOf) {
   const secs = sections(iniText), head = secs.find(s => s.name === 'scene');
   if (!head) { status('scene.ini sin sección [scene]'); return; }
   const v = head.values;
-  scene = {w: +v.width, h: +v.height, upp: parseFloat(v.units_per_pixel) || 1, layout: v.layout || 'tactil_v1', groups: layoutText ? layoutGroups(layoutText) : new Map()};
+  scene = {w: +v.width, h: +v.height, upp: parseFloat(v.units_per_pixel) || 1, layout: v.layout || 'tactil_v1', groups: layoutText ? layoutGroups(layoutText) : new Map(),
+           vw: parseFloat(v.virtual_width) || 0, layoutWidth: layoutText ? layoutWidth(layoutText) : ''};
   const bg = urlOf(v.background || 'clean.png');
   if (bg) stage.style.backgroundImage = `url("${bg}")`;
   pieces = secs.filter(s => s.name === 'piece' && urlOf(s.values.image)).map(s => {

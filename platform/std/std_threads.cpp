@@ -1,6 +1,8 @@
 #include "platform/std/std_platform.hpp"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <condition_variable>
 #include <map>
 #include <memory>
@@ -33,12 +35,15 @@ struct SemaphoreRecord {
     uint32_t value = 0;
 };
 
+// A timer of the single timer service thread (one thread for all of them, as the system's multimedia timer has): a thread per timer, never joined when
+// the game let a one-shot timer expire without destroying it, kept its stack mapped; a phone's process created about 200 such threads a second and
+// reached the kernel's limit of mappings within minutes.
 struct TimerRecord {
-    std::mutex m;
-    std::condition_variable cv;
-    bool cancelled = false;
-    std::thread thread;
     std::function<void()> callback;
+    std::chrono::steady_clock::time_point due;
+    std::chrono::nanoseconds period{0};   // 0: one shot (removed once it has fired)
+    bool cancelled = false;
+    bool running = false;                 // its callback is running on the service thread
 };
 
 std::atomic<uint64_t> g_next_thread_id{1};
@@ -51,7 +56,13 @@ class StdThreads final : public Threads {
 public:
     ~StdThreads() override {   // a thread nobody joined must not terminate the process when the table goes away
         for (auto& entry : threads_) if (entry.second->thread.joinable()) entry.second->thread.detach();
-        for (auto& entry : timers_) { { std::lock_guard lock(entry.second->m); entry.second->cancelled = true; } entry.second->cv.notify_all(); if (entry.second->thread.joinable()) entry.second->thread.join(); }
+        {
+            std::lock_guard lock(tm_);
+            stop_ = true;
+            for (auto& entry : timers_) entry.second->cancelled = true;
+        }
+        tcv_.notify_all();
+        if (service_.joinable()) service_.join();
     }
     Result<ThreadHandle> create_thread(const ThreadDesc& desc, std::function<int32_t()> body) override {
         auto record = std::make_shared<ThreadRecord>();
@@ -176,48 +187,71 @@ public:
     Result<TimerHandle> timer_create(int64_t delay_ns, int64_t period_ns, std::function<void()> callback) override {
         auto record = std::make_shared<TimerRecord>();
         record->callback = std::move(callback);
+        record->due = std::chrono::steady_clock::now() + std::chrono::nanoseconds(std::max<int64_t>(delay_ns, 0));
+        record->period = std::chrono::nanoseconds(std::max<int64_t>(period_ns, 0));
         const uint32_t id = new_id();
-        TimerRecord* raw = record.get();
-        record->thread = std::thread([raw, delay_ns, period_ns] {
-            std::unique_lock lock(raw->m);
-            auto wait = [&](int64_t ns) { return !raw->cv.wait_for(lock, std::chrono::nanoseconds(ns), [&] { return raw->cancelled; }); };
-            if (!wait(delay_ns)) return;
-            for (;;) {
-                lock.unlock();
-                raw->callback();
-                lock.lock();
-                if (raw->cancelled || period_ns <= 0) return;
-                if (!wait(period_ns)) return;
-            }
-        });
-        std::lock_guard lock(m_);
-        timers_[id] = record;
+        {
+            std::lock_guard lock(tm_);
+            timers_[id] = std::move(record);
+            if (!service_.joinable()) service_ = std::thread([this] { serve_timers(); });
+        }
+        tcv_.notify_all();
         return {Status::ok, TimerHandle{id}};
     }
     void timer_cancel(TimerHandle h) override {
-        if (auto t = timer_of(h.value)) { { std::lock_guard lock(t->m); t->cancelled = true; } t->cv.notify_all(); }
-    }
-    void timer_destroy(TimerHandle h) override {
-        std::shared_ptr<TimerRecord> t;
         {
-            std::lock_guard lock(m_);
+            std::lock_guard lock(tm_);
             auto it = timers_.find(h.value);
             if (it == timers_.end()) return;
-            t = it->second;
-            timers_.erase(it);
+            it->second->cancelled = true;
         }
-        { std::lock_guard lock(t->m); t->cancelled = true; }
-        t->cv.notify_all();
-        if (t->thread.joinable() && t->thread.get_id() != std::this_thread::get_id()) t->thread.join();
+        tcv_.notify_all();
+    }
+    void timer_destroy(TimerHandle h) override {
+        std::unique_lock lock(tm_);
+        auto it = timers_.find(h.value);
+        if (it == timers_.end()) return;   // a one-shot timer that has fired is gone already
+        std::shared_ptr<TimerRecord> t = it->second;
+        timers_.erase(it);
+        t->cancelled = true;
+        tcv_.notify_all();
+        // Returns once its callback is not running (TIME_KILL_SYNCHRONOUS), unless called from that callback (the service thread itself).
+        if (std::this_thread::get_id() != service_id_) tcv_.wait(lock, [&] { return !t->running; });
     }
 
 private:
+    // The timer service thread: fires the earliest due timer, one callback at a time; a periodic timer keeps its cadence (it catches up at most one period).
+    void serve_timers() {
+        std::unique_lock lock(tm_);
+        service_id_ = std::this_thread::get_id();
+        while (!stop_) {
+            auto next = timers_.end();
+            for (auto it = timers_.begin(); it != timers_.end(); ++it)
+                if (!it->second->cancelled && (next == timers_.end() || it->second->due < next->second->due)) next = it;
+            if (next == timers_.end()) { tcv_.wait(lock); continue; }
+            const auto now = std::chrono::steady_clock::now();
+            if (next->second->due > now) { tcv_.wait_until(lock, next->second->due); continue; }
+            const uint32_t id = next->first;
+            std::shared_ptr<TimerRecord> t = next->second;
+            t->running = true;
+            lock.unlock();
+            t->callback();
+            lock.lock();
+            t->running = false;
+            if (t->period.count() > 0 && !t->cancelled) {
+                t->due += t->period;
+                if (t->due < now) t->due = now + t->period;
+            } else if (auto it = timers_.find(id); it != timers_.end() && it->second == t) {
+                timers_.erase(it);   // a one-shot timer: nothing of it is left once it has fired
+            }
+            tcv_.notify_all();
+        }
+    }
     uint32_t new_id() { return next_.fetch_add(1); }
     std::shared_ptr<ThreadRecord> find_thread(uint32_t id) { std::lock_guard lock(m_); auto it = threads_.find(id); return it == threads_.end() ? nullptr : it->second; }
     std::shared_ptr<ThreadRecord> take_thread(uint32_t id) { std::lock_guard lock(m_); auto it = threads_.find(id); if (it == threads_.end()) return nullptr; auto r = it->second; threads_.erase(it); return r; }
     std::shared_ptr<MutexRecord> mutex_of(uint32_t id) { std::lock_guard lock(m_); auto it = mutexes_.find(id); return it == mutexes_.end() ? nullptr : it->second; }
     std::shared_ptr<std::condition_variable_any> cond_of(uint32_t id) { std::lock_guard lock(m_); auto it = conds_.find(id); return it == conds_.end() ? nullptr : it->second; }
-    std::shared_ptr<TimerRecord> timer_of(uint32_t id) { std::lock_guard lock(m_); auto it = timers_.find(id); return it == timers_.end() ? nullptr : it->second; }
     static std::unordered_map<uint32_t, void*>& values() { thread_local std::unordered_map<uint32_t, void*> v; return v; }
 
     static Status apply_priority(ThreadRecord& record, ThreadPriority priority) {
@@ -244,7 +278,12 @@ private:
     std::map<uint32_t, std::shared_ptr<MutexRecord>> mutexes_;
     std::map<uint32_t, std::shared_ptr<std::condition_variable_any>> conds_;
     std::map<uint32_t, std::shared_ptr<SemaphoreRecord>> semaphores_;
+    std::mutex tm_;                                    // the timers and the service thread
+    std::condition_variable tcv_;
     std::map<uint32_t, std::shared_ptr<TimerRecord>> timers_;
+    std::thread service_;
+    std::thread::id service_id_;
+    bool stop_ = false;
 };
 }  // namespace
 

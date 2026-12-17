@@ -323,6 +323,7 @@ void begin_frame(uint32_t frame, float vw, float vh) {
     if (vw > 0 && vh > 0) {
         s.virtual_w = vw;
         s.virtual_h = vh;
+        s.lab->set_virtual_width(vw);
     }
     s.lab->begin_frame(frame);
     {
@@ -337,7 +338,7 @@ void begin_frame(uint32_t frame, float vw, float vh) {
 
 void lookup(const HudLabBox& first, uint16_t& key, HudLabTransform& out) {
     Session& s = *g_session;
-    key = group_key(to_box(first));
+    key = s.lab->key_for(to_box(first));   // the layout's key on screens of any width (hud_lab.hpp, kAnchors)
     // The lab edits the touch HUD only: while the HUD is classic (a keyboard or a gamepad connected, hud_mode.hpp) the game draws its own HUD unchanged.
     const bool touch = nfsu2::hud::current_hud_mode() == nfsu2::hud::HudMode::touch;
     Override o = touch ? s.lab->override_for(key) : Override{};
@@ -356,18 +357,12 @@ void lookup(const HudLabBox& first, uint16_t& key, HudLabTransform& out) {
     // speedometer drawn another way after a crash. The changed pieces' regions are remembered (and kept in the layout), so this works even when
     // the changed piece itself is not drawn any more.
     if (touch && o.is_default()) {
-        const float cx = 0.5f * (first.min_x + first.max_x), cy = 0.5f * (first.min_y + first.max_y);
-        float best_area = 0;
-        for (const Lab::FollowTarget& t : s.lab->follow_targets()) {
-            if (t.key == key) continue;
-            const Box& b = t.region;
-            if (cx < b.min_x || cx > b.max_x || cy < b.min_y || cy > b.max_y) continue;
-            const float area = (b.max_x - b.min_x) * (b.max_y - b.min_y);
-            if (best_area != 0 && area >= best_area) continue;
-            best_area = area;
-            o = t.change;
-            out.pivot_x = b.center_x();
-            out.pivot_y = b.center_y();
+        Override followed;
+        float px = 0, py = 0;
+        if (s.lab->follow(key, to_box(first), followed, px, py)) {
+            o = followed;
+            out.pivot_x = px;
+            out.pivot_y = py;
         }
     }
     out.dx = o.dx;
@@ -402,7 +397,13 @@ bool hud_lab_game_hud_drawn(bool& known) {
 bool hud_lab_key_drawn(uint16_t key, bool& known) {
     known = g_session && g_session->lab;
     if (!known) return false;
+    g_session->lab->watch_key(key, kDefaultLayoutWidth);   // the program's keys (drag's needle panel) were taken on the PC's 16:9 window
     return g_session->lab->key_drawn(key, 10);
+}
+
+std::vector<std::string> hud_lab_take_notes() {
+    if (!g_session || !g_session->lab) return {};
+    return g_session->lab->take_notes();
 }
 
 bool hud_lab_any_hud_on_screen(bool& known) {

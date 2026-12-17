@@ -2,6 +2,7 @@
 #include "hud_lab.hpp"
 #include "hud_lab_image.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -197,6 +198,103 @@ int main(int argc, char** argv) {
         check(r.key_drawn(0xcea0, 10) && !r.key_drawn(0x0ee5, 10), "drag's indicator drawn; another key is not");
         r.begin_frame(560);
         check(!r.key_drawn(0xcea0, 10), "and not any more");
+    }
+
+    // ---- screens of other shapes: the game keeps each piece at a fixed distance from the left edge, the centre or the right edge of an interface
+    //      480 x aspect wide (hud_lab.hpp, kAnchors). A layout taken on the PC (tactil_v1: a 1284x744 window, 828.387 wide) keeps working on
+    //      3:2, 16:9, 19.5:9 and 20:9 screens, and on the PC itself nothing changes.
+    {
+        struct Piece { float anchor, min_x, max_x, min_y, max_y; };   // min_x / max_x as placed on a screen `taken` wide
+        const float taken = 828.387f;
+        const auto place = [&](const Piece& p, float width) { return at_width({p.min_x, p.max_x, p.min_y, p.max_y}, p.anchor, taken, width); };
+        const Piece minimap{0.0f, 5.3f, 155.2f, 300.4f, 460.1f}, speedo{1.0f, 585.3f, 955.1f, 210.4f, 580.3f}, menu_icon{0.5f, 349.2f, 381.4f, 8.3f, 40.6f},
+                    arc_part{1.0f, 700.6f, 760.2f, 300.3f, 340.7f}, needle{0.5f, 120.3f, 309.1f, 308.2f, 539.4f}, other{0.5f, 500.2f, 560.6f, 100.1f, 120.3f};
+        const uint16_t k_minimap = group_key(place(minimap, taken)), k_speedo = group_key(place(speedo, taken)), k_icon = group_key(place(menu_icon, taken));
+        const uint16_t k_needle = group_key(place(needle, kDefaultLayoutWidth));   // the program's key, taken on the 16:9 window
+        Layout pc;
+        pc.virtual_width = taken;
+        pc.overrides[k_minimap] = {-4, -417, 1, false};
+        pc.overrides[k_icon] = {112.7f, -36, 0.5f, false};
+        pc.overrides[k_speedo] = {0, -150, 1, false};
+        pc.names[k_speedo] = "velocimetro";
+        pc.regions[k_speedo] = place(speedo, taken);
+        Layout back;
+        check(parse_layout(format_layout("tactil_v1", "tactil_v1", pc), back, error) && std::fabs(back.virtual_width - taken) < 0.001f,
+              "the layout's width survives the file (3 decimals)");
+        Layout one;
+        one.widths[0x00ab] = 1066.667f;
+        one.names[0x00ab] = "x";
+        check(parse_layout(format_layout("w", "w", one), back, error) && std::fabs(back.widths[0x00ab] - 1066.667f) < 0.001f, "a group's width survives the file");
+        check(!parse_layout("[group 00ab]\nwidth=abc\n", back, error) && has(error, "bad width"), "a bad width is refused");
+        {
+            std::ofstream(dir / "shapes.ini", std::ios::binary) << format_layout("shapes", "shapes", pc);
+        }
+        const struct { const char* name; float width; } screens[] = {{"the PC's window (828.387)", taken}, {"3:2", 720.0f}, {"16:9", 853.333f},
+                                                                    {"19.5:9", 1040.0f}, {"20:9 (1920x864)", 1066.667f}};
+        for (const auto& screen : screens) {
+            const float w = screen.width;
+            const std::string on = std::string(" on ") + screen.name;
+            Lab lab(dir.string());
+            check(lab.load_layout_file("shapes", error), ("the layout loads" + on).c_str());
+            lab.set_virtual_width(w);
+            lab.begin_frame(100);
+            check(lab.key_for(place(minimap, w)) == k_minimap, ("a piece at the left edge keeps its key" + on).c_str());
+            check(lab.key_for(place(speedo, w)) == k_speedo, ("the speedometer (right edge) is found" + on).c_str());
+            check(lab.key_for(place(menu_icon, w)) == k_icon, ("a centred piece is found" + on).c_str());
+            lab.watch_key(k_needle, kDefaultLayoutWidth);
+            check(lab.key_for(place(needle, w)) == k_needle, ("a watched key taken at 16:9 is found" + on).c_str());
+            check(lab.key_for(place(other, w)) == group_key(place(other, w)), ("a piece the layout does not know keeps its own key" + on).c_str());
+            if (w == taken)
+                for (const Piece* p : {&minimap, &speedo, &menu_icon, &arc_part, &other})
+                    check(lab.key_for(place(*p, w)) == group_key(place(*p, w)), "on the screen the layout was taken on, every key is the piece's own");
+            // The race intro: nothing of the HUD; then the speedometer (or a piece of it under another key) shows the controls.
+            check(!lab.known_hud_drawn(10), ("no HUD drawn: the controls wait" + on).c_str());
+            lab.observe(group_key(place(other, w)), place(other, w), place(other, w));
+            check(!lab.known_hud_drawn(10), ("another piece is not the speedometer" + on).c_str());
+            const uint16_t arc_key = lab.key_for(place(arc_part, w));
+            lab.observe(arc_key, place(arc_part, w), place(arc_part, w));
+            check(lab.known_hud_drawn(10), ("a part of the speedometer under its own key, inside its region, counts" + on).c_str());
+            // That part moves with the speedometer, about the speedometer's centre as placed on this screen.
+            Override change;
+            float px = 0, py = 0;
+            const Box region_here = place(speedo, w);
+            check(lab.follow(arc_key, place(arc_part, w), change, px, py) && change.dy == -150 && std::fabs(px - region_here.center_x()) < 0.01f &&
+                      std::fabs(py - region_here.center_y()) < 0.01f,
+                  ("a part of the speedometer follows its change, pivot on this screen" + on).c_str());
+            check(!lab.follow(group_key(place(minimap, w)), place(minimap, w), change, px, py), ("a piece outside every region follows nothing" + on).c_str());
+            lab.begin_frame(200);
+            lab.observe(k_speedo, place(speedo, w), place(speedo, w));
+            check(lab.known_hud_drawn(10), ("the speedometer itself counts" + on).c_str());
+            const auto targets = lab.follow_targets();
+            check(targets.size() >= 1 && std::fabs(targets.back().region.min_x - speedo.min_x) < 0.01f,
+                  ("the speedometer's region stays at the width it was taken at" + on).c_str());
+            std::string notes;
+            for (const std::string& n : lab.take_notes()) notes += n + "\n";
+            check(has(notes, key_text(k_speedo) + " (velocimetro) found as") == (w != taken), ("the log says when a key is found on a screen of another width" + on).c_str());
+            check(lab.take_notes().empty(), "each note once");
+        }
+        // Editing on another screen: a group set there is taken at that width (kept when the layout is saved).
+        Lab edit(dir.string());
+        check(edit.load_layout_file("shapes", error), "the layout loads for editing");
+        edit.set_virtual_width(853.333f);
+        edit.begin_frame(1);
+        const uint16_t k_other = edit.key_for(place(other, 853.333f));
+        edit.execute("set " + key_text(k_other) + " dx=10");
+        edit.observe(k_other, place(other, 853.333f), place(other, 853.333f));
+        edit.observe(k_minimap, place(minimap, 853.333f), place(minimap, 853.333f));
+        edit.execute("save shapes2");
+        Layout saved;
+        std::ifstream in2(dir / "shapes2.ini", std::ios::binary);
+        std::stringstream ss2;
+        ss2 << in2.rdbuf();
+        check(parse_layout(ss2.str(), saved, error) && std::fabs(saved.widths[k_other] - 853.333f) < 0.001f && std::fabs(saved.virtual_width - taken) < 0.001f &&
+                  !saved.widths.count(k_speedo),
+              "a group set on another screen keeps that width; the others keep the layout's");
+        Lab other_screen(dir.string());
+        check(other_screen.load_layout_file("shapes2", error), "the edited layout loads");
+        other_screen.set_virtual_width(1066.667f);
+        check(other_screen.key_for(place(other, 1066.667f)) == k_other && other_screen.key_for(place(speedo, 1066.667f)) == k_speedo,
+              "groups taken at two widths are both found on a third");
     }
 
     std::error_code ec;

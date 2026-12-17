@@ -42,6 +42,15 @@ struct Override {
     bool is_default() const { return dx == 0 && dy == 0 && scale == 1 && !hidden; }
 };
 
+// Screens of other shapes. The game places its HUD in a space 480 tall and as wide as the screen (480 x aspect ratio), and the widescreen fix
+// (mods_rendering.cpp, its HUD table) keeps every piece at a fixed distance from one of three anchors: the left edge (pieces the table moves
+// left), the right edge (moved right) or the centre (the rest, placed from the game's hud_pos_x, the middle of the screen). On a screen w units
+// wide a piece is at  x = c + a * w  with a = 0, 1/2 or 1. A key and a region are taken on one screen (the layout keeps its width); on another,
+// a piece is looked for with its box carried back to that width for each anchor: x' = x + a * (taken_width - w). Heights do not change.
+constexpr float kDefaultLayoutWidth = 480.0f * 16.0f / 9.0f;   // layouts that do not say (and the drag needle panel's key): 16:9
+constexpr float kAnchors[3] = {0.0f, 0.5f, 1.0f};                // left edge, centre, right edge
+Box at_width(const Box& b, float anchor, float from_width, float to_width);
+
 // 16-bit key of a group, from where the original game puts its first object (the box is rounded to 2 virtual units, so the tiny float noise of
 // animations does not change it). 0 is never returned.
 uint16_t group_key(const Box& first_object_box);
@@ -62,6 +71,10 @@ struct Layout {
     // Where each changed group was last seen (original coordinates). A piece whose key changes (the game draws the instrument another way,
     // after a crash for instance) and that sits in that region moves with the group, even when the group itself is no longer drawn.
     std::map<uint16_t, Box> regions;
+    // The interface width (480 x aspect ratio) a group's key and region were taken at; a group not listed was taken at `virtual_width`
+    // (the [layout] section's virtual_width=, kDefaultLayoutWidth when it has none).
+    std::map<uint16_t, float> widths;
+    float virtual_width = 0;
 };
 
 std::string format_layout(const std::string& name, const std::string& based_on, const Layout& layout);
@@ -86,12 +99,25 @@ public:
 
     // ---- called by the interface hooks (the game's thread) -----------------------------------------------------------------------------------
     void begin_frame(uint32_t frame);
+    // The interface's width this frame (480 x the screen's aspect ratio).
+    void set_virtual_width(float width);
+    // The key of a group whose first object is `first` (as the game places it on this screen): its own key (group_key), or, on a screen of
+    // another width than the layout's, the layout's key (or a watched one) of the same piece, found by carrying the box back to the width that
+    // key was taken at for each anchor (see kAnchors).
+    uint16_t key_for(const Box& first);
+    // A key the program looks for that the layout does not have (drag's needle panel), taken on a screen `width` wide.
+    void watch_key(uint16_t key, float width);
     // A group was seen this frame: its key, the union box in original coordinates and where it ends up (already includes the override).
     void observe(uint16_t key, const Box& original, const Box& shown);
     Override override_for(uint16_t key) const;
     // The changed groups with a known region: what a piece with no change of its own follows when it sits in one (hud_lab_glue's lookup).
     struct FollowTarget { uint16_t key; Box region; Override change; };
     std::vector<FollowTarget> follow_targets() const;
+    // A group with no change of its own (`key`, first object `first`) inside a changed group's region, on any screen width: the smallest such
+    // region's change and its centre (where the game places it on this screen), the pivot the group scales about.
+    bool follow(uint16_t key, const Box& first, Override& change, float& pivot_x, float& pivot_y) const;
+    // Lines for the log (a key found on a screen of another width, the speedometer never found ...), each said once.
+    std::vector<std::string> take_notes();
 
     // ---- commands -----------------------------------------------------------------------------------------------------------------------------
     std::string execute(const std::string& line);
@@ -117,6 +143,12 @@ public:
 
 private:
     bool resolve(const std::string& word, uint16_t& key, std::string& error) const;
+    float width_of_locked(uint16_t key) const;
+    bool wanted_locked(uint16_t key, float& width) const;
+    float anchor_of_locked(uint16_t key) const;   // -1: not known
+    // `piece` (as placed on this screen) has its centre in `region` (taken at `region_width`), for one of the anchors (`anchor` < 0: any).
+    bool in_region_locked(const Box& piece, float anchor, const Box& region, float region_width, float* used_anchor = nullptr) const;
+    void note_locked(const std::string& line) const;
     std::string path_for(const std::string& name) const;
 
     std::string dir_;
@@ -127,6 +159,11 @@ private:
     Layout layout_;
     std::string layout_name_ = "original";
     SnapRequest snap_;
+    float virtual_width_ = 0;
+    std::map<uint16_t, float> watched_;            // watch_key
+    std::map<uint16_t, float> matched_anchor_;     // a layout key found through key_for on this screen: the anchor that found it
+    mutable std::vector<std::string> notes_;
+    mutable std::vector<std::string> noted_;       // said already
 };
 
 }  // namespace nfsu2::hudlab
