@@ -29,7 +29,9 @@ import java.util.List;
  *       native code can read them as ordinary files and the HUD lab can write its layouts there. A new APK replaces them (the folder it replaces is
  *       kept as {@code touch.bak}).</li>
  * </ul>
- * The game's own data is not in the APK: it is copied into the app's private folder {@code <internal files>/game} (or read from an OBB), see android/README.md.
+ * The game's own data is not in the APK: it is one expansion file made on a PC ({@code tools/prepare_android_data.py}), the whole game (textures already in
+ * ASTC, every other file as it is), copied to {@code Android/obb/org.nue.nfsu2/}. The launcher reads only that: no Documents folder, no permission, nothing
+ * converted on the phone; it is told where the folder is ({@code --obb-dir}, {@link #getObbDir()}). See android/README.md.
  *
  * <p>The launcher's command line comes from {@code <files>/launcher_args.txt} (words separated by spaces) or, for one start, from an intent extra:
  * {@code adb shell am start -n org.nue.nfsu2/.PortActivity --es args "--hud classic"}. Without {@code --config} the file {@code <files>/launcher.ini}
@@ -75,6 +77,14 @@ public class PortActivity extends NueActivity {
                 } catch (IOException e) {
                     Log.w(TAG, "launcher_args.txt not read", e);
                 }
+            }
+        }
+        if (!args.contains("--obb-dir")) {
+            // Android/obb/<package>: given by the system, not derived from NUE's user root (which may be the app's private folder)
+            File obb = getObbDir();
+            if (obb != null) {
+                args.add("--obb-dir");
+                args.add(obb.getAbsolutePath());
             }
         }
         if (!args.contains("--config")) {

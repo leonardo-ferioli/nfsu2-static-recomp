@@ -26,7 +26,7 @@ adb install -r nfsu2-touch.apk
 adb shell am start -n org.nue.nfsu2/.PortActivity
 ```
 
-The first start makes the app's files folder and fills it (the game is not there yet, so the launcher stops saying where it looked). The files folder is
+The first start makes the app's files folder and fills it (without the expansion file the launcher stops saying where it looked for it). The files folder is
 `/sdcard/Android/data/org.nue.nfsu2/files/` (adb can read and write it; the app does not need any permission for it; **uninstalling the app deletes it**: pull what you want to keep first, and
 install new APKs over the old one with `adb install -r`, never uninstall first).
 
@@ -41,24 +41,31 @@ files/
   nfsu2/              the app's data: saves/, mods/, packs/ (converted textures), made by the launcher
 ```
 
-## The game's data (not in the APK)
+## The game's data (not in the APK): one expansion file
 
-**Not with `adb push` into `files/game`.** What `adb push` writes under `/sdcard/Android/data/<package>/` belongs to the `shell` user, and on Android 16 (Nothing A015, tested) the
-app cannot see it: the launcher says it does not find the folder with `GLOBAL`. The data goes into the app's private storage instead, with `run-as` (the APK is debuggable),
-streamed from the PC, no permission and no root. The launcher recognises the game folder by its `GLOBAL` folder, reads it, and on a GPU without BC textures converts it on the
-first start into `nfsu2/packs/main` (needs about the size of the copy again in free space). `launcher.ini` (made on the first start) points `game_dir` at
-`/data/user/0/org.nue.nfsu2/files/game`.
+The phone plays from **one expansion file made on a PC**, nothing else: `main.1.org.nue.nfsu2.obb`, the whole game (772 files: the textures already
+converted to ASTC for Mali and the other ASTC GPUs, every other file stored as it is; a zip with stored entries, read in place, nothing extracted). No
+Documents folder, no permission, no conversion on the phone. `PortActivity` tells the launcher where Android's OBB folder is (`--obb-dir`); without the file
+the launcher stops and says where it looked.
 
-PowerShell, from the PC's game folder (the one that holds `GLOBAL`), one folder at a time (`adb exec-in` is in platform-tools 35 or later):
+On the PC (game data: never commit it, never put it in a CI artifact):
 
 ```
-adb exec-in "run-as org.nue.nfsu2 sh -c 'mkdir -p files/game'"
-tar -cf - GLOBAL FRONTEND LANGUAGES SUBTITLES CREDITS NIS SOUND SDATA CARS TRACKS MOVIES | adb exec-in "run-as org.nue.nfsu2 sh -c 'tar -xf - -C files/game'"
+python tools/prepare_android_data.py --package org.nue.nfsu2 --version 1 --game "<the PC game folder>" --packs "<the ASTC .nuepack folder>" --out "<output>" --unrebuildable <NOREB list>
 ```
 
-(1.7 GB; about 4-6 MB/s over wifi. `.log` files, executables and dumps of a developer's folder are not needed.) The other ways exist in the code (`docs/APP_FOLDERS.md`): the
-precompiled OBB (`tools/make_obb.py`, `adb push main.1.org.nue.nfsu2.obb /sdcard/Android/obb/org.nue.nfsu2/`: the OBB folder is the app's to read, whether the
-shell-owned file is readable there is not tested) and the user's copy through the Storage Access Framework (a design, not wired to a picker yet).
+checks every one of the manifest's 772 files against its SHA-256 and writes `<output>/Android/obb/org.nue.nfsu2/main.1.org.nue.nfsu2.obb`. On the phone:
+
+```
+adb shell mkdir -p /sdcard/Android/obb/org.nue.nfsu2
+adb push "<output>/Android/obb/org.nue.nfsu2/main.1.org.nue.nfsu2.obb" /sdcard/Android/obb/org.nue.nfsu2/
+```
+
+The saves and the game's settings go to the app's data folder (`nfsu2/saves`). Big files rebuilt from a package or mapped from the OBB are written to
+`logs/nfsu2_launcher64.log` with their time and the process' memory (`pack: rebuilt ...`, `pack: mapped ...`).
+
+Files `adb push` puts in `Android/data/org.nue.nfsu2/` belong to the shell user and the app cannot read them on Android 16 (tested on a Nothing A015):
+the game never goes there.
 
 ## Touch assets without the APK
 

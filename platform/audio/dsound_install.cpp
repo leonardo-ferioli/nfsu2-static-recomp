@@ -12,8 +12,13 @@
 #include "platform/audio/dsound_facade.hpp"
 #include "platform/audio/port_guest_memory.hpp"
 
-#if defined(_WIN32)
+// The layer runs on every 64-bit host (the guest in the arena, its handles tokens of the Win32 layer: nothing of the operating system is called here; the
+// output is the caller's sink, NUE's audio device on Android, Linux and Apple) and on the 32-bit Windows host (the system's handles).
+#if defined(_WIN32) || !defined(NFSU2_GUEST_IDENTITY)
+#define NFSU2_DSOUND_LAYER 1
 #include "guest_platform.hpp"
+#endif
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -23,7 +28,7 @@
 
 namespace nfsu2::platform::audio {
 
-#if defined(_WIN32)
+#if defined(NFSU2_DSOUND_LAYER)
 namespace {
 using nfsu2raw::Cpu;
 using nfsu2raw::GuestPlatform;
@@ -52,7 +57,9 @@ private:
 struct Runtime {
     // The guest's memory for the facade: on the 32-bit host a private heap seen through guest::to_host / to_guest (PortGuestMemory); on a 64-bit host the
     // guest arena itself (its allocator), so that every object lives where the processor reaches it and clear of the token ranges above 0xF0000000.
+#ifdef NFSU2_GUEST_IDENTITY
     std::unique_ptr<PortGuestMemory> own_memory;
+#endif
     nfsu2::guest::Memory* memory = nullptr;
     WindowsHost host;
     explicit Runtime(WindowsHost h) : host(std::move(h)) {
@@ -90,7 +97,12 @@ bool install_dsound(GuestPlatform& platform, const AudioSettings& settings, cons
     config.latency_ms = settings.latency_ms;
     config.spatial = settings.binaural_headphones ? SpatialMode::binaural : settings.spatial;
     Status status = Status::ok;
+#if defined(_WIN32)
     rt->engine = Engine::create(config, settings.sink_factory ? settings.sink_factory() : make_wasapi_sink(), &status);
+#else
+    if (!settings.sink_factory) { why = "no audio output given (AudioSettings::sink_factory): this host has no default"; return false; }
+    rt->engine = Engine::create(config, settings.sink_factory(), &status);
+#endif
     if (!rt->engine) {
         why = "no audio output could be opened (status " + std::to_string(int(status)) + ")";
         return false;
@@ -127,7 +139,7 @@ bool install_dsound(GuestPlatform& platform, const AudioSettings& settings, cons
         return r->facade->direct_sound_create(guid, out, outer);
     });
     g_runtime = std::move(rt);
-    if (log) log("audio: the game's DirectSound is served by the NUE layer (WASAPI output); the system DirectSound is not used");
+    if (log) log(std::string("audio: the game's DirectSound is served by the NUE layer (") + (settings.sink_factory ? "the host's output" : "WASAPI output") + "); the system DirectSound is not used");
     return true;
 }
 
@@ -148,7 +160,7 @@ void shutdown_dsound(const LogFn& log) {
 
 #else
 bool install_dsound(nfsu2raw::GuestPlatform&, const AudioSettings&, const LogFn&, std::string& why, const GuestHandles*) {
-    why = "the NUE DirectSound layer needs a Windows host";
+    why = "the NUE DirectSound layer needs a 64-bit host or the 32-bit Windows one";
     return false;
 }
 void shutdown_dsound(const LogFn&) {}
