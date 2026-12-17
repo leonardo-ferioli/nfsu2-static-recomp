@@ -16,6 +16,7 @@
 #include "image_blocks.hpp"
 #include "launcher_ini.hpp"
 #include "launcher_upscale.hpp"
+#include "nue/d3d9_layer.hpp"   // LayerOptions::msaa_override
 #include "launcher_log.hpp"
 #include "save_location.hpp"
 #include "win32_facade.hpp"
@@ -45,6 +46,7 @@
 #include "nue/texture.h"
 #include "nue/entry.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -57,6 +59,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -916,7 +919,7 @@ int run(int argc, char** argv) {
         nue_system_get_memory(&memory_total, &memory_available);
         const bool upscaling_on = upscaling.provider != NUE_UPSCALER_NONE;
         const nl::RenderPlan plan = nl::plan_render(config.upscale, upscaling_on, screen_w, screen_h, memory_total);
-        std::string text = "upscaling: " + note + "; render " + plan.reason;
+        std::string text = "upscaling: " + note + "; msaa " + config.upscale.msaa + " (" + std::to_string(nl::msaa_override(config.upscale)) + "); render " + plan.reason;
         if (plan.width > 0 && !config.widescreen.force_resolution) {
             config.widescreen.width = plan.width;
             config.widescreen.height = plan.height;
@@ -936,8 +939,10 @@ int run(int argc, char** argv) {
         auto options = parse_win32_layer("all", error);
         options.window = &touch_hud->game_window(*services.window);   // the platform's window; the mouse pointer stays hidden while the HUD is touch
         options.display = services.display.get();
-        options.d3d9_device = [base = d3d9_device_on_nue_gfx(gfx), &upscaling](uint32_t hwnd, uint32_t width, uint32_t height, const nue::d3d9::LayerOptions& layer_options, std::string& error) {
-            auto device = base(hwnd, width, height, layer_options, error);
+        options.d3d9_device = [base = d3d9_device_on_nue_gfx(gfx), &upscaling, &config](uint32_t hwnd, uint32_t width, uint32_t height, const nue::d3d9::LayerOptions& layer_options, std::string& error) {
+            nue::d3d9::LayerOptions options_for_run = layer_options;
+            if (const uint32_t msaa = nfsu2::launcher::msaa_override(config.upscale)) options_for_run.msaa_override = msaa;   // [upscale] msaa (auto: none on phones)
+            auto device = base(hwnd, width, height, options_for_run, error);
             if (device && upscaling.provider != NUE_UPSCALER_NONE) device->set_present_hook(&nfsu2::launcher::Upscaling::present, &upscaling);
             return device;
         };
@@ -966,6 +971,16 @@ int run(int argc, char** argv) {
         pa::AudioSettings audio;
         audio.enabled = true;
         audio.sink_factory = pa::make_host_sink_factory(pa::HostSink::nue, chosen, note, say);
+        // While the app is in the background the game's audio threads wait in their next DirectSound call (the main thread keeps pumping, so the app's
+        // state comes back): on Android the output stops in the background, the play cursor stands still and the game rebuilds its audio (it crashed in its
+        // mixer 48 s after leaving the app).
+        audio.before_call = [main_thread = std::this_thread::get_id()] {
+            if (std::this_thread::get_id() == main_thread || nue_app_get_state() != NUE_APP_STATE_BACKGROUND) return;
+            static std::atomic<int> held{0};
+            if (held.fetch_add(1) == 0) logger.info("audio: the game's audio thread waits while the app is in the background");
+            while (nue_app_get_state() == NUE_APP_STATE_BACKGROUND) nue_sleep_ns(20'000'000, NUE_SLEEP_PRECISE);
+            if (held.fetch_sub(1) == 1) logger.info("audio: the app is back, the game's audio goes on");
+        };
         say(std::string("audio output: ") + pa::host_sink_name(chosen) + (note.empty() ? "" : " (" + note + ")"));
         const pa::GuestHandles handles{[&](uint32_t h) { facade.set_event(h); }, [&](uint32_t h) { return facade.is_window(h); }};
         std::string why;

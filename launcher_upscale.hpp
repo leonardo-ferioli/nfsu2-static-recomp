@@ -10,6 +10,8 @@
 //                                                  1920x864 or 1280x576); never more than the screen. auto: with upscaling, fhd, or hd when the machine has
 //                                                  less than 6 GB of memory; without upscaling, native.
 //   sharpness = 0..1                               providers that sharpen (FSR 1's RCAS)
+//   msaa     = auto | game | off | 2 | 4 | 8 | 16   multisampling of the game's targets (the Direct3D 9 layer's msaa_override). auto: off on phones and
+//                                                  tablets (the game asks for 8 samples, which a mobile GPU pays dearly), as the game asks elsewhere.
 // The render size becomes the game's resolution (forced for the run, never saved over the player's own choice).
 #pragma once
 #include <algorithm>
@@ -31,6 +33,7 @@ struct UpscaleConfig {
     std::string upscaler = "auto";
     std::string render = "auto";
     float sharpness = 0.5f;
+    std::string msaa = "auto";
 };
 
 // One key of [upscale] (or of the command line); false with `error` set for a bad value.
@@ -45,6 +48,11 @@ inline bool apply_upscale_setting(UpscaleConfig& c, const std::string& key, cons
         return true;
     }
     if (key == "sharpness") { c.sharpness = std::clamp(float(std::atof(value.c_str())), 0.0f, 1.0f); return true; }
+    if (key == "msaa") {
+        if (value != "auto" && value != "game" && value != "off" && value != "2" && value != "4" && value != "8" && value != "16") { error = "msaa must be auto, game, off, 2, 4, 8 or 16"; return false; }
+        c.msaa = value;
+        return true;
+    }
     error = "unknown key '" + key + "' in [upscale]";
     return false;
 }
@@ -55,6 +63,14 @@ inline bool is_mobile_host() {
 #else
     return false;
 #endif
+}
+
+// The Direct3D 9 layer's msaa_override for a setting: 0 = as the game asks, 1 = none, N = N samples.
+inline uint32_t msaa_override(const UpscaleConfig& c) {
+    if (c.msaa == "game") return 0;
+    if (c.msaa == "off") return 1;
+    if (c.msaa == "auto") return is_mobile_host() ? 1u : 0u;
+    return uint32_t(std::atoi(c.msaa.c_str()));
 }
 
 struct RenderPlan {
@@ -108,10 +124,27 @@ inline nue_upscaler choose_upscaler(nue_gfx gfx, const std::string& key, std::st
     const auto usable = [&](const nue_upscaler_info* i) { return i && i->available && (i->caps & NUE_UPSCALE_CAP_SPATIAL) && !(i->caps & (NUE_UPSCALE_CAP_NEEDS_DEPTH | NUE_UPSCALE_CAP_NEEDS_MOTION | NUE_UPSCALE_CAP_NEEDS_JITTER)); };
     if (key == "auto") {
         if (!is_mobile_host()) { note = "auto: off on this host (upscaler=<key> turns it on)"; return NUE_UPSCALER_NONE; }
-        for (nue_upscaler id : {NUE_UPSCALER_SGSR1, NUE_UPSCALER_FSR1, NUE_UPSCALER_BILINEAR}) {
-            if (const auto* i = find(id); usable(i)) { note = std::string("auto: ") + i->name; return id; }
+        // By the GPU's maker: its own provider first. The temporal ones (Arm ASR on Mali, SGSR 2) need depth, motion vectors and jitter that the game does
+        // not give through the present hook, so they are only tried (and skipped, with the reason in the log) before the spatial ones.
+        nue_gfx_caps caps;
+        NUE_STRUCT_INIT(&caps);
+        nue_gfx_get_caps(gfx, &caps);
+        std::vector<nue_upscaler> order;
+        std::string gpu;
+        switch (caps.vendor_id) {
+            case 0x13B5: gpu = "Arm Mali"; order = {NUE_UPSCALER_ARM_ASR, NUE_UPSCALER_SGSR1, NUE_UPSCALER_FSR1, NUE_UPSCALER_BILINEAR}; break;
+            case 0x5143: gpu = "Qualcomm Adreno"; order = {NUE_UPSCALER_ANF, NUE_UPSCALER_SGSR2, NUE_UPSCALER_SGSR1, NUE_UPSCALER_FSR1, NUE_UPSCALER_BILINEAR}; break;
+            case 0x106B: gpu = "Apple"; order = {NUE_UPSCALER_METALFX_SPATIAL, NUE_UPSCALER_SGSR1, NUE_UPSCALER_FSR1, NUE_UPSCALER_BILINEAR}; break;
+            default: gpu = "GPU vendor 0x" + [&] { char b[8]; std::snprintf(b, sizeof b, "%04X", caps.vendor_id); return std::string(b); }();
+                     order = {NUE_UPSCALER_SGSR1, NUE_UPSCALER_FSR1, NUE_UPSCALER_BILINEAR}; break;
         }
-        note = "auto: no spatial provider available";
+        std::string skipped;
+        for (nue_upscaler id : order) {
+            const auto* i = find(id);
+            if (usable(i)) { note = "auto (" + gpu + "): " + i->name + skipped; return id; }
+            if (i) skipped += std::string("; ") + i->name + (i->available ? " skipped: needs depth, motion vectors and jitter the game does not give" : std::string(" not available: ") + i->reason);
+        }
+        note = "auto (" + gpu + "): no spatial provider available" + skipped;
         return NUE_UPSCALER_NONE;
     }
     const nue_upscaler id = nue_upscaler_from_key(key.c_str());

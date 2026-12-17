@@ -73,6 +73,7 @@ struct Runtime {
     std::unique_ptr<Engine> engine;
     std::unique_ptr<DsoundFacade> facade;
     LogFn log;
+    std::function<void()> before_call;
     std::once_flag started;
     bool start_failed = false;
 };
@@ -92,6 +93,7 @@ bool install_dsound(GuestPlatform& platform, const AudioSettings& settings, cons
     auto rt = std::make_unique<Runtime>(WindowsHost(*handles));
 #endif
     rt->log = log;
+    rt->before_call = settings.before_call;
     EngineConfig config;
     config.sample_rate = settings.sample_rate;
     config.latency_ms = settings.latency_ms;
@@ -117,6 +119,7 @@ bool install_dsound(GuestPlatform& platform, const AudioSettings& settings, cons
             const uint32_t esp = uint32_t(nfsu2raw::r<4>(cpu, 16));
             uint32_t args[10] = {};
             for (unsigned k = 0; k < words && k < 10; ++k) args[k] = uint32_t(nfsu2raw::m<4>(cpu, esp + 4 + 4 * k));
+            if (r->before_call) r->before_call();
             return r->facade->call(i, args);
         });
         rt->facade->set_token(i, token);
