@@ -243,6 +243,12 @@ bool Lab::known_hud_drawn(uint32_t frames) const {
             if (frame_ - g.last_frame > frames) continue;
             if (key == speedometer || (region != layout_.regions.end() && inside(g.original, region->second))) return true;
         }
+        // The speedometer's key and region come from the screen the layout was made on: a group's key is a hash of where the game places it, and on a
+        // wider screen (a 20:9 phone against the PC's) the right-anchored instruments move, get other keys and leave the region. When the named
+        // speedometer has never been seen this run, any group of the game's HUD drawn lately counts (the race intro draws none).
+        if (!seen_.count(speedometer))
+            for (const auto& [key, g] : seen_)
+                if (frame_ - g.last_frame <= frames) return true;
         return false;
     }
     for (const auto& [key, g] : seen_) {
