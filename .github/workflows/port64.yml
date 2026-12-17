@@ -5,7 +5,7 @@ name: port64
 
 on:
   push:
-    branches: [integrate-port, android-apk, port-android]
+    branches: [main, integrate-port, android-apk, port-android]
   workflow_dispatch:
 
 jobs:
