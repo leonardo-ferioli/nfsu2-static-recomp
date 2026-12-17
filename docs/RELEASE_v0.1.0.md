@@ -49,5 +49,6 @@ See the tag message: x64 build, ctest, `tools/test_launcher64.py`, headless boot
 
 ## Not included
 
-- `console-ps2-details`: PlayStation 2 research notes and tools, waiting for its owner.
+- `console-ps2-details`: only its notes and Python tools are in (`DETAILS_PS2.md`, `ps2_constants.py`, `ps2_glyph_table.py`);
+  `tools/ghidra_ps2/` waits for the user's go-ahead.
 - `private-experiment` (the old 32-bit line, October 2026), `nuepack-mali`, `nuepack-script` (already here under other commits), `bgfx`'s provisional AI-policy note.
