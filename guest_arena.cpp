@@ -131,6 +131,10 @@ void install_arena_fault_report(const std::vector<uint16_t>& pages) {
 }
 // `pages` is the guest page table after the decommit and `first` the guest page `at` starts at: host pages with no committed guest page left are
 // returned to the system; the rest of the range is cleared so that it reads as zeros when it is committed again, as on Windows.
+// The returned pages stay read-write (MADV_DONTNEED frees them and they read as zeros): making them PROT_NONE again split the arena into one mapping per
+// freed run, and after about 15 minutes of play the process reached the kernel's limit of mappings (vm.max_map_count) on a phone: a new thread could
+// not protect its stack ("shadow stack read-write mprotect failed: Out of memory") and a commit could fail. The guest's own page table still says
+// which pages are committed.
 bool os_decommit(uint8_t* at, uint64_t bytes, const std::vector<uint16_t>& pages, uint64_t first) {
     std::memset(at, 0, static_cast<size_t>(bytes));
     const uint64_t page = host_page(), per_host = std::max<uint64_t>(1, page / kPage);
@@ -141,7 +145,6 @@ bool os_decommit(uint8_t* at, uint64_t bytes, const std::vector<uint16_t>& pages
         if (in_use) continue;
         void* host = const_cast<uint8_t*>(base + guest * kPage);
         madvise(host, page, MADV_DONTNEED);
-        mprotect(host, page, PROT_NONE);
     }
     return true;
 }

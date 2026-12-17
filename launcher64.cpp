@@ -1025,6 +1025,22 @@ int run(int argc, char** argv) {
         const fs::path trace = config.trace ? config.log_dir / "native_trace.log" : fs::path();
         say("Platform64: " + facade.installed_report());
         say("starting the translated entry point");
+#if defined(__ANDROID__)
+        // Once a minute: the process' mappings and resident memory. A phone has a hard limit of mappings per process (vm.max_map_count, not readable by
+        // an app); the game stopped after about 15 minutes when a new thread could not map its stack.
+        std::thread([] {
+            for (;;) {
+                std::this_thread::sleep_for(std::chrono::seconds(60));
+                size_t maps = 0;
+                if (std::ifstream f("/proc/self/maps"); f) for (std::string line; std::getline(f, line);) ++maps;
+                std::string rss = "?";
+                if (std::ifstream f("/proc/self/status"); f)
+                    for (std::string line; std::getline(f, line);)
+                        if (line.rfind("VmRSS:", 0) == 0) { rss = line.substr(6); rss.erase(0, rss.find_first_not_of(" \t")); }
+                logger.info("process: " + std::to_string(maps) + " mappings, resident " + rss);
+            }
+        }).detach();
+#endif
         try {
             p.run(config.max_instructions ? config.max_instructions : ~0ull, trace);
             say("the translated program returned normally");
