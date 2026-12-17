@@ -22,6 +22,9 @@
   <a href="#for-developers">For developers</a>
 </p>
 
+**Current version: v0.1.0** (experimental, 64-bit only, on NUE-Engine v0.2.0): what is in and what is not verified yet is in
+[docs/RELEASE_v0.1.0.md](docs/RELEASE_v0.1.0.md).
+
 **Contents:** [What is NUE?](#what-is-nue) · [Highlights](#highlights) · [Platforms](#platforms) ·
 [Quick start](#quick-start) · [Settings](#settings) · [What's next](#whats-next) ·
 [For developers](#for-developers) · [Credits](#credits)
