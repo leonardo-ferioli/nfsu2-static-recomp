@@ -64,6 +64,8 @@
 #include <io.h>
 #include <shlobj.h>
 #include <knownfolders.h>
+#elif defined(__ANDROID__)
+#include <unistd.h>
 #endif
 
 // The guest image blocks held in the program (image_data.cpp, made by tools/embed_image.py).
@@ -365,6 +367,16 @@ void output_to_file(const fs::path& file) {
     FILE* stream;
     if (_wfreopen_s(&stream, file.wstring().c_str(), L"w", stdout) != 0) return;
     if (_wfreopen_s(&stream, L"NUL", L"w", stderr) == 0) _dup2(_fileno(stdout), _fileno(stderr));
+    std::setvbuf(stdout, nullptr, _IOLBF, 4096);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
+}
+#elif defined(__ANDROID__)
+// An app's stdout and stderr go nowhere on Android: the layers' messages (Direct3D 9, the audio banks, NFSU2_FRAME_TRACE) are kept in console.log, next to
+// the launcher's log, where adb pull reaches them.
+bool attach_console() { return false; }
+void output_to_file(const fs::path& file) {
+    if (!std::freopen(file.c_str(), "w", stdout)) return;
+    dup2(fileno(stdout), fileno(stderr));
     std::setvbuf(stdout, nullptr, _IOLBF, 4096);
     std::setvbuf(stderr, nullptr, _IONBF, 0);
 }
