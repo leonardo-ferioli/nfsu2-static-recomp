@@ -977,41 +977,66 @@ def write_if_changed(path, text):
                 time.sleep(0.25 * (attempt + 1))
 
 
-HASH_BITS = 19   # 524,288 slots for ~178,000 block entries: a load of one third, at most a few probes
-
-
 def write_hash_dispatch(f, regs, blocks):
-    """ent_dispatch of the aarch64 host: an open-addressing hash table from guest address to block function (linear probing, key 0 =
-    empty slot). The switch on the page and then on the address that the other hosts use becomes, on arm64, a binary search of eight to
-    ten compares per dynamic transfer (sparse cases get no jump table there): 9% of the game thread on a phone (simpleperf, ent_<page> and
-    ent_dispatch). A transfer to an address that is not a block entry still ends in ent_missing."""
-    size, shift = 1 << HASH_BITS, 32 - HASH_BITS
-    keys, fns = [0] * size, [None] * size
-    longest = 0
+    """ent_dispatch of the aarch64 host: a hash table from guest address to block function, grouped by page. The switch on the page and then on the
+    address that the other hosts use becomes, on arm64, a binary search of eight to ten compares per dynamic transfer (sparse cases get no jump
+    table there): 9% of the game thread on a phone (simpleperf, ent_<page> and ent_dispatch). A global table spread the hot targets over 6 MB and
+    missed the cache; here each page has its own open-addressing region (a power of two of at least twice its blocks, linear probing, key 0 = empty)
+    and an entry is 8 bytes, the guest address and the block function as an offset from the entry (`.word blk - .`, resolved by the linker: libmain.so
+    is linked -Bsymbolic, so the functions are not preemptible). A transfer to an address that is not a block entry still ends in ent_missing."""
+    if regs.ORDER[0] != "c" or regs.ORDER[-1] != "bud" or any(isinstance(t, str) for t in regs.ORDER[1:-1]):
+        raise ValueError("the dispatch table spells the block functions' mangled names for (Cpu&, u32..., s32)")
+    suffix = "ERNS_3CpuE" + "j" * (len(regs.ORDER) - 2) + "i"
+    by_page = {}
     for a in blocks:
         if a == 0:
             raise ValueError("a block at guest address 0 would be the empty key of the dispatch table")
-        h = ((a * 0x9E3779B1) & 0xFFFFFFFF) >> shift
-        probes = 1
-        while keys[h]:
-            h = (h + 1) & (size - 1)
-            probes += 1
-        keys[h], fns[h] = a, a
-        longest = max(longest, probes)
-    for a in blocks:
-        f.write(f"PN u32 blk_{a:x}({regs.declare_args()});\n")
-    first = f"blk_{blocks[0]:x}"
-    f.write(f"// {len(blocks)} block entries in {size} slots, longest probe sequence {longest}\n")
-    f.write(f"using BlockFn=decltype(&{first});\n")
-    f.write(f"alignas(64) static const u32 kDispatchKeys[{size}]={{")
-    f.write(",".join(f"0x{k:x}" if k else "0" for k in keys))
-    f.write("};\n")
-    f.write(f"alignas(64) static const BlockFn kDispatchFns[{size}]={{")
-    f.write(",".join(f"blk_{k:x}" if k else "ent_missing" for k in fns))   # an empty slot matches only pc 0, which is no block either
-    f.write("};\n")
-    f.write(f"PN u32 ent_dispatch({regs.declare_args()}){{const u32 pc=c.pc;u32 h=u32(pc*0x9E3779B1u)>>{shift};\n"
-            f"for(;;){{const u32 k=kDispatchKeys[h];if(__builtin_expect(k==pc,1)){{[[clang::musttail]] return kDispatchFns[h]({regs.arg_names()});}}"
-            f"if(!k)break;h=(h+1)&{size - 1}u;}}\n"
+        by_page.setdefault(a >> 12, []).append(a)
+    lo, hi = min(by_page), max(by_page)
+    pages, lines, base, longest = [], [], 0, 0
+    for page in range(lo, hi + 1):
+        own = by_page.get(page, [])
+        bits = 3
+        while (1 << bits) < 2 * len(own):
+            bits += 1
+        size = 1 << bits
+        slots = [0] * size
+        for a in own:
+            h = (((a & 0xFFF) * 0x9E3779B1) & 0xFFFFFFFF) >> (32 - bits)
+            probes = 1
+            while slots[h]:
+                h = (h + 1) & (size - 1)
+                probes += 1
+            slots[h] = a
+            longest = max(longest, probes)
+        pages.append(f"{{{base}u,{size - 1}u,{32 - bits}u}}")
+        empty = 0
+        for a in slots:
+            if not a:
+                empty += 1
+                continue
+            if empty:
+                lines.append(f".zero {8 * empty}")
+                empty = 0
+            name = f"blk_{a:x}"
+            lines.append(f".word 0x{a:x}, _ZN8nfsu2raw{len(name)}{name}{suffix} - .")
+        if empty:
+            lines.append(f".zero {8 * empty}")
+        base += size
+    f.write(f"// {len(blocks)} block entries in {base} slots over {hi - lo + 1} pages, longest probe sequence {longest}\n")
+    chunk = 4000
+    for i in range(0, len(lines), chunk):
+        head = '.section .rodata.nfsu2_dispatch,"a"\n' + (".p2align 6\n.globl nfsu2_dispatch_table\n.hidden nfsu2_dispatch_table\nnfsu2_dispatch_table:\n" if i == 0 else "")
+        f.write('asm(R"NFSU2(\n' + head + "\n".join(lines[i:i + chunk]) + '\n.text\n)NFSU2");\n')
+    f.write('extern "C" const s32 nfsu2_dispatch_table[];\n')
+    f.write(f"struct DispatchPage{{u32 base;u32 mask;u32 shift;}};\nalignas(64) static const DispatchPage kDispatchPages[{hi - lo + 1}]={{" + ",".join(pages) + "};\n")
+    f.write("using BlockFn=decltype(&ent_missing);\n")
+    f.write(f"PN u32 ent_dispatch({regs.declare_args()}){{const u32 pc=c.pc;const u32 pi=(pc>>12)-0x{lo:x}u;\n"
+            f"if(__builtin_expect(pi<{hi - lo + 1}u,1)){{const DispatchPage pg=kDispatchPages[pi];u32 h=u32((pc&0xfffu)*0x9E3779B1u)>>pg.shift;\n"
+            f"for(;;){{const s32* e=nfsu2_dispatch_table+2*(pg.base+h);const u32 k=u32(e[0]);"
+            f"if(__builtin_expect(k==pc,1)){{const BlockFn fn=reinterpret_cast<BlockFn>(reinterpret_cast<uintptr_t>(e+1)+intptr_t(e[1]));"
+            f"[[clang::musttail]] return fn({regs.arg_names()});}}"
+            f"if(!k)break;h=(h+1)&pg.mask;}}}}\n"
             f"[[clang::musttail]] return ent_missing({regs.arg_names()});}}\n")
 
 
