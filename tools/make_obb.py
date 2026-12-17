@@ -9,7 +9,7 @@
     python tools/make_obb.py --package org.nue.recomp --version 2 --kind patch --packs "<new packages>" --base "<main packages>" --out out/
 
 Writes <kind>.<version>.<package>.obb (main.1.org.nue.recomp.obb). Format: a zip whose entries are STORED (not compressed), one per .nuepack, named as in the game's folder
-layout (GLOBAL/GLOBALA.BUN.nuepack). Why a stored zip: any tool can make and list it (and the OBB convention of Android games is a zip), the packages inside are already
+layout (GLOBAL/GLOBALA.BUN.nuepack); with --loose-root/--loose-list also the game's other files as they are (SOUND/..., named by their own path), so one file holds the whole game. Why a stored zip: any tool can make and list it (and the OBB convention of Android games is a zip), the packages inside are already
 compressed where it pays (JDLZ in their chunks) and hold texture data that the GPU takes as it is, and the program maps each package straight out of the file
 (nue_file_map + nue_pack_open_memory, platform/nue/nue_pack_storage.cpp) so nothing is extracted or copied: compressing the zip would force exactly that. Limit: no zip64
 (4 GB); the packages of the game for one GPU family are about 1.2 GB.
@@ -52,6 +52,8 @@ def main():
     parser.add_argument("--platform", default="mali", choices=("mali", "android", "apple", "pc", "all"), help="variants for make_nuepack.py with --game (default mali: ASTC)")
     parser.add_argument("--base", help="patch: the packages of the main file; only packages that differ are stored")
     parser.add_argument("--exclude", help="a text file of game files (one relative path per line, e.g. GLOBAL/DYNTEX.BIN) whose packages are left out, for example the ones the program cannot rebuild yet")
+    parser.add_argument("--loose-root", help="the game folder: files of it named in --loose-list are stored in the archive as they are (sound, movies, the vinyls...), so the archive holds the whole game")
+    parser.add_argument("--loose-list", help="text file: the relative paths (one per line) of the files of --loose-root to store as they are")
     parser.add_argument("--keep", action="store_true", help="with --game: keep the packages made (in <out>/packs) instead of a temporary folder")
     args = parser.parse_args()
     if bool(args.packs) == bool(args.game):
@@ -91,6 +93,20 @@ def main():
                 if old.is_file() and old.stat().st_size == f.stat().st_size and sha256(old) == sha256(f):
                     continue
             chosen.append((f, rel))
+        if args.loose_list:
+            if not args.loose_root:
+                sys.exit("--loose-list needs --loose-root")
+            root = Path(args.loose_root)
+            names = [l.strip() for l in Path(args.loose_list).read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
+            seen = set()
+            for rel in names:
+                if rel.lower().endswith(".nuepack") or rel.lower() in seen:
+                    sys.exit(f"{rel}: not a file to store as it is")
+                seen.add(rel.lower())
+                f = root / rel
+                if not f.is_file():
+                    sys.exit(f"{rel}: not found under {root}")
+                chosen.append((f, rel))
         if not chosen:
             sys.exit("nothing to store: every package equals the one in --base")
         target = out / f"{args.kind}.{args.version}.{args.package}.obb"
@@ -109,7 +125,7 @@ def main():
             assert all(i.compress_type == zipfile.ZIP_STORED for i in infos)
             if any(i.header_offset >= 0xFFFFFFFF or i.file_size >= 0xFFFFFFFF for i in infos):
                 sys.exit("the file passed 4 GB: the app reads only plain zips (no zip64)")
-        print(f"{len(chosen)} packages ({sum(f.stat().st_size for f, _ in chosen) / 1048576:.0f} MB) -> {target} ({target.stat().st_size / 1048576:.0f} MB)")
+        print(f"{len(chosen)} entries ({sum(f.stat().st_size for f, _ in chosen) / 1048576:.0f} MB) -> {target} ({target.stat().st_size / 1048576:.0f} MB)")
         print("\nput it on a device (adb), then start the app:")
         print(f'  adb shell mkdir -p /sdcard/Android/obb/{args.package}')
         print(f'  adb push "{target}" /sdcard/Android/obb/{args.package}/')

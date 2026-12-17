@@ -3,6 +3,10 @@
 // rebuilt from the package's source variant (nue_pack_export_container). Everything else (files without a package, writes, folders, the saves) is the inner
 // storage's, so the game reads what it always read, from wherever it is.
 //
+// An archive (an Android OBB: a zip with its entries stored) can hold the whole game: packages (X.nuepack, rebuilt into the game's file) and every other file of the game as it is
+// (SOUND, MOVIES, the vinyls...), each served by mapping its bytes in place. A name found in several roots comes from the first (patch before main); a package that cannot be
+// rebuilt falls back to the raw file of the same name when the archive has one.
+//
 // What the game receives. .BUN and .BIN: the very bytes of the original file (NUE tests this on every game file). .LZC: the original is JDLZ compressed and the package
 // keeps the decoded content, so the file is compressed again with NUE's encoder: the stream differs from the original's, the content it decodes to is identical (the
 // game decompresses it itself). Rebuilding costs time (a 120 MB streaming BUN takes about a second) and memory: the result is cached, whole, under a byte budget;
@@ -32,7 +36,8 @@ struct PackOptions {
 };
 
 struct PackStats {
-    uint64_t packages = 0;                      // packages found under the root
+    uint64_t packages = 0;                      // packages found under the roots
+    uint64_t archived_files = 0;                // the game's files stored as they are in an archive (.obb), served by mapping them
     uint64_t rebuilds = 0, cache_hits = 0, evictions = 0;
     uint64_t cached_bytes = 0, peak_cached_bytes = 0;
     uint64_t rebuild_microseconds = 0;          // all rebuilds together
@@ -44,10 +49,13 @@ struct PackStats {
 class PackStorage : public Storage {
 public:
     virtual PackStats stats() = 0;
-    // True when `path` (the game's) has a package; its rebuilt size is not known without rebuilding it.
+    // True when `path` (the game's) has a package or a file of its own stored in an archive; a package's rebuilt size is not known without rebuilding it.
     virtual bool has_package(std::string_view path) = 0;
     virtual void drop_cache() = 0;
 };
+
+// The first-level folders (GLOBAL, CARS...) that the entries of an archive (.obb) name, as stored: launcher64 recognises a game that only an archive holds by them.
+std::vector<std::string> archive_top_folders(const std::string& archive_path);
 
 // null when the package root cannot be read. `inner` is wrapped: mounts, writes and everything unpackaged go to it.
 std::unique_ptr<PackStorage> make_pack_storage(std::unique_ptr<Storage> inner, const PackOptions& options, std::string* error = nullptr);

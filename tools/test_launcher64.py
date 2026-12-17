@@ -157,6 +157,23 @@ class Launcher64(unittest.TestCase):
         self.assertFalse(app.exists(), "no tree is made")
         self.assertEqual(run(["--layout", "both"]).returncode, 2)
 
+    def test_the_whole_game_in_an_expansion_file_needs_no_game_folder(self):
+        # one OBB with the six data folders (stored files) and nothing else anywhere: no --game-dir, no Documents copy, no conversion
+        import zipfile
+        obb = self.tmp / "obb"
+        obb.mkdir()
+        with zipfile.ZipFile(obb / "main.1.org.nue.test.obb", "w", zipfile.ZIP_STORED) as zf:
+            for folder in ("GLOBAL", "FRONTEND", "CARS", "TRACKS", "SOUND", "LANGUAGES"):
+                zf.writestr(f"{folder}/file.dat", b"x" * 10)
+        app = self.tmp / "app"
+        result = run(["--verify-only", "--config", str(self.write_ini("")), "--layout", "app", "--app-data-dir", str(app), "--source-dir", str(self.tmp / "no_copy"), "--obb-dir", str(obb),
+                      "--log-dir", str(self.logs)], cwd=self.tmp)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        log = self.log()
+        self.assertIn("0 patch, 1 main", log)
+        self.assertIn("game directory:", log)
+        self.assertNotIn("Faltan carpetas", log)
+
     def test_expansion_files_are_looked_for_in_obb_dir(self):
         obb = self.tmp / "obb"
         obb.mkdir()
