@@ -496,6 +496,7 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
             m.drag_hud_seen = false;                       // paused, or out of the race: a restarted race waits for its needle again
             return because(hud::current_hud_mode() != hud::HudMode::touch ? 1 : 2);
         }
+        for (const std::string& note : hudlab::hud_lab_take_notes()) m.say("HUD lab: " + note);
         if (hudlab::hud_lab_scene_busy()) return because(3);   // the lab's "scene" frames show the game alone
         // The race intro, the talking before a race: the game hides its own HUD, and the player cannot drive yet. While the lab runs it sees
         // the game's HUD pieces, so the controls show only with them. (Without the lab nothing tells; the controls show with the race.)
