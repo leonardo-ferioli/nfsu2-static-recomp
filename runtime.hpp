@@ -34,6 +34,10 @@ struct Cpu {
     uint32_t pc=0;
     uint32_t chain=0;   // page-to-page tail calls since the dispatch loop last had control (fast backend)
     uint64_t instructions=0;
+    // Platform64::execute(): its stop address and whether one is running this processor (the speed layer's native-call hook reads them on every
+    // call; held here instead of in thread_local variables, which in a shared library that is dlopen'ed cost a TLS descriptor call each).
+    uint32_t execute_stop=0;
+    bool in_execute=false;
     uint8_t* pointer(uint32_t address, size_t size);
     void map(uint32_t base, size_t size);
 };

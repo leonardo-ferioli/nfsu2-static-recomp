@@ -88,6 +88,7 @@ private:
     uint64_t callers_total_ = 0;
     void print_callers();   // holds mutex_
     bool trace_fails_ = false;
+    bool plain_ = false;   // none of the per-call extras of dispatch (trace, stop, callers, failure trace, frame timing): set by run()
 
     Cpu& main_;
     std::filesystem::path game_;

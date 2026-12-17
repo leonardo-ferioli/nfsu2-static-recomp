@@ -15,14 +15,13 @@ struct ImageBlock{uint32_t base,size;const char* file;const char* sha;};
 struct Import{uint32_t iat,token;const char* dll;const char* name;};
 #include "generated/platform_image.inc"
 std::atomic<Platform64*> g_current{nullptr};
-// The innermost execute() of this host thread: its stop address (a call to it is not made by the hook, so that execute() sees it) and whether one runs at all.
-thread_local uint32_t t_execute_stop=0;
-thread_local bool t_in_execute=false;
 // Speed layer native_calls (speed.hpp): translated code makes its calls to imports, Direct3D methods and the audio banks' code through this hook instead of
 // returning to execute()'s loop first; false leaves the transfer to the loop, as before.
 bool native_call_hook(Cpu& c){
     Platform64* const p=g_current.load(std::memory_order_relaxed);
-    if(!p || !t_in_execute || c.pc==t_execute_stop || p->stopping())return false;
+    // Cpu::in_execute / execute_stop: the execute() running this processor, its stop address (a call to it is not made by the hook, so that execute()
+    // sees it) and whether one runs at all.
+    if(!p || !c.in_execute || c.pc==c.execute_stop || p->stopping())return false;
     return p->dispatch(c);
 }
 constexpr uint32_t import_token_base=0xf0000000u,import_token_end=0xf0010000u,dynamic_token_base=0xf0010000u,dynamic_token_end=0xf0100000u;
@@ -216,6 +215,26 @@ bool Platform64::dispatch(Cpu& c){
         return false;
     }
     if(token==exception_handler_token || token==exception_unwind_token || token==exception_filter_token)return exception_return(c);
+    // The common case (no trace, no stop, no callers count, no failure trace, no per-call frame timing: plain_, set by run()): a Direct3D method or an
+    // import with a handler goes straight to it, the same calls and the same results as the general path below without its checks.
+    if(plain_ && !(token&15)){
+        Handler* handler=nullptr;
+        if(token>=method_token_base && token<method_token_base+method_token_slots*16){
+            const size_t index=(token-method_token_base)>>4;
+            if(index<methods_.size())handler=methods_[index].get();
+        }else if(token>=import_token_base && token<import_token_end){
+            const size_t index=(token-import_token_base)>>4;
+            if(index<std::size(imports))handler=slots_[index].get();
+        }
+        if(handler){
+            ++handler->calls;
+            if(handler->raw){handler->fn(c);return true;}
+            const uint32_t value=handler->fn(c);
+            const uint32_t sp=uint32_t(r<4>(c,16)),back=stack_word(c,sp);
+            wr<4>(c,0,value);wr<4>(c,16,sp+4+handler->argc*4);c.pc=back;wr<4>(c,644,back);
+            return true;
+        }
+    }
     bool known=false;
     Handler* handler=find_handler(token,known,nullptr);
     if(!known)return false;                                // not a token of this platform (the range check above is only a fast reject)
@@ -300,8 +319,8 @@ void dump_module(Cpu& c,const std::filesystem::path& folder){
 }
 }
 uint32_t Platform64::execute(Cpu& c,uint32_t stop,uint64_t budget){
-    struct HookScope{uint32_t stop;bool in;~HookScope(){t_execute_stop=stop;t_in_execute=in;}} hook_scope{t_execute_stop,t_in_execute};
-    t_execute_stop=stop;t_in_execute=true;
+    struct HookScope{Cpu& c;uint32_t stop;bool in;~HookScope(){c.execute_stop=stop;c.in_execute=in;}} hook_scope{c,c.execute_stop,c.in_execute};
+    c.execute_stop=stop;c.in_execute=true;
     static const std::filesystem::path dump_folder=host_os::environment("NFSU2_DUMP_MODULES");
     // NFSU2_WATCH=<hex guest address>: the trace says where a byte of guest memory changes (reference engine: one instruction per step; a diagnostic of the main thread).
     static const uint32_t watch=[]{const std::string text=host_os::environment("NFSU2_WATCH");return text.empty()?0u:uint32_t(std::strtoul(text.c_str(),nullptr,16));}();
@@ -340,6 +359,7 @@ uint32_t Platform64::call_guest_words(uint32_t address,uint32_t ecx,uint32_t edx
 void Platform64::run(uint64_t budget,const std::filesystem::path& log){
     if(!log.empty()){trace_.open(log);if(!trace_)throw Fault("cannot create the platform trace");}   // empty: no trace (the launcher's trace=off)
     trace_<<"entry="<<hex(main_.pc)<<'\n';
+    plain_=!trace_.is_open() && stop_at_.empty() && callers_of_.empty() && !trace_fails_ && !frame_trace::calls_enabled();
     try{
         execute(main_,return_sentinel,budget);
         throw Fault("guest entry point returned");

@@ -174,10 +174,14 @@ struct DeviceState {
 GuestPlatform* g_log_platform = nullptr;
 void layer_log(const char* message) { if (g_log_platform) g_log_platform->log_line(std::string("d3d9 layer: ") + message); }
 
-// A per-thread address: on Windows x64 the thread's own TEB (one load through GS), elsewhere a thread-local byte.
+// A per-thread address: on Windows x64 the thread's own TEB (one load through GS), on arm64 Linux/Android the thread pointer (TPIDR_EL0, one
+// register read: a thread_local in libmain.so, which Android loads with dlopen, is a call to the TLS descriptor resolver on every Direct3D call),
+// elsewhere a thread-local byte.
 inline const void* thread_tag() {
 #if defined(_WIN64) && (defined(__x86_64__) || defined(_M_X64))
     return reinterpret_cast<const void*>(__readgsqword(0x30));   // NT_TIB.Self
+#elif defined(__aarch64__) && !defined(_WIN32) && !defined(__APPLE__)
+    return __builtin_thread_pointer();
 #else
     static thread_local char tag;
     return &tag;
