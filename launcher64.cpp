@@ -15,6 +15,7 @@
 #include "guest_arena.hpp"
 #include "image_blocks.hpp"
 #include "launcher_ini.hpp"
+#include "launcher_upscale.hpp"
 #include "launcher_log.hpp"
 #include "save_location.hpp"
 #include "win32_facade.hpp"
@@ -121,6 +122,8 @@ const char* usage_text =
     "  --frame-wait sleep|spin            la espera de fin de fotograma duerme (por defecto) o gira como el juego original ([launcher] frame_wait)\n"
     "  --layout auto|system|app  carpetas: system = las habituales del sistema (Windows y Linux x86_64 por defecto: carpeta del juego de siempre, sin conversion); app = <datos de la app>/<juego>/saves|mods|packs + Documentos/NUE Recomp/<juego> con conversion en el primer arranque (Android, iOS, macOS y Linux ARM por defecto)\n"
     "  --obb-dir DIR        carpeta con main.<version>.<paquete>.obb y patch.*.obb (tools/make_obb.py); en Android se busca sola en Android/obb/<paquete>\n"
+    "  --upscaler CLAVE     auto | off | sgsr1 | fsr1 | bilinear ... (auto: en moviles el mejor espacial disponible; [upscale] upscaler= en launcher.ini)\n"
+    "  --render MODO        auto | fhd | hd | native | ANCHOxALTO: resolucion interna con la forma de la pantalla, escalada a la pantalla ([upscale] render=)\n"
     "  --app-data-dir DIR   carpeta de datos de la app (contiene saves/, mods/ y packs/); por defecto la del sistema: %LOCALAPPDATA%\\NUE Recomp\\<juego>, ~/.local/share/NUE Recomp/<juego>...\n"
     "  --source-dir DIR     copia de los archivos del juego de PC (por defecto Documentos/NUE Recomp/<juego>); nunca se modifica ni se borra\n"
     "  --convert-assets auto|on|off   convierte esa copia a paquetes .nuepack para la GPU en el primer arranque: auto (por defecto: solo si la GPU no muestrea BC), on, off\n"
@@ -156,6 +159,7 @@ struct Config {
     WidescreenSettings widescreen;
     DetailSettings detail;
     nfsu2::touchhud::TouchHudSettings touch;                          // [touch], --hud, --touch-assets, --hud-lab* (the touch HUD module)
+    nfsu2::launcher::UpscaleConfig upscale;                          // [upscale], --upscaler, --render (launcher_upscale.hpp)
     nfsu2::consolehub::ConsoleHubSettings console_hub;                // [console_hub], --console-hub (the console hub module)
     std::vector<std::string> notes;   // [launcher] keys of the 32-bit launcher that this one does not use (written to the log)
 };
@@ -239,6 +243,11 @@ void load_ini(const fs::path& file, Config& config, bool explicit_file) {
         if (line.section == "detail") { apply_detail_setting(config.detail, line.key, line.value, line.origin); return; }
         if (line.section == "speed") { config.notes.push_back(line.origin + ": [speed] is a section of the 32-bit launcher; not used here"); return; }
         if (line.section == "touch") { nfsu2::touchhud::apply_touch_setting(config.touch, line.key, line.value, line.origin); return; }
+        if (line.section == "upscale") {
+            std::string complaint;
+            if (!nfsu2::launcher::apply_upscale_setting(config.upscale, line.key, value_before_comment(line.value), complaint)) config.notes.push_back(line.origin + ": " + complaint);
+            return;
+        }
         if (line.section == "console_hub") {
             std::string complaint;
             if (!nfsu2::consolehub::apply_setting(config.console_hub, line.key, value_before_comment(line.value), complaint)) config.notes.push_back(line.origin + ": " + complaint);
@@ -259,7 +268,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
     config.detail.cars = true;
     fs::path ini_override;
     std::map<std::string, std::string> overrides;
-    std::vector<std::pair<std::string, std::string>> widescreen_overrides, detail_overrides, touch_overrides;
+    std::vector<std::pair<std::string, std::string>> widescreen_overrides, detail_overrides, touch_overrides, upscale_overrides;
     std::string console_hub_profile;
     bool windowed_requested = false, given_size = false;
     for (int i = 1; i < argc; ++i) {
@@ -309,6 +318,8 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--hud-lab-dir") config.touch.lab_dir = value();
         else if (arg == "--hud-lab-layout") config.touch.lab_layout = value();
         else if (arg == "--console-hub") console_hub_profile = value();
+        else if (arg == "--upscaler") upscale_overrides.emplace_back("upscaler", value());
+        else if (arg == "--render") upscale_overrides.emplace_back("render", value());
         // Short forms that force a console's front end: --xbox, --playstation (or --ps2), and --pc for the PC's own.
         else if (arg == "--xbox") console_hub_profile = "xbox";
         else if (arg == "--playstation" || arg == "--ps2") console_hub_profile = "ps2";
@@ -330,6 +341,10 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
     for (const auto& [key, value] : widescreen_overrides) apply_widescreen_setting(config.widescreen, "widescreen", key, value, "command line");
     for (const auto& [key, value] : detail_overrides) apply_detail_setting(config.detail, key, value, "command line");
     for (const auto& [key, value] : touch_overrides) nfsu2::touchhud::apply_touch_setting(config.touch, key, value, "command line");
+    for (const auto& [key, value] : upscale_overrides) {
+        std::string complaint;
+        if (!nfsu2::launcher::apply_upscale_setting(config.upscale, key, value, complaint)) throw std::runtime_error("--" + key + ": " + complaint);
+    }
     if (!console_hub_profile.empty()) {   // --console-hub pc|ps2|xbox: on, with that front end
         std::string complaint;
         if (!nfsu2::consolehub::apply_setting(config.console_hub, "profile", console_hub_profile, complaint)) throw std::runtime_error("--console-hub: " + complaint);
@@ -886,6 +901,30 @@ int run(int argc, char** argv) {
     NUE_STRUCT_INIT(&native);
     nue_gfx_get_native(gfx, &native);
     logger.info("NUE window and nue_gfx ready (renderer " + std::to_string(int(native.renderer)) + ")");
+    // Upscaling (launcher_upscale.hpp): the game renders below the screen's size, with its aspect ratio, and the upscaler fills the window.
+    nfsu2::launcher::Upscaling upscaling;
+    {
+        namespace nl = nfsu2::launcher;
+        std::string note;
+        upscaling.gfx = gfx;
+        upscaling.provider = nl::choose_upscaler(gfx, config.upscale.upscaler, note);
+        upscaling.sharpness = config.upscale.sharpness;
+        upscaling.log = [](const std::string& text) { logger.info(text); };
+        int32_t screen_w = 0, screen_h = 0;
+        nue_window_get_pixel_size(gd.window, &screen_w, &screen_h);
+        uint64_t memory_total = 0, memory_available = 0;
+        nue_system_get_memory(&memory_total, &memory_available);
+        const bool upscaling_on = upscaling.provider != NUE_UPSCALER_NONE;
+        const nl::RenderPlan plan = nl::plan_render(config.upscale, upscaling_on, screen_w, screen_h, memory_total);
+        std::string text = "upscaling: " + note + "; render " + plan.reason;
+        if (plan.width > 0 && !config.widescreen.force_resolution) {
+            config.widescreen.width = plan.width;
+            config.widescreen.height = plan.height;
+            config.widescreen.force_resolution = true;   // for this run; the player's saved resolution stays (keep_saved_resolution)
+            text += " -> " + std::to_string(plan.width) + "x" + std::to_string(plan.height);
+        } else if (plan.width > 0) text += " (not applied: a resolution is forced by launcher.ini or the command line)";
+        logger.info(text + " on a " + std::to_string(screen_w) + "x" + std::to_string(screen_h) + " screen");
+    }
     try { convert_assets(config, gfx, game); } catch (const std::exception& e) { logger.info(std::string("package conversion: ") + e.what()); }   // never stops the game: it reads the loose files
 
     const auto say = [](const std::string& text) { logger.info(text); };
@@ -897,7 +936,11 @@ int run(int argc, char** argv) {
         auto options = parse_win32_layer("all", error);
         options.window = &touch_hud->game_window(*services.window);   // the platform's window; the mouse pointer stays hidden while the HUD is touch
         options.display = services.display.get();
-        options.d3d9_device = d3d9_device_on_nue_gfx(gfx);
+        options.d3d9_device = [base = d3d9_device_on_nue_gfx(gfx), &upscaling](uint32_t hwnd, uint32_t width, uint32_t height, const nue::d3d9::LayerOptions& layer_options, std::string& error) {
+            auto device = base(hwnd, width, height, layer_options, error);
+            if (device && upscaling.provider != NUE_UPSCALER_NONE) device->set_present_hook(&nfsu2::launcher::Upscaling::present, &upscaling);
+            return device;
+        };
         if (config.nue_files) options.storage_factory = [&config] { return make_game_files(config); };
         // The game's timeBeginPeriod/timeEndPeriod reach the system's timer through NUE. With power on, the launcher's own 1 ms request stays the floor:
         // a finer period from the game replaces it, and the game releasing its own falls back to it, never to the system's default.
@@ -990,6 +1033,7 @@ int run(int argc, char** argv) {
     nfsu2::platform::set_services({services.display.get(), services.window.get()});   // the window the module wrapped goes with it
     touch_hud.reset();   // before the platform's services: it listens to their input
     nfsu2::platform::set_services({});
+    if (upscaling.up) { logger.info("upscale: " + std::to_string(upscaling.frames) + " frames upscaled"); nue_upscale_destroy(upscaling.up); upscaling.up = nullptr; }   // before its nue_gfx
     nue_gfx_destroy(gfx);
     services = {};
     return status;
