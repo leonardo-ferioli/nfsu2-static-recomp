@@ -19,9 +19,22 @@ for index, (base, size, name) in enumerate(blocks):
     path = export / name
     if path.stat().st_size != int(size):
         raise SystemExit(f"{path} has {path.stat().st_size} bytes, expected {size}")
+    # #embed where the compiler has it (C23, Clang 19+ in C++ as an extension); otherwise the assembler's .incbin (the clang of Android NDK r28 has no #embed).
+    # A directive in a skipped #if group is never parsed, so the #embed line does no harm to an older compiler.
+    file = path.resolve().as_posix()
+    lines.append("#if defined(__has_embed)")
     lines.append(f"const uint8_t block_{index}[] = {{")
-    lines.append(f'#embed "{path.resolve().as_posix()}"')
+    lines.append(f'#embed "{file}"')
     lines.append("};")
+    lines.append("#else")
+    lines.append(f'extern "C" const uint8_t nfsu2_image_block_{index}[];')
+    lines.append("#if defined(_WIN32)")
+    lines.append(f'__asm__(".section .rdata,\\"dr\\"\\n.balign 16\\n.globl nfsu2_image_block_{index}\\nnfsu2_image_block_{index}:\\n.incbin \\"{file}\\"\\n.text\\n");')
+    lines.append("#else")
+    lines.append(f'__asm__(".pushsection .rodata.nfsu2_image,\\"a\\"\\n.balign 16\\n.globl nfsu2_image_block_{index}\\n.hidden nfsu2_image_block_{index}\\nnfsu2_image_block_{index}:\\n.incbin \\"{file}\\"\\n.popsection\\n");')
+    lines.append("#endif")
+    lines.append(f"const uint8_t* const block_{index} = nfsu2_image_block_{index};")
+    lines.append("#endif")
     table.append(f"    {{0x{base}u, {size}u, block_{index}}},")
 lines.append("}")
 lines.append("extern const nfsu2raw::EmbeddedImageBlock embedded_image_blocks[];")
