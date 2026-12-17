@@ -401,6 +401,9 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
             # SDL_main (nue::entry's main, renamed by SDL_main.h) is in a static library and nothing in the program calls it: the activity looks it up
             # by name, so the linker is told to keep it.
             target_link_options(nfsu2_launcher64 PRIVATE -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -Wl,--undefined=SDL_main)
+            # Calls inside libmain.so bind to its own definitions, not through the PLT: 8.4% of the game thread's time on a phone (simpleperf, Mali-G615) went
+            # to @plt stubs of a shared library that exports everything. Nothing else interposes on its symbols.
+            target_link_options(nfsu2_launcher64 PRIVATE -Wl,-Bsymbolic)
             target_link_libraries(nfsu2_launcher64 PRIVATE log android)
         else()
             add_executable(nfsu2_launcher64 WIN32 launcher64.cpp launcher_ini.cpp save_location.cpp "${IMAGE_DATA64_CPP}")
