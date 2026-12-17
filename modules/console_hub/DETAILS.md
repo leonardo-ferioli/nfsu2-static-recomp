@@ -1,0 +1,190 @@
+# Console details that the code chooses, not the files
+
+Some of what makes a console version look like itself is not in its screens or its textures: the console's code picks a texture by platform
+at run time. The PC build carries most of those textures too (the race HUD pack holds `3RDPERSON_DPAD_PC`, `..._PS2`, `..._XBOX`, their
+`_LEFT` variants and two GameCube ones, on every platform), but its own code picks the PC's or something else. Loading the console's screens
+and textures therefore cannot show these details; each one has to be found in the console's code and reproduced at the matching place of
+the PC's code, which is the same source compiled for PC.
+
+The way to find one: take a texture only a console's code names (its hash as a constant in default.xbe), decompile the function around it
+(tools/ghidra_xbe), then find the PC's twin of that function by the constants both share and compare the branch.
+
+## The Xbox inventory (complete for what the code names)
+
+Every texture whose name says its platform (115 of them across the three builds' packs) was looked for in default.xbe, at any alignment.
+Only four are named by the Xbox code: `3RDPERSON_DPAD_XBOX` (three sites), `LOADING_CONTROLLER_XBOX`, `LOADING_CONTROLLER_PS2_` and
+`Loading_controller_ps2` (the two functions that pick the pad drawing). The other platform textures it uses are in data: the nineteen
+`XBOX_*` button icons in the input records the texts' button tokens are drawn from. And the screens it opens differ from the
+PC's by name. So the Xbox details are of three kinds:
+
+| kind | what | PC side | how |
+| --- | --- | --- | --- |
+| a value at a PC site | the street HUD's d-pad icon | three sites, below | hook: push the console's texture instead |
+| data the PC lacks | the texts' button icons (A, B, X, Y...) | the same input records, every icon 0 | hook: the console's icon for the token's event |
+| screens the PC never opens | `Loading.fng` + `Loading_Controller.fng`, `UI_OptionsController.fng`, `MU_Main.fng` | `PC_Loading.fng`, `UI_Options_PC_Controller.fng` (+ `PC_JoyPad_Config`, `PC_Keyboard_Config`, `PC_Wheel_Config`), `MU_Main_PC.fng` | the PC executable does not even name them, so their logic is not in it: open the console screen and supply its behaviour from the module |
+
+The Xbox Live screens (`UI_OLX_*`) and the PC's online and LAN ones differ too; online play is not part of this.
+
+## Found so far
+
+### The engage / SMS widget of the street HUD
+
+What the user sees on the Xbox: the d-pad drawn as a cross, idle, and lit with the envelope when a message comes in.
+
+Xbox, `FUN_000e09c0` (and `FUN_000c5970`, its twin), a state machine on the widget's first byte:
+
+| state | Xbox | PC (`FUN_004c8b80`, jump table at 0x4c8db4) |
+| --- | --- | --- |
+| 2 | `ENGAGE_PHONE_ICON`, animations Pulse / pulse / Blink | the same (0x4c8bad) |
+| 3 | **`3RDPERSON_DPAD_XBOX`** (0x718741F7), or **`3RDPERSON_DPAD_XBOX_LEFT`** (0xEA84017E) when the player's control type is 5 or more (steering with the d-pad) | **`ENGAGE_PHONE_ICON`** (0x6FFF0767): `PUSH 0x6fff0767` at **0x4c8c6a**, then `CALL 0x50c990` (set an object's texture) |
+| 4 | goes to 3 | goes to 3 (0x4c8b9a) |
+| 6 | `ENGAGE_CINGULAR_ICON`, animation static | the same (0x4c8d10) |
+
+There are three such widgets on the Xbox and four on the PC. All five Xbox code sites of `ENGAGE_PHONE_ICON` were looked at: three are
+state 2 of the three widgets, and the other two belong to a small function that never shows the d-pad, whose PC twin is `FUN_004aba30`
+(two phone sites too), left as it is. The PC sites to hook, each checked against its jump table:
+
+| PC site | PC function, jump table | which state | Xbox twin |
+| --- | --- | --- | --- |
+| `PUSH 0x6fff0767` at 0x4c8c6a | `FUN_004c8b80`, 0x4c8db4 | 3 | `FUN_000e09c0` |
+| `PUSH 0x6fff0767` at 0x4c8ea3 | `FUN_004c8dd0`, 0x4c9010 | 3 | `FUN_000e0bc0` |
+| `PUSH 0x6fff0767` at 0x4abb13 | `FUN_004abaf0`, 0x4abe34 | 2 and 3 share it: replace only when the widget's first byte is 3 | `FUN_000c5970` |
+
+The value: `3RDPERSON_DPAD_XBOX` (0x718741F7) while the control type (0–8, control_scheme.hpp) is below 5, `3RDPERSON_DPAD_XBOX_LEFT` (0xEA84017E) from 5 up
+(Xbox reads it from the player's settings, `DAT_00406d2c + player * 40`; on the PC the module's own scheme holds it). The
+PlayStation 2 one is, by its textures' names, `3rdperson_DPAD_PS2` / `3RDPERSON_DPAD_PS2_LEFT`; its code is MIPS and is not read yet
+(MIPS builds a 32-bit constant from two halves, so searching for the hash as one word finds nothing).
+
+### The pad drawing of the loading screen
+
+Xbox `FUN_000dc8b0` sets the texture of object 0x922A39C4 of `Loading_Controller.fng`, by platform:
+
+- PlayStation 2: `Loading_controller_ps2` (0x42226734), or `LOADING_CONTROLLER_PS2_` with the Sony logo (0x07FBF7A5) when a check is
+  true; each with its alternate guide lines (0xF00C0AE5 / 0xD8929236) when a byte of the player's settings is set.
+- Xbox: by language: French `G/D` (0x87E50855), Italian `S/D` (0x6FD5B8A1), Swedish `V/H` (0x78DF9356), any other `L/R`
+  (0x86736C80); each with its alternate guide lines when that same byte is set.
+- GameCube: its own.
+- PC: the hash of `LOADING_CONTROLLER_PC`, a texture no pack holds.
+
+The PC's executable does not name object 0x922A39C4 at all, so its loading screens do not show the pad; reproducing this one means showing
+`Loading_Controller.fng` where the console does, not just changing a value. `FUN_000d0450` does the same choice for the Controls screen.
+
+How the consoles run it (Xbox, the screen's class: constructor `FUN_000f0490`, vtable 0x3509e4):
+
+1. `FUN_000c2570` hides the drawing, the fourteen callouts `CButton_1..14` (their objects are the hashes of those names) and a tip
+   (0xBE813131);
+2. `FUN_000dc8b0` picks the drawing (above), sets it on 0x922A39C4 and asks DYNTEX for it (`FUN_000ad580`, with a callback);
+3. when it has loaded, `FUN_000c2490` sets each callout's language key, `FUN_001196b0(control type, callout, port, open world)` =
+   `table[0x3a2fa0 + type * 4 + callout * 0x24]`, except that away from the free roam (game mode 1) Enter Shop / Challenge, World Map, Career
+   Statistics and Display SMS become "Not Used" (0xF8B4303B); a 0 key hides the callout; then it shows the drawing.
+
+Which screen: `FUN_000dd350` pushes `Loading_Controller.fng` for a race's loading (`Loading.fng`, no pad, in game mode 8 and in mode 1 with a
+flag); `FUN_000dd300` pushes `Loading.fng` at boot; `FUN_000c3110` pops both, `FUN_000c3150` / `FUN_000c3190` ask which is up.
+
+The PC build carries and loads `Loading_Controller.fng` (GLOBALB; the user's feng_packages.log lists it in memory) and never shows it: it
+shows `PC_Loading.fng`, its keyboard legend, and names it by one string everywhere (18 instructions: push, is-up, pop, which-is-up, its
+resources). How the hub does it (tools/mods/console_hub.py, mods_console_hub.cpp):
+
+- with a console profile, every one of those 18 instructions reads the name from a mod variable that points at "Loading_Controller.fng";
+- each frame, when that screen has just come up, the module fills it as the console does, through the PC's own twins of the console
+  helpers: is a package up (0x52cf60), find an object / a text object of a package by name (0x5379c0 / 0x537a10), hide / show (0x50ca00 /
+  0x50ca50), set a text's language key (0x50c900), set an object's texture (0x50c990). The drawing and the callouts follow the pad in hand
+  (its glyphs) and the control type; the language swaps the Xbox drawing's letters;
+- the drawings are DYNTEX textures, which the game streams only for what its own code asks; the hub builds them into a pack of its own,
+  resident in GLOBALB (`Global\ConsolePads.tpk`: the twenty drawings of the disc, pads by language and guide lines, and wheels).
+
+### The Controls screen (`UI_OptionsController.fng`)
+
+The same package on the three builds (45,608 bytes, byte for byte): the options list's rows (`option_name` / `option_data`), "Player 1",
+the help bar (`$JOY_EVENT_FENG_HELP$` Help, `$JOY_EVENT_FENG_BUTTON1$` Player Select), the drawing and the fourteen `CButton_n`. Its Xbox
+class's message handler is `FUN_000f6c90`:
+
+| message | what it does |
+| --- | --- |
+| 0x92B703B5, 0xAF0BBD92 (an option changed) | `FUN_000b6020`: the fourteen callouts, as on the loading screen (key 0 hides; away from the free roam the four free-roam actions say "Not Used") |
+| 0xC98356BA (each update) | `FUN_000d0450`: the drawing, by language and steering half, as on the loading screen; streamed from DYNTEX the first time |
+| 0xC519BFC0 (BUTTON1) | Player 1 / Player 2 (`DAT_003f9be4`), in the two-player mode only |
+| 0xE1FDE1D1 (back) | to `UI_OptionsMain.fng` |
+
+The option rows themselves (Control Type, Steer With, Vibration) are made by the class's constructor (`FUN_000ce1b0`, which names the
+package) out of the options list's generic items. The PC build has the package but no such class: its controller screen is
+`UI_Options_PC_Controller.fng` (with `PC_JoyPad_Config`, `PC_Keyboard_Config`, `PC_Wheel_Config`), a rebinding screen.
+
+Not done yet: the boot uses the same screen (the consoles show `Loading.fng` there); away from the free roam the callouts keep their free-roam
+texts (the PC's game mode variable is not read); the tip stays hidden, as the console's constructor leaves it.
+
+### The help bars' button icons
+
+What the user sees: "Ⓐ Select Car  Ⓨ Help" on the Xbox, "✕ Install  □ Test N2O Purge  ○ Help" on the PlayStation 2.
+
+The icons are not images of the screens: they are texts. The language files carry inline tokens, the same 1239 in all three builds
+(`$JOY_EVENT_FENG_SELECT$`, `$JOY_EVENT_FENG_CANCEL$`, `$ICON_SPACER$`... twelve kinds), and the text renderer turns each into the icon of
+the button bound to that event. The token function is the same code in the Xbox (`FUN_001183e0`) and the PC (`FUN_0050bb10`):
+
+1. copy the name between the dollars, in ASCII;
+2. `ICON_SPACER` -> 0xBCA80379, a blank the width of an icon;
+3. otherwise the event's input record -> the icon's texture hash at +0x18 (Xbox `FUN_0017bc40` -> `FUN_0017bbc0`, PC `FUN_00572190` ->
+   `FUN_00572120`);
+4. draw it inline (Xbox `FUN_000a1580(icon, 1, 0)`, PC `FUN_004901d0`).
+
+Where the tokens are:
+
+- **The screens' button bars** ("Ⓐ Select Car  Ⓨ Help"): each pair is two text objects of the screen's own FNG, an icon object whose
+  default text is the bare token (`St` = `$JOY_EVENT_FENG_SELECT$`) and a label object about 30 units to its right (`St` "Select Car",
+  `SH` its language key). `UI_CareerCarLot.fng` is byte for byte the same on both discs, and the PC's differs only in rounded positions:
+  the three builds have the same bars with the same tokens. Some labels are set by code instead (`Test N2O Purge`, 0xba0e1020, is named
+  by all three executables and by no screen).
+- **The Help screens' legends** (HelpDialog_*): long texts of the language files, set by code, with several tokens each
+  (`$JOY_EVENT_FENG_PAD_LEFT$ $JOY_EVENT_FENG_PAD_LEFT_ALTERNATE$ Switch Cars ...`). 159 such texts, identical in the three builds.
+
+A per-screen table (screen, label, event, PS2 icon, Xbox icon, PC) is built from the discs outside the repository
+(`assets console/BOTONES_POR_PANTALLA.md`, 269 pairs over 111 screens; the label of a pair is found by position and is a guess where a
+screen's labels are placeholders the code fills).
+
+On the PC the bars are there with their tokens, and the tokens draw no icon; the PC adds its own bar (`UI_PC_HELP_BAR.fng`, six generic
+buttons for the mouse whose texts its code sets). Whether the PC also hides the console bars' labels is not read yet.
+
+The input records are 32 bytes: `+0x00` u8[8] contexts (0xFF = any, 0 ends the list), `+0x08` JOY_EVENT id, `+0x0C` handler, `+0x10`
+physical input, `+0x14` flags, `+0x18` the icon, `+0x1C`. The lookup takes the first record of the event whose contexts hold 0xFF or the
+context in force. Xbox: 213 records from 0x3a5f90, the count stored right after them (0x3a7a30). PlayStation 2: 335 from 0x51e8c0. PC: 83
+from 0x7fdd10, **every icon 0**: the same input table with no icons, so on the PC the tokens draw nothing. The JOY_EVENT ids and names are
+the same in all three (`{id, char*}` pairs; Xbox 0x3a40f8, PlayStation 2 0x518600).
+
+`tools/console_help_glyphs.py` reads both consoles' tables into `console_help_glyphs.inc`:
+
+| front-end event | Xbox | PlayStation 2 |
+| --- | --- | --- |
+| FENG_SELECT | XBOX_A | PS2_CROSS |
+| FENG_CANCEL | XBOX_B | PS2_TRIANGLE |
+| FENG_HELP | XBOX_Y | PS2_CIRCLE |
+| FENG_BUTTON0 / FENG_BUTTON3 | XBOX_BLACK_BUTTON | PS2_SELECT / PS2_R2 |
+| FENG_BUTTON1 | XBOX_X | PS2_SQUARE |
+| FENG_BUTTON2 | XBOX_WHITE_BUTTON | PS2_L2 |
+| FENG_LTRIGGER / FENG_RTRIGGER | XBOX_LEFT_TRIGGER / XBOX_RIGHT_TRIGGER | PS2_L1 / PS2_R1 |
+| FENG_START | XBOX_START | PS2_START |
+| FENG_PAD_UP, _DOWN / _LEFT, _RIGHT | XBOX_DPAD_UP_DOWN / XBOX_DPAD_LEFT_RIGHT | PS2_DPADU, D, L, R |
+| FENG_PAD_UP/DOWN/LEFT_ALTERNATE, _RIGHT_ALTERNATE | XBOX_LEFTANALOG, XBOX_RIGHTANALOG | PS2_LEFTANALOG, PS2_RIGHTANALOG |
+| FENG_CANCEL_ALTERNATE | XBOX_BACK | -- |
+
+The user's captures agree: "Ⓐ Select Car / Ⓨ Help" is FENG_SELECT / FENG_HELP on the Xbox, "✕ Install / □ Test N2O Purge / ○ Help" is
+FENG_SELECT / FENG_BUTTON1 / FENG_HELP on the PlayStation 2.
+
+Two details on top:
+
+- **The Xbox swaps four icons by language** (`FUN_0017bc40`, on the language id `FUN_00110560` returns): the triggers and the sticks have
+  French (1), Italian (3) and Swedish (6) versions (`XBOX_LEFT_TRIGGER_FRENCH`...), all in its glyph pack. The PC's language ids are the
+  same (its table at 0x7f7020; the id in force at 0x7f70d0, what `FUN_004ff970` returns). The PlayStation 2 has no such names.
+- **The PlayStation 2's stick events depend on the context**: they have no any-context record, only records for given contexts, most of
+  them the left stick (the right stick for `_RIGHT_ALTERNATE`), a few with `ICON_SPACER`. The table takes the first record. The PlayStation 2's lookup
+  (console-ps2-details, DETAILS_PS2.md) uses the first connected pad's context, tries context 0x79 when that has no record, and with no
+  pad takes the context from the bytes at 0x513790; which context the front end's bars are in is not read yet.
+
+The hook (`tools/mods/console_hub.py`): right after `FUN_0050bb10`'s call to the record lookup (`add esp, 8` at 0x50bbea), where `[esp]` is
+the event's name and `eax` the PC's icon (0), the module puts the console's icon in `eax`. It is reached only for a real token. Which
+console's icons: the glyph set in force (`[console_hub] glyphs`, the connected pad's when automatic), not the profile, so both hub folders
+carry both consoles' glyph packs (`console_frontend_port.py --glifos-de`).
+
+## How they will be applied
+
+Each detail becomes a hook at its PC site, the way the mods' hooks are (mods/*_spec.json, consumed by tools/generate_fast.py): the
+console hub module answers with the console's value for the profile in force, or leaves the PC's when the profile is the PC's.

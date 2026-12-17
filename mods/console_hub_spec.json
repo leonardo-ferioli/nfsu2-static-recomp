@@ -1,0 +1,243 @@
+{
+ "vars": [
+  {
+   "name": "hook_console_hub_engage_icon_1",
+   "default": 0
+  },
+  {
+   "name": "hook_console_hub_engage_icon_2",
+   "default": 0
+  },
+  {
+   "name": "hook_console_hub_engage_icon_3",
+   "default": 0
+  },
+  {
+   "name": "hook_console_hub_help_glyph",
+   "default": 0
+  },
+  {
+   "name": "console_hub_language_global",
+   "default": 8351952
+  },
+  {
+   "name": "console_hub_loading_screen",
+   "default": 7931700
+  },
+  {
+   "name": "hook_console_hub_push_package",
+   "default": 0
+  }
+ ],
+ "immediates": [],
+ "addresses": [
+  {
+   "insn": 4887312,
+   "byte": 4887313,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 4887329,
+   "byte": 4887330,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 4887344,
+   "byte": 4887345,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 4887360,
+   "byte": 4887361,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 4887377,
+   "byte": 4887378,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 5003200,
+   "byte": 5003201,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 5003219,
+   "byte": 5003220,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 5615951,
+   "byte": 5615952,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 5615999,
+   "byte": 5616000,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 5766192,
+   "byte": 5766193,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 5766204,
+   "byte": 5766205,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 5767045,
+   "byte": 5767046,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 5767064,
+   "byte": 5767065,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 6207536,
+   "byte": 6207537,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 6306085,
+   "byte": 6306086,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 6306137,
+   "byte": 6306138,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 6306198,
+   "byte": 6306199,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  },
+  {
+   "insn": 6306217,
+   "byte": 6306218,
+   "value": 7931700,
+   "var": "console_hub_loading_screen",
+   "note": "the loading screen's name"
+  }
+ ],
+ "nops": [],
+ "hooks": [
+  {
+   "name": "console_hub_engage_icon_1",
+   "begin": 5016688,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "console_hub_engage_icon_2",
+   "begin": 5017257,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "console_hub_engage_icon_3",
+   "begin": 4897561,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "console_hub_help_glyph",
+   "begin": 5290986,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "console_hub_push_package",
+   "begin": 5594368,
+   "end": null,
+   "mode": "function",
+   "pop": 20
+  }
+ ],
+ "data": [
+  {
+   "name": "fn_console_hub_screen_up",
+   "address": 5427040,
+   "byte": 5427040
+  },
+  {
+   "name": "fn_console_hub_hide",
+   "address": 5294592,
+   "byte": 5294592
+  },
+  {
+   "name": "fn_console_hub_show",
+   "address": 5294672,
+   "byte": 5294672
+  },
+  {
+   "name": "fn_console_hub_find_object",
+   "address": 5470656,
+   "byte": 5470656
+  },
+  {
+   "name": "fn_console_hub_find_text",
+   "address": 5470736,
+   "byte": 5470736
+  },
+  {
+   "name": "fn_console_hub_set_text_key",
+   "address": 5294336,
+   "byte": 5294336
+  },
+  {
+   "name": "fn_console_hub_set_texture",
+   "address": 5294480,
+   "byte": 5294480
+  },
+  {
+   "name": "fn_console_hub_push_package",
+   "address": 5594368,
+   "byte": 5594368
+  }
+ ],
+ "retargets": [],
+ "force_jumps": []
+}

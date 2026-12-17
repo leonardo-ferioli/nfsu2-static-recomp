@@ -14,6 +14,8 @@ uint64_t held_actions(const PadOutput& o) {
     if (o.phone & kPhoneUp) held |= action_bit(kEngage);
     if (o.phone & kPhoneRight) held |= action_bit(kSms);
     if (o.map) held |= action_bit(kWorldMap);
+    if (o.shift_up) held |= action_bit(kShiftUp);
+    if (o.shift_down) held |= action_bit(kShiftDown);
     return held;
 }
 

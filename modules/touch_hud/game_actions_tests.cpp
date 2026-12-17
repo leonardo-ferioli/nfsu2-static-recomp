@@ -51,6 +51,15 @@ int main() {
     o.phone = kPhoneUp | kPhoneRight;
     check(held_actions(o) == (action_bit(kRight) | action_bit(kPause) | action_bit(kWorldMap) | action_bit(kEngage) | action_bit(kSms)),
           "right, pause, map, phone up (Engage) and right (SMS)");
+    {
+        PadOutput g;
+        g.shift_up = true;
+        check(held_actions(g) == action_bit(kShiftUp), "the shift up button = Shift Up (7)");
+        g.shift_up = false;
+        g.shift_down = true;
+        check(held_actions(g) == action_bit(kShiftDown), "the shift down button = Shift Down (8)");
+        check(kShiftUp == 7 && kShiftDown == 8, "the game's gear action ids");
+    }
     check(kThrottle == 1 && kBrake == 2 && kHandbrake == 5 && kNitrous == 6 && kPause == 12 && kEngage == 15 && kWorldMap == 16 && kSms == 17,
           "the game's action ids");
 

@@ -104,6 +104,11 @@ public:
     // names a piece "velocimetro" (the speedometer: the game lets the player drive when it shows it), only that piece, or a piece inside its
     // region, counts.
     bool known_hud_drawn(uint32_t frames) const;
+    // Any piece of the game's HUD drawn in the last `frames` frames with a part on screen (the interface's 480 rows; pieces parked above or
+    // below it, which some race HUDs keep for their intros, do not count). For the race HUDs other than the single race (drag, drift ...).
+    bool any_hud_on_screen(uint32_t frames) const;
+    // The piece `key` drawn in the last `frames` frames (a race HUD's own indicator: drag's needle panel cea0).
+    bool key_drawn(uint16_t key, uint32_t frames) const;
     std::string name_of(uint16_t key) const;
     const Layout& layout() const { return layout_; }
     const std::string& layout_name() const { return layout_name_; }

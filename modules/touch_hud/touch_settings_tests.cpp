@@ -29,6 +29,8 @@ int main() {
     apply_touch_setting(s, "assets", "  touch assets  ", "test");
     check(s.assets.is_absolute() && s.assets.filename() == "touch assets", "assets: trimmed, made absolute");
     apply_touch_setting(s, "assets", "", "test");
+    apply_touch_setting(s, "hud_layout", " tactil_v1 ; the game's HUD moved for touch", "test");
+    check(s.hud_layout == "tactil_v1", "hud_layout: the layout name, the comment dropped");
     check(s.assets.empty(), "an empty assets value means the default folder");
     check(throws(s, "colour", "red"), "an unknown key is refused");
     if (failures == 0) std::printf("PASS touch_settings\n");

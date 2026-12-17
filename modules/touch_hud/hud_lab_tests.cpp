@@ -183,6 +183,20 @@ int main(int argc, char** argv) {
         check(r.known_hud_drawn(10), "the speedometer under a new key, inside its region, counts");
         r.begin_frame(520);
         check(!r.known_hud_drawn(10), "and stops counting when it is not drawn any more");
+        // The other race HUDs: any piece on screen; pieces parked above or below the screen do not count.
+        check(!r.any_hud_on_screen(10), "nothing drawn lately: no HUD on screen");
+        r.observe(0x31af, {379, 469, -129, -112}, {379, 469, -129, -112});
+        r.observe(0xa4ac, {261, 413, 798, 919}, {261, 413, 798, 919});
+        check(!r.any_hud_on_screen(10), "pieces parked off screen (a race intro) do not count");
+        r.observe(0xe197, {9, 166, 14, 142}, {9, 166, 14, 142});
+        check(r.any_hud_on_screen(10), "a piece on screen counts");
+        r.begin_frame(540);
+        check(!r.any_hud_on_screen(10), "and stops counting when it is not drawn any more");
+        check(!r.key_drawn(0xcea0, 10), "drag's indicator not drawn yet");
+        r.observe(0xcea0, {0, 189, 308, 539}, {0, 189, 308, 539});
+        check(r.key_drawn(0xcea0, 10) && !r.key_drawn(0x0ee5, 10), "drag's indicator drawn; another key is not");
+        r.begin_frame(560);
+        check(!r.key_drawn(0xcea0, 10), "and not any more");
     }
 
     std::error_code ec;

@@ -345,7 +345,7 @@ endif()
 # (not tracked: 400 MB of source; the mods still need the platform interface of GuestPlatform), run by Platform64 over the guest arena.
 if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated_fast64/dispatch.cpp")
     file(GLOB FAST64_UNITS CONFIGURE_DEPENDS generated_fast64/page_*.cpp)
-    add_library(nfsu2_fast64 STATIC runtime.cpp userops.cpp ${PLATFORM_SOURCE} generated_fast64/dispatch.cpp generated_fast64/mods_tables.cpp mods_runtime.cpp mods_core.cpp mods_resolution.cpp mods_rendering.cpp mods_frontend.cpp mods_anchor.cpp mods_system.cpp mods_input.cpp mods_nos.cpp mods_registry.cpp mods_gamma.cpp mods_widescreen.cpp mods_detail.cpp mods_fullmap.cpp mods_pacing.cpp ${FAST64_UNITS})
+    add_library(nfsu2_fast64 STATIC runtime.cpp userops.cpp ${PLATFORM_SOURCE} generated_fast64/dispatch.cpp generated_fast64/mods_tables.cpp mods_runtime.cpp mods_core.cpp mods_resolution.cpp mods_rendering.cpp mods_frontend.cpp mods_anchor.cpp mods_system.cpp mods_input.cpp mods_nos.cpp mods_registry.cpp mods_gamma.cpp mods_widescreen.cpp mods_detail.cpp mods_fullmap.cpp mods_pacing.cpp mods_console_hub.cpp ${FAST64_UNITS})
     target_compile_definitions(nfsu2_fast64 PUBLIC NFSU2_FAST_BACKEND=1)
     # The pages say whether the guest's x87 is virtual (generate_fast.py --x87 double|soft80; double is the default on aarch64): the mods' hooks
     # (x87_hooks.hpp) are compiled in the same mode.
@@ -379,6 +379,8 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
     if(NFSU2_HAVE_NUE AND NFSU2_D3D9_GROUP)
         # The touch HUD module (modules/touch_hud/touch_hud.hpp): its own folder, started by the launcher with one object; its tests run without a window.
         add_subdirectory(modules/touch_hud)
+        # The console hub module (modules/console_hub): the PlayStation 2 and Xbox frontend and their native controls, from the user's own discs.
+        add_subdirectory(modules/console_hub)
         # The game in a NUE window (plan H5): NUE's window, input, audio and nue_gfx with NUE's Direct3D 9 layer. Opens a window: not a ctest.
         add_executable(nfsu2_play64 play64.cpp)
         set_property(TARGET nfsu2_play64 PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")   # NUE's headers, not the in-tree copy
@@ -408,7 +410,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
         endif()
         set_property(TARGET nfsu2_launcher64 PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")
         set_source_files_properties("${IMAGE_DATA64_CPP}" PROPERTIES COMPILE_OPTIONS "-Wno-c23-extensions;-Wno-c++-extensions")
-        target_link_libraries(nfsu2_launcher64 PRIVATE nue::entry nfsu2_platform_nue nfsu2_audio_nue nfsu2_storage_nue nfsu2_fast64 nfsu2_touch_hud)
+        target_link_libraries(nfsu2_launcher64 PRIVATE nue::entry nfsu2_platform_nue nfsu2_audio_nue nfsu2_storage_nue nfsu2_fast64 nfsu2_touch_hud nfsu2_console_hub_logic nfsu2_console_hub_live)
         if(TARGET Python3::Interpreter)
             add_test(NAME launcher64_cli COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_launcher64.py" $<TARGET_FILE:nfsu2_launcher64> "${GAME_DIR}")
         endif()

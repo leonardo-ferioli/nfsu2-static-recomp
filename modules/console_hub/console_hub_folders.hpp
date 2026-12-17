@@ -1,0 +1,33 @@
+// Which console front end the game reads, and where it is.
+//
+// The PlayStation and Xbox front ends are folders built from the user's own discs by tools/console_frontend_port.py: "playstation" and "xbox",
+// each laid out like the game's own folder (FRONTEND\FrontB.lzc, GLOBAL\GLOBALB.BUN, GLOBAL\InGame*.bun...) and holding the PC bundles with the
+// console's screens in them. The launcher mounts the one for the chosen profile in front of the game's folder (Win32LayerOptions::data_overlays),
+// so the game reads the console's menus and race HUDs and everything else from its own folder, which is never written to.
+//
+// The PC profile mounts nothing: the game exactly as it is.
+//
+// Plain logic over std::filesystem: no window, no game memory.
+#pragma once
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "console_hub_settings.hpp"
+
+namespace nfsu2::consolehub {
+
+// The name of a profile's folder inside the hubs folder: "playstation" or "xbox"; empty for the PC.
+const char* folder_name(ConsolePlatform);
+
+struct FrontEndChoice {
+    std::filesystem::path folder;   // the folder to mount in front of the game's, empty for none
+    std::string reason;             // one line for the log
+};
+
+// The folder to mount for these settings. A relative `settings.folder` is looked for next to the launcher, then next to the game. Nothing is
+// mounted when the module is off, the profile is the PC's, or the folder is not there (the reason then says where it was looked for).
+FrontEndChoice choose_front_end(const ConsoleHubSettings& settings, const std::filesystem::path& program_dir,
+                                const std::filesystem::path& game_dir);
+
+}  // namespace nfsu2::consolehub

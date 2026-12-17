@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pedales y flechas de NFSU2</title>
+<meta name="claude:search" content="Pedales de freno y acelerar y flechas de giro, funcionales, en el estilo sobrio del HUD de un juego de coches de 2004. Cada pedal se hunde en perspectiva al pulsarlo, con presión progresiva y porcentaje, y hay un modo de cámara lenta. Las flechas cambian de estado al tocarlas. Se pueden pulsar varios botones a la vez.">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#161a21;color:#dfe3e8;font:15px/1.5 system-ui,Segoe UI,sans-serif}
+main{max-width:920px;margin:0 auto;padding:32px 20px 56px}h1{font-size:26px;margin:0 0 4px;font-weight:600}p.sub{margin:0 0 20px;color:#9aa3ad}
+h2{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#9aa3ad;margin:32px 0 12px;font-weight:600}
+.bar{display:flex;gap:16px;align-items:center;margin:0 0 12px;color:#9aa3ad;font-size:14px}.bar label{display:flex;gap:8px;align-items:center;cursor:pointer}
+.big{display:flex;gap:44px;align-items:flex-end;justify-content:center;background:#0f1319;border:1px solid #2a3038;border-radius:12px;padding:36px 24px 18px;flex-wrap:wrap}
+.big.light{background:#242a33}
+figure{margin:0;text-align:center}figcaption{font-size:13px;color:#9aa3ad;margin-top:12px}figcaption b{display:inline-block;min-width:3.4em;color:#C0F080;font-weight:500}
+svg{display:block}
+.btn{line-height:0;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;outline:none}.btn .p{display:none}.btn.on .p{display:inline}.btn.on .r{display:none}
+.pd{position:relative;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;outline:none}
+.pd>*{position:absolute;left:0;top:0}.slab{transform-style:preserve-3d}.slab>svg{position:absolute;left:0;top:0}.pd svg{overflow:visible;display:block}
+.wrap{position:relative;width:100%;aspect-ratio:3/2;overflow:hidden;border-radius:12px;background:#0f1319;border:1px solid #2a3038}
+.stage{position:absolute;left:0;top:0;width:1200px;height:800px;transform-origin:0 0;background:linear-gradient(#27303b 0 52%,#3a4350 52% 100%)}
+.road{position:absolute;left:260px;top:416px;width:680px;height:384px;background:#1b2027;clip-path:polygon(34% 0,66% 0,100% 100%,0 100%)}
+.tag{position:absolute;left:0;right:0;top:250px;text-align:center;color:#4b5563;font-size:22px}
+.abs{position:absolute}ul{color:#b7c0c9;padding-left:20px}li{margin:4px 0}
+</style></head><body><main>
+<h1>Pedales y flechas de giro</h1>
+<p class="sub">Todo es funcional: mantén pulsado un pedal o una flecha. En los pedales, el punto donde toques cambia la presión. Se pueden pulsar varios a la vez.</p>
+<div class="bar"><label><input type="checkbox" id="slow"> Cámara lenta (4×)</label></div>
+
+<h2>Pedales</h2>
+<div class="big" id="pedrow"></div>
+
+<h2>Flechas de giro</h2>
+<div class="big light" id="arrrow"><figure><div class="btn" data-side="L" role="button" tabindex="0" aria-label="Girar a la izquierda" style="width:150px;height:150px"><span class="r"><svg xmlns="http://www.w3.org/2000/svg" width="150" height="150" viewBox="0 0 100 100" role="img"><circle cx="50" cy="50" r="48.4" fill="#fff" fill-opacity="0.2"/><circle cx="50" cy="50" r="44.95" fill="none" stroke="#fff" stroke-width="6.9"/><g transform="translate(100 0) scale(-1 1)" fill="none" stroke="#ffffff" stroke-width="7.4" stroke-linejoin="miter" stroke-miterlimit="4"><path d="M19 50 H64"/><path d="M41 26 L67.5 50 L41 74"/></g></svg></span><span class="p"><svg xmlns="http://www.w3.org/2000/svg" width="150" height="150" viewBox="0 0 100 100" role="img"><circle cx="50" cy="50" r="48.4" fill="#fff" fill-opacity="0.96"/><circle cx="50" cy="50" r="44.95" fill="none" stroke="#fff" stroke-width="6.9"/><g transform="translate(100 0) scale(-1 1)" fill="none" stroke="#20252c" stroke-width="7.4" stroke-linejoin="miter" stroke-miterlimit="4"><path d="M19 50 H64"/><path d="M41 26 L67.5 50 L41 74"/></g></svg></span></div><figcaption><b class="st">Reposo</b> Girar a la izquierda · 116 × 116 px</figcaption></figure><figure><div class="btn" data-side="R" role="button" tabindex="0" aria-label="Girar a la derecha" style="width:150px;height:150px"><span class="r"><svg xmlns="http://www.w3.org/2000/svg" width="150" height="150" viewBox="0 0 100 100" role="img"><circle cx="50" cy="50" r="48.4" fill="#fff" fill-opacity="0.2"/><circle cx="50" cy="50" r="44.95" fill="none" stroke="#fff" stroke-width="6.9"/><g fill="none" stroke="#ffffff" stroke-width="7.4" stroke-linejoin="miter" stroke-miterlimit="4"><path d="M19 50 H64"/><path d="M41 26 L67.5 50 L41 74"/></g></svg></span><span class="p"><svg xmlns="http://www.w3.org/2000/svg" width="150" height="150" viewBox="0 0 100 100" role="img"><circle cx="50" cy="50" r="48.4" fill="#fff" fill-opacity="0.96"/><circle cx="50" cy="50" r="44.95" fill="none" stroke="#fff" stroke-width="6.9"/><g fill="none" stroke="#20252c" stroke-width="7.4" stroke-linejoin="miter" stroke-miterlimit="4"><path d="M19 50 H64"/><path d="M41 26 L67.5 50 L41 74"/></g></svg></span></div><figcaption><b class="st">Reposo</b> Girar a la derecha · 116 × 116 px</figcaption></figure></div>
+
+<h2>En su sitio, sobre la pantalla de carrera</h2>
+<div class="wrap" id="wrap"><div class="stage" id="stage"><div class="road"></div><div class="tag">(aquí va la imagen de la carrera)</div><div class="abs" style="left:32px;top:654px"><div class="btn" data-side="L" role="button" tabindex="0" aria-label="Girar a la izquierda" style="width:116px;height:116px"><span class="r"><svg xmlns="http://www.w3.org/2000/svg" width="116" height="116" viewBox="0 0 100 100" role="img"><circle cx="50" cy="50" r="48.4" fill="#fff" fill-opacity="0.2"/><circle cx="50" cy="50" r="44.95" fill="none" stroke="#fff" stroke-width="6.9"/><g transform="translate(100 0) scale(-1 1)" fill="none" stroke="#ffffff" stroke-width="7.4" stroke-linejoin="miter" stroke-miterlimit="4"><path d="M19 50 H64"/><path d="M41 26 L67.5 50 L41 74"/></g></svg></span><span class="p"><svg xmlns="http://www.w3.org/2000/svg" width="116" height="116" viewBox="0 0 100 100" role="img"><circle cx="50" cy="50" r="48.4" fill="#fff" fill-opacity="0.96"/><circle cx="50" cy="50" r="44.95" fill="none" stroke="#fff" stroke-width="6.9"/><g transform="translate(100 0) scale(-1 1)" fill="none" stroke="#20252c" stroke-width="7.4" stroke-linejoin="miter" stroke-miterlimit="4"><path d="M19 50 H64"/><path d="M41 26 L67.5 50 L41 74"/></g></svg></span></div></div><div class="abs" style="left:164px;top:654px"><div class="btn" data-side="R" role="button" tabindex="0" aria-label="Girar a la derecha" style="width:116px;height:116px"><span class="r"><svg xmlns="http://www.w3.org/2000/svg" width="116" height="116" viewBox="0 0 100 100" role="img"><circle cx="50" cy="50" r="48.4" fill="#fff" fill-opacity="0.2"/><circle cx="50" cy="50" r="44.95" fill="none" stroke="#fff" stroke-width="6.9"/><g fill="none" stroke="#ffffff" stroke-width="7.4" stroke-linejoin="miter" stroke-miterlimit="4"><path d="M19 50 H64"/><path d="M41 26 L67.5 50 L41 74"/></g></svg></span><span class="p"><svg xmlns="http://www.w3.org/2000/svg" width="116" height="116" viewBox="0 0 100 100" role="img"><circle cx="50" cy="50" r="48.4" fill="#fff" fill-opacity="0.96"/><circle cx="50" cy="50" r="44.95" fill="none" stroke="#fff" stroke-width="6.9"/><g fill="none" stroke="#20252c" stroke-width="7.4" stroke-linejoin="miter" stroke-miterlimit="4"><path d="M19 50 H64"/><path d="M41 26 L67.5 50 L41 74"/></g></svg></span></div></div></div></div>
+
+<h2>Cómo se nota que pisas</h2>
+<ul>
+<li>El pedal se hunde: se inclina sobre su bisagra y además se aleja de ti, así que se ve más pequeño y le asoma el canto.</li>
+<li>Debajo del pedal aparece un hueco oscuro que se ve cada vez más, como el fondo de una ranura.</li>
+<li>La goma se oscurece un poco, la placa se vuelve más opaca y el aro cambia de color (lima en el acelerador, blanco en el freno). Sin halos ni partículas.</li>
+<li>Es un resorte: baja sin rebote y rebota un poco al soltar.</li>
+</ul>
+</main>
+<script>
+var LIME='#C0F080',W='#F0F0F0',G='#C9CDD2',GD='#8A8F96',GDD='#5f656d',CUT='#1d2229',BASE='#0A0C10',uid=0;
+function cham(x,y,w,h,a,b){return 'M'+(x+a)+' '+y+' H'+(x+w-b)+' L'+(x+w)+' '+(y+b)+' V'+(y+h-a)+' L'+(x+w-a)+' '+(y+h)+' H'+(x+b)+' L'+x+' '+(y+h-b)+' V'+(y+a)+' Z'}
+var CFG={gas:{W:96,H:180,m:5,depth:8,face:G,acc:LIME,ca:4,cb:12,pa:3,pb:9,hinge:'bottom',sign:1,max:22,push:10},
+         brake:{W:112,H:104,m:5,depth:12,face:'#7d848d',acc:'#FFFFFF',ca:9,cb:9,pa:6,pb:6,hinge:'top',sign:-1,max:16,push:8}};
+function pedal(kind,s){
+  var c=CFG[kind],gas=kind==='gas',W0=c.W,H0=c.H,m=c.m,i,j,pat='',layers='',u='u'+(++uid);
+  var plate=cham(1,1,W0-2,H0-2,c.ca,c.cb),pad=cham(m,m,W0-2*m,H0-2*m,c.pa,c.pb),well=cham(m-2,m-2,W0-2*m+4,H0-2*m+4,c.pa+1,c.pb+1);
+  if(gas){var n=9,px=m+9,pw=W0-2*m-18,top=m+14,bot=H0-m-12,gap=(bot-top)/n;
+    for(i=0;i<n;i++)pat+='<rect x="'+px+'" y="'+(top+i*gap).toFixed(1)+'" width="'+pw+'" height="'+(gap*.52).toFixed(1)+'" rx="1.6" fill="'+CUT+'"/><rect x="'+(px+1)+'" y="'+(top+i*gap+gap*.52+.4).toFixed(1)+'" width="'+(pw-2)+'" height="1.1" rx=".5" fill="#fff" opacity=".5"/>';
+  }else{var cols=4,rows=3,ix=m+10,iy=m+14,iw=W0-2*m-20,ih=H0-2*m-26;
+    for(j=0;j<rows;j++)for(i=0;i<cols;i++){var cx=ix+(i+.5)*iw/cols,cy=iy+(j+.5)*ih/rows;
+      pat+='<circle cx="'+cx.toFixed(1)+'" cy="'+cy.toFixed(1)+'" r="6.2" fill="#2d333b"/><circle cx="'+cx.toFixed(1)+'" cy="'+(cy-.6).toFixed(1)+'" r="5" fill="#eef1f4"/><circle cx="'+(cx-1.4).toFixed(1)+'" cy="'+(cy-2).toFixed(1)+'" r="1.6" fill="#fff" opacity=".9"/>'}}
+  var sz='width="'+W0*s+'" height="'+H0*s+'" viewBox="0 0 '+W0+' '+H0+'"';
+  for(i=c.depth;i>=1;i--)layers+='<svg '+sz+' style="transform:translateZ('+(-i*s*.9).toFixed(2)+'px)"><path d="'+pad+'" fill="'+(i>c.depth-2?GDD:(gas?GD:'#575d65'))+'"/></svg>';
+  var piv=(c.hinge==='bottom'?(H0-m)/H0*100:m/H0*100).toFixed(1)+'%',hy=c.hinge==='bottom'?H0-m-3:m-3;
+  return '<div class="pd" role="button" tabindex="0" aria-label="'+(gas?'Acelerar':'Frenar')+'" data-kind="'+kind+'" data-s="'+s+'" style="width:'+W0*s+'px;height:'+H0*s+'px;perspective:'+(1100*s)+'px;perspective-origin:50% 40%">'
+  +'<svg class="b" '+sz+'><path class="pl" d="'+plate+'" fill="'+BASE+'" fill-opacity=".55"/><path class="well" d="'+well+'" fill="#000" opacity="0"/><path class="ring" d="'+plate+'" fill="none" stroke="'+W+'" stroke-width="2" opacity=".85"/>'
+  +'</svg>'
+  +'<div class="slab" style="width:'+W0*s+'px;height:'+H0*s+'px;transform-origin:50% '+piv+'">'+layers
+  +'<svg '+sz+' style="transform:translateZ(0)"><clipPath id="p'+u+'"><path d="'+pad+'"/></clipPath><path d="'+pad+'" fill="'+c.face+'"/>'
+  +'<g clip-path="url(#p'+u+')"><rect x="0" y="'+(gas?H0*.62:H0*.66)+'" width="'+W0+'" height="'+H0+'" fill="'+(gas?GD:'#000')+'" opacity="'+(gas?.3:.22)+'"/>'+pat
+  +'<rect class="dark" x="0" y="0" width="'+W0+'" height="'+H0+'" fill="#000" opacity="0"/></g>'
+  +'<path d="M'+(m+7)+' '+(m+1.8)+' H'+(W0-m-10)+'" stroke="#fff" stroke-width="1.8" stroke-linecap="round" opacity="'+(gas?1:.7)+'"/></svg></div></div>';
+}
+function K(){return document.getElementById('slow').checked?4:1}
+function wirePedal(e,readout){
+  var kind=e.dataset.kind,c=CFG[kind],s=+e.dataset.s,slab=e.querySelector('.slab'),pl=e.querySelector('.pl'),ring=e.querySelector('.ring'),dark=e.querySelector('.dark'),well=e.querySelector('.well'),
+  x=0,v=0,t=0,down=false,last=0,run=false;
+  function draw(){var pc=Math.max(0,Math.min(1,x));
+    slab.style.transform='translateZ('+(-c.push*s*x).toFixed(2)+'px) rotateX('+(c.sign*c.max*x).toFixed(2)+'deg)';
+    dark.setAttribute('opacity',(pc*.2).toFixed(3));well.setAttribute('opacity',(pc*.7).toFixed(3));
+    pl.setAttribute('fill-opacity',(.55+.25*pc).toFixed(3));ring.setAttribute('stroke',pc>.05?c.acc:W);ring.setAttribute('opacity',(.85+.15*pc).toFixed(3));
+    ring.setAttribute('stroke-width',(2+.5*pc).toFixed(2));if(readout)readout.textContent=Math.round(pc*100)+' %'}
+  function step(ts){var dt=Math.min(.033,(ts-last)/1000)/K();last=ts;var k=down?800:230,cc=down?56:18;
+    v+=(-k*(x-t)-cc*v)*dt;x+=v*dt;draw();
+    if(Math.abs(x-t)<.001&&Math.abs(v)<.01&&!down){x=t;draw();run=false;return}requestAnimationFrame(step)}
+  function go(){if(!run){run=true;last=performance.now();requestAnimationFrame(step)}}
+  function target(ev){var b=e.getBoundingClientRect(),py=Math.max(0,Math.min(1,(ev.clientY-b.top)/b.height));t=.5+.5*(kind==='gas'?(1-py):py)}
+  e.addEventListener('pointerdown',function(ev){try{e.setPointerCapture(ev.pointerId)}catch(_){}down=true;target(ev);try{navigator.vibrate&&navigator.vibrate(10)}catch(_){}go()});
+  e.addEventListener('pointermove',function(ev){if(down)target(ev)});
+  function up(){down=false;t=0;go()}
+  ['pointerup','pointercancel','lostpointercapture'].forEach(function(n){e.addEventListener(n,up)});
+  e.addEventListener('keydown',function(k){if((k.key===' '||k.key==='Enter')&&!k.repeat){down=true;t=1;go()}});e.addEventListener('keyup',up);e.addEventListener('blur',up);
+  draw();
+}
+var pr=document.getElementById('pedrow');
+[['brake','Freno / reversa · 112 × 104 px'],['gas','Acelerar · 96 × 180 px']].forEach(function(a){
+  var f=document.createElement('figure');f.innerHTML=pedal(a[0],1.5)+'<figcaption><b>0 %</b> '+a[1]+'</figcaption>';pr.appendChild(f);wirePedal(f.querySelector('.pd'),f.querySelector('b'))});
+var st=document.getElementById('stage');
+[['brake',928,666],['gas',1064,590]].forEach(function(a){var d=document.createElement('div');d.className='abs';d.style.left=a[1]+'px';d.style.top=a[2]+'px';d.innerHTML=pedal(a[0],1);st.appendChild(d);wirePedal(d.querySelector('.pd'),null)});
+document.querySelectorAll('.btn').forEach(function(e){var fig=e.closest('figure'),lab=fig&&fig.querySelector('.st');
+ function on(){e.classList.add('on');if(lab)lab.textContent='Pulsado'}function off(){e.classList.remove('on');if(lab)lab.textContent='Reposo'}
+ e.addEventListener('pointerdown',function(ev){try{e.setPointerCapture(ev.pointerId)}catch(_){}on()});
+ ['pointerup','pointercancel','lostpointercapture'].forEach(function(n){e.addEventListener(n,off)});
+ e.addEventListener('keydown',function(k){if((k.key===' '||k.key==='Enter')&&!k.repeat)on()});e.addEventListener('keyup',off);e.addEventListener('blur',off)});
+var wr=document.getElementById('wrap');function fit(){st.style.transform='scale('+(wr.clientWidth/1200)+')'}fit();new ResizeObserver(fit).observe(wr);
+</script></body></html>

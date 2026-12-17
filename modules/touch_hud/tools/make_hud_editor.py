@@ -65,6 +65,8 @@ def main() -> int:
     parser.add_argument("--scene", type=Path)
     parser.add_argument("--assets", type=Path)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--variant", default="", help="drag: touch_layout_drag.ini is bundled (the general one when it does not exist) and the "
+                                                     "page saves to that file; empty: the general mode (touch_layout.ini)")
     args = parser.parse_args()
 
     editor = (Path(__file__).resolve().parent / "touch_hud_editor.html").read_text(encoding="utf-8")
@@ -87,9 +89,13 @@ def main() -> int:
                 continue
             assets[rel.as_posix()] = data_url(p)
         preload["assets"] = assets
-        touch = args.assets / "touch_layout.ini"
+        touch = args.assets / (f"touch_layout_{args.variant}.ini" if args.variant else "touch_layout.ini")
+        if not touch.is_file():
+            touch = args.assets / "touch_layout.ini"
         if touch.is_file():
             preload["touchLayout"] = touch.read_text(encoding="utf-8")
+    if args.variant:
+        preload["variant"] = args.variant
 
     # </script> inside the data would end the script early; JSON escapes '/' only on request.
     blob = json.dumps(preload, ensure_ascii=True).replace("</", "<\\/")

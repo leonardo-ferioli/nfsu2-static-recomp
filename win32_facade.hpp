@@ -71,6 +71,10 @@ struct Win32LayerOptions {
     // fails like a machine without shell folders, as before.
     std::string app_data_path;
     static constexpr char kAppDataDrive = 'U';
+    // Native folders (UTF-8) mounted on the storage root "data" in front of the game's folder, the first of them on top: a file in one of them is read
+    // instead of the game's file at the same path, and the game's folder itself is never written to. The console hub module (modules/console_hub) puts
+    // its PlayStation or Xbox front end here. Empty: the game's folder alone, as before.
+    std::vector<std::string> data_overlays;
     bool any() const { return time || text || process || sync || memory || files || dinput || loader || registry || traps || resources || user32 || system || d3d9; }
 };
 

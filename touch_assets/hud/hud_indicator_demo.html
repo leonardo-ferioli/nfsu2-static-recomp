@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Indicador de velocidad y nitro de NFSU2</title>
+<meta name="claude:search" content="Indicador compacto de velocidad, marcha, revoluciones en segmentos y barra de nitro para un HUD táctil de carreras, dibujado con las piezas del HUD de un juego de coches de 2004. Se ve en carrera normal y con nitro activo, y hay una prueba funcional con pedales y botón de nitro donde sube la velocidad, cambia la marcha y se gasta el nitro.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:ital,wght@1,600;1,800&family=Chakra+Petch:ital,wght@1,600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#161a21;color:#dfe3e8;font:15px/1.5 system-ui,Segoe UI,sans-serif}
+main{max-width:940px;margin:0 auto;padding:32px 20px 56px}h1{font-size:26px;margin:0 0 4px;font-weight:600}p.sub{margin:0 0 20px;color:#9aa3ad}
+h2{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#9aa3ad;margin:32px 0 12px;font-weight:600}
+.bar{display:flex;gap:16px;align-items:center;margin:0 0 12px;color:#9aa3ad;font-size:14px}.bar{flex-wrap:wrap}.bar label{display:flex;gap:8px;align-items:center;cursor:pointer;white-space:nowrap}
+.row{display:flex;gap:32px;align-items:flex-end;justify-content:center;background:linear-gradient(#323c49,#1b2027);border:1px solid #2a3038;border-radius:12px;padding:30px 24px 16px;flex-wrap:wrap}
+figure{margin:0;text-align:center}figure svg{margin:0 auto}figcaption{font-size:13px;color:#b7c0c9;margin-top:10px}svg{display:block}
+.pd{position:relative;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;outline:none}
+.pd>*{position:absolute;left:0;top:0}.slab{transform-style:preserve-3d}.slab>svg{position:absolute;left:0;top:0}.pd svg{overflow:visible;display:block}
+.nb{line-height:0;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;outline:none}.nb .p,.nb .e{display:none}.nb.on .p{display:inline}.nb.on .r{display:none}.nb.empty .e{display:inline}.nb.empty .r,.nb.empty .p{display:none}
+.wrap{position:relative;width:100%;aspect-ratio:3/2;overflow:hidden;border-radius:12px;background:#0f1319;border:1px solid #2a3038}
+.stage{position:absolute;left:0;top:0;width:1200px;height:800px;transform-origin:0 0;background:linear-gradient(#27303b 0 52%,#3a4350 52% 100%)}
+.road{position:absolute;left:260px;top:416px;width:680px;height:384px;background:#1b2027;clip-path:polygon(34% 0,66% 0,100% 100%,0 100%)}
+.lane{position:absolute;left:596px;top:416px;width:8px;height:384px;background:repeating-linear-gradient(#e8e8e8 0 26px,transparent 26px 60px);clip-path:polygon(40% 0,60% 0,100% 100%,0 100%);opacity:.6}
+.car{position:absolute;left:545px;top:500px;width:110px;height:150px}
+.abs{position:absolute}ul{color:#b7c0c9;padding-left:20px}li{margin:4px 0}.sw{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 10px}.sw div{display:flex;align-items:center;gap:8px;background:#1d222a;border:1px solid #2a3038;border-radius:8px;padding:6px 12px 6px 6px;font-size:13px}.sw i{width:22px;height:22px;border-radius:6px;border:1px solid #3a4350}
+</style></head><body><main>
+<h1>Indicador de velocidad y nitro</h1>
+<p class="sub">La forma está calcada de tu captura de <i>NFS Mobile</i>. El aspecto, los colores y las letras los medí en un fotograma del port de NFSU2 en carrera: negro translúcido, texto gris claro con borde oscuro fino y la marcha en naranja.</p>
+
+<h2>Con nitro equipado</h2>
+<div class="row"><figure id="f1"><figcaption>Nitro disponible, sin usarlo · 4.ª marcha · 126 km/h · nitro al 70 %</figcaption></figure></div>
+<h2>Nitro en uso</h2>
+<div class="row"><figure id="f2"><figcaption>Nitro encendido · 5.ª marcha · 168 km/h · revoluciones en zona roja</figcaption></figure></div>
+<h2>Sin nitro equipado</h2>
+<div class="row"><figure id="f0"><figcaption>El coche no lleva nitro: sin barra, sin etiqueta y sin botón · el km/h crece y se centra</figcaption></figure></div>
+
+<h2>Prueba funcional</h2>
+<div class="bar"><label><input type="checkbox" id="slow"> Cámara lenta (4×)</label><label><input type="checkbox" id="eq" checked> Nitro equipado en el coche</label><span>Acelera con el pedal derecho; el rayo es el nitro. Desmarca «Nitro equipado» para ver el coche sin nitro.</span></div>
+<div class="wrap" id="wrap"><div class="stage" id="stage"><div class="road"></div><div class="lane" id="lane"></div>
+<svg class="car" id="car" viewBox="0 0 110 150"><rect x="14" y="8" width="82" height="134" rx="22" fill="#cfd6dd"/><rect x="24" y="38" width="62" height="34" rx="9" fill="#2a323c"/><rect x="24" y="100" width="62" height="20" rx="8" fill="#2a323c"/><rect id="bl" x="20" y="132" width="20" height="8" rx="3" fill="#5b2a2a"/><rect id="br" x="70" y="132" width="20" height="8" rx="3" fill="#5b2a2a"/></svg>
+</div></div>
+
+<h2>Con y sin nitro equipado</h2>
+<ul>
+<li><b>El coche lleva nitro</b> (según su configuración en el juego): se ven la barra de nitro con «N2O» y el botón del rayo. Si se agota, la barra queda vacía y apagada y el botón se atenúa hasta que se recarga.</li>
+<li><b>El coche no lleva nitro:</b> desaparecen la barra de nitro, la etiqueta «N2O» y el botón del rayo. El espacio libre se reparte así: el número de km/h pasa de 29 a 40 de tamaño y se centra en la forma, también en vertical, a media altura entre la línea de arriba y el final de los lados, sin tocar la muesca, la marcha en naranja se hace un poco más grande y «KM/H» crece también.</li>
+<li>La línea de revoluciones se queda arriba exactamente igual: el contorno, la muesca, el triángulo y la zona roja no cambian.</li>
+<li>En la prueba funcional, el interruptor «Nitro equipado en el coche» cambia entre los dos casos.</li>
+</ul>
+<h2>Qué copié del HUD de NFSU2</h2>
+<ul>
+<li><b>Fuente de las medidas:</b> un fotograma real del port en carrera (<code>captures\menu\frame_001400.bmp</code>, 1280×720), ampliado sobre el tacómetro, el minimapa y el panel de vueltas.</li>
+<li><b>Material:</b> el HUD de NFSU2 es negro translúcido y suave, no piezas mates con contorno. El tacómetro es un disco oscuro semitransparente con un aro fino y cifras e indicadores casi blancos. Por eso la línea de arriba es ahora una banda translúcida con marcas finas, y la barra de nitro una pista ahumada con borde fino.</li>
+<li><b>Zona roja:</b> en el tacómetro original es una banda plana de rojo coral, siempre visible. Aquí es el tramo final de la línea de arriba, también siempre visible.</li>
+<li><b>Texto:</b> la velocidad va en cursiva gruesa en gris claro, no en blanco. La unidad va en mayúsculas rectas, pequeñas y sin cursiva (como «MPH»). La marcha va en naranja vivo. Todo lleva un borde oscuro fino.</li>
+<li><b>Contorno calcado:</b> hexágono muy plano y ancho, con la muesca trapezoidal sobre el número, la esquina de arriba a la derecha redondeada y un segundo hilo fino sobre la línea de arriba.</li>
+<li><b>Indicador de aceleración:</b> es todo el contorno. Se ilumina de vértice a vértice: desde el vértice izquierdo sube por el lado, cruza la línea de arriba y baja por el lado derecho hasta el vértice derecho. Los pies de abajo son solo contorno y no se iluminan. Un triángulo se desliza por la línea y pasa a rojo en la zona roja.</li>
+<li><b>Marcha:</b> 1 a 6, y también <b>N</b> (parado sin acelerar) y <b>R</b> (parado y frenando).</li>
+<li>El nitro se recarga solo en esta prueba, despacio, para poder repetirlo. La reversa solo cambia la letra: el coche no retrocede.</li>
+</ul>
+<h2>Colores medidos en el fotograma</h2>
+<div class="sw"><div><i style="background:#BDBDBD"></i>#BDBDBD · texto y velocidad</div><div><i style="background:#F0F0ED"></i>#F0F0ED · marcas, cifras y aguja</div><div><i style="background:#FD8040"></i>#FD8040 · marcha</div><div><i style="background:#D24A40"></i>#D24A40 · zona roja</div><div><i style="background:#4FD3C4"></i>#4FD3C4 · nitro</div></div>
+<ul>
+<li>Los tres primeros los medí directamente sobre el fotograma. El rojo es una estimación: sobre la imagen se mezcla con el fondo y me dio un tono apagado, así que lo corregí a mano. El turquesa del nitro sigue siendo una estimación porque ese fotograma no tiene nitro en uso.</li>
+<li>La velocidad, la unidad y las cifras de las vueltas del juego usan una cursiva gruesa para los números grandes y una sans recta para unidades y valores. Aquí uso Barlow Semi Condensed en cursiva y Arial en recta. Conduit es comercial y el repositorio será público.</li>
+</ul>
+</main>
+<script>
+var LIME='#C0F080',W='#F0F0F0',G='#C9CDD2',GD='#8A8F96',GDD='#5f656d',CUT='#1d2229',BASE='#0A0C10',uid=0;
+function cham(x,y,w,h,a,b){return 'M'+(x+a)+' '+y+' H'+(x+w-b)+' L'+(x+w)+' '+(y+b)+' V'+(y+h-a)+' L'+(x+w-a)+' '+(y+h)+' H'+(x+b)+' L'+x+' '+(y+h-b)+' V'+(y+a)+' Z'}
+var CFG={gas:{W:96,H:180,m:5,depth:8,face:G,acc:LIME,ca:4,cb:12,pa:3,pb:9,hinge:'bottom',sign:1,max:22,push:10},
+         brake:{W:112,H:104,m:5,depth:12,face:'#7d848d',acc:'#FFFFFF',ca:9,cb:9,pa:6,pb:6,hinge:'top',sign:-1,max:16,push:8}};
+function pedal(kind,s){
+  var c=CFG[kind],gas=kind==='gas',W0=c.W,H0=c.H,m=c.m,i,j,pat='',layers='',u='u'+(++uid);
+  var plate=cham(1,1,W0-2,H0-2,c.ca,c.cb),pad=cham(m,m,W0-2*m,H0-2*m,c.pa,c.pb),well=cham(m-2,m-2,W0-2*m+4,H0-2*m+4,c.pa+1,c.pb+1);
+  if(gas){var n=9,px=m+9,pw=W0-2*m-18,top=m+14,bot=H0-m-12,gap=(bot-top)/n;
+    for(i=0;i<n;i++)pat+='<rect x="'+px+'" y="'+(top+i*gap).toFixed(1)+'" width="'+pw+'" height="'+(gap*.52).toFixed(1)+'" rx="1.6" fill="'+CUT+'"/><rect x="'+(px+1)+'" y="'+(top+i*gap+gap*.52+.4).toFixed(1)+'" width="'+(pw-2)+'" height="1.1" rx=".5" fill="#fff" opacity=".5"/>';
+  }else{var cols=4,rows=3,ix=m+10,iy=m+14,iw=W0-2*m-20,ih=H0-2*m-26;
+    for(j=0;j<rows;j++)for(i=0;i<cols;i++){var cx=ix+(i+.5)*iw/cols,cy=iy+(j+.5)*ih/rows;
+      pat+='<circle cx="'+cx.toFixed(1)+'" cy="'+cy.toFixed(1)+'" r="6.2" fill="#2d333b"/><circle cx="'+cx.toFixed(1)+'" cy="'+(cy-.6).toFixed(1)+'" r="5" fill="#eef1f4"/><circle cx="'+(cx-1.4).toFixed(1)+'" cy="'+(cy-2).toFixed(1)+'" r="1.6" fill="#fff" opacity=".9"/>'}}
+  var sz='width="'+W0*s+'" height="'+H0*s+'" viewBox="0 0 '+W0+' '+H0+'"';
+  for(i=c.depth;i>=1;i--)layers+='<svg '+sz+' style="transform:translateZ('+(-i*s*.9).toFixed(2)+'px)"><path d="'+pad+'" fill="'+(i>c.depth-2?GDD:(gas?GD:'#575d65'))+'"/></svg>';
+  var piv=(c.hinge==='bottom'?(H0-m)/H0*100:m/H0*100).toFixed(1)+'%',hy=c.hinge==='bottom'?H0-m-3:m-3;
+  return '<div class="pd" role="button" tabindex="0" aria-label="'+(gas?'Acelerar':'Frenar')+'" data-kind="'+kind+'" data-s="'+s+'" style="width:'+W0*s+'px;height:'+H0*s+'px;perspective:'+(1100*s)+'px;perspective-origin:50% 40%">'
+  +'<svg class="b" '+sz+'><path class="pl" d="'+plate+'" fill="'+BASE+'" fill-opacity=".55"/><path class="well" d="'+well+'" fill="#000" opacity="0"/><path class="ring" d="'+plate+'" fill="none" stroke="'+W+'" stroke-width="2" opacity=".85"/>'
+  +'</svg>'
+  +'<div class="slab" style="width:'+W0*s+'px;height:'+H0*s+'px;transform-origin:50% '+piv+'">'+layers
+  +'<svg '+sz+' style="transform:translateZ(0)"><clipPath id="p'+u+'"><path d="'+pad+'"/></clipPath><path d="'+pad+'" fill="'+c.face+'"/>'
+  +'<g clip-path="url(#p'+u+')"><rect x="0" y="'+(gas?H0*.62:H0*.66)+'" width="'+W0+'" height="'+H0+'" fill="'+(gas?GD:'#000')+'" opacity="'+(gas?.3:.22)+'"/>'+pat
+  +'<rect class="dark" x="0" y="0" width="'+W0+'" height="'+H0+'" fill="#000" opacity="0"/></g>'
+  +'<path d="M'+(m+7)+' '+(m+1.8)+' H'+(W0-m-10)+'" stroke="#fff" stroke-width="1.8" stroke-linecap="round" opacity="'+(gas?1:.7)+'"/></svg></div></div>';
+}
+var P={gas:0,brake:0};function K(){return document.getElementById('slow').checked?4:1}
+function wirePedal(e,readout){
+  var kind=e.dataset.kind,c=CFG[kind],s=+e.dataset.s,slab=e.querySelector('.slab'),pl=e.querySelector('.pl'),ring=e.querySelector('.ring'),dark=e.querySelector('.dark'),well=e.querySelector('.well'),
+  x=0,v=0,t=0,down=false,last=0,run=false;
+  function draw(){var pc=Math.max(0,Math.min(1,x));
+    slab.style.transform='translateZ('+(-c.push*s*x).toFixed(2)+'px) rotateX('+(c.sign*c.max*x).toFixed(2)+'deg)';
+    dark.setAttribute('opacity',(pc*.2).toFixed(3));well.setAttribute('opacity',(pc*.7).toFixed(3));
+    pl.setAttribute('fill-opacity',(.55+.25*pc).toFixed(3));ring.setAttribute('stroke',pc>.05?c.acc:W);ring.setAttribute('opacity',(.85+.15*pc).toFixed(3));
+    ring.setAttribute('stroke-width',(2+.5*pc).toFixed(2));if(window.P)P[kind]=down?Math.max(.4,pc):0;if(readout)readout.textContent=Math.round(pc*100)+' %'}
+  function step(ts){var dt=Math.min(.033,(ts-last)/1000)/K();last=ts;var k=down?800:230,cc=down?56:18;
+    v+=(-k*(x-t)-cc*v)*dt;x+=v*dt;draw();
+    if(Math.abs(x-t)<.001&&Math.abs(v)<.01&&!down){x=t;draw();run=false;return}requestAnimationFrame(step)}
+  function go(){if(!run){run=true;last=performance.now();requestAnimationFrame(step)}}
+  function target(ev){var b=e.getBoundingClientRect(),py=Math.max(0,Math.min(1,(ev.clientY-b.top)/b.height));t=.5+.5*(kind==='gas'?(1-py):py)}
+  e.addEventListener('pointerdown',function(ev){try{e.setPointerCapture(ev.pointerId)}catch(_){}down=true;target(ev);try{navigator.vibrate&&navigator.vibrate(10)}catch(_){}go()});
+  e.addEventListener('pointermove',function(ev){if(down)target(ev)});
+  function up(){down=false;t=0;go()}
+  ['pointerup','pointercancel','lostpointercapture'].forEach(function(n){e.addEventListener(n,up)});
+  e.addEventListener('keydown',function(k){if((k.key===' '||k.key==='Enter')&&!k.repeat){down=true;t=1;go()}});e.addEventListener('keyup',up);e.addEventListener('blur',up);
+  draw();
+}
+
+/* ---------- HUD indicator: outline traced from the NFS Mobile capture; look measured on the ported NFSU2 race frame ---------- */
+var hudUid=0,TEXT='#BDBDBD',WHITE='#F0F0ED',ORANGE='#FD8040',REDZ='#D24A40',REDL='#FF6A5A',NOS='#4FD3C4',NOS_ON='#BFF7EE',RL=.82;
+function hud(parent){
+  var u='h'+(++hudUid),ticks='',tk='',i;
+  for(i=1;i<10;i++){var tx=51+i*32.5;ticks+='<line x1="'+tx.toFixed(1)+'" y1="68.5" x2="'+tx.toFixed(1)+'" y2="72" stroke="'+WHITE+'" stroke-opacity=".8" stroke-width="1"/>'}
+  for(i=0;i<=8;i++){var x=68+i*34;if(x<172||x>250)tk+='<line x1="'+x+'" y1="27.5" x2="'+x+'" y2="31" stroke="'+WHITE+'" stroke-opacity=".85" stroke-width="1"/>'}
+  /* traced: lower-left end -> left vertex -> top-left corner -> top line with the trapezoid notch -> rounded top-right corner -> right vertex -> lower-right end */
+  var line='M20 58 L56 24 H177 L183.5 30 H239.5 L245.5 24 H350 Q366 24 378 38 L400 59',
+      outline='M36 84 L20 58 L56 24 H177 L183.5 30 H239.5 L245.5 24 H350 Q366 24 378 38 L400 59 L384 84',
+      bar='M51 62 H376 V72 H51 Z',
+      F='font-family="Barlow Semi Condensed,Arial Narrow,sans-serif"',G2='font-family="Chakra Petch,Barlow Semi Condensed,sans-serif"',A='font-family="Arial,Helvetica,Liberation Sans,sans-serif"',
+      T='paint-order="stroke" stroke="#000" stroke-opacity=".55" stroke-width="1.8" stroke-linejoin="round"';
+  parent.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 420 100" width="420" height="100" style="overflow:visible">'
+   +'<defs><clipPath id="'+u+'c"><path d="'+bar+'"/></clipPath></defs>'
+   /* translucent smoke line (as the tach ring), the second thin line above the top, and the rpm band */
+   +'<g fill="none" stroke-linejoin="miter" stroke-linecap="butt">'
+   +'<path d="M60 21.4 H346" stroke="'+TEXT+'" stroke-opacity=".45" stroke-width="1"/>'
+   +'<path d="'+outline+'" stroke="#000" stroke-opacity=".38" stroke-width="6"/>'
+   +'<path d="'+outline+'" stroke="'+TEXT+'" stroke-opacity=".3" stroke-width="3.4"/>'
+   +'<path d="'+line+'" pathLength="100" stroke="'+REDZ+'" stroke-opacity=".9" stroke-width="3.4" stroke-dasharray="0 '+(RL*100)+' '+((1-RL)*100)+' 300"/>'
+   +'<path class="lw" d="'+line+'" pathLength="100" stroke="'+WHITE+'" stroke-opacity=".95" stroke-width="3.4" stroke-dasharray="0 300"/>'
+   +'<path class="lr" d="'+line+'" pathLength="100" stroke="'+REDL+'" stroke-width="3.4" stroke-dasharray="0 300"/>'
+   +'<path id="'+u+'p" d="'+line+'" pathLength="100" stroke="none"/></g>'+tk
+   +'<path class="mk" d="M-4 -8 H4 L0 -1.5 Z" fill="'+WHITE+'"/>'
+   /* row, in the capture order: label . gear . speed . unit. Light grey text with a thin dark edge, as in the game */
+   +'<g class="row"><text class="ng" x="79" y="56" text-anchor="middle" font-size="13" font-style="italic" font-weight="800" fill="'+TEXT+'" '+T+' '+F+'>N2O</text>'
+   +'<text class="gr" x="155" y="56" text-anchor="middle" font-size="17" font-style="italic" font-weight="700" fill="'+ORANGE+'" '+T+' '+G2+'>1</text>'
+   +'<text class="sp" x="245" y="56" text-anchor="end" font-size="29" font-style="italic" font-weight="800" letter-spacing="3" fill="'+TEXT+'" '+T+' '+F+'>0</text>'
+   +'<text class="un" x="253" y="56" font-size="9" font-weight="400" fill="'+TEXT+'" '+T+' '+A+' letter-spacing=".4">KM/H</text></g>'
+   /* nitro bar: smoke track, thin light border, flat fill */
+   +'<g class="nbar"><path d="'+bar+'" fill="#000" fill-opacity=".42"/>'
+   +'<g clip-path="url(#'+u+'c)"><rect class="nf" x="51" y="62" width="0" height="10" fill="'+NOS+'" fill-opacity=".92"/></g><g class="tg">'+ticks+'</g>'
+   +'<path class="bb" d="'+bar+'" fill="none" stroke="'+TEXT+'" stroke-opacity=".55" stroke-width="1"/></g>'
+   +'</svg>');
+  var svg=parent.querySelector('svg'),q=function(s){return svg.querySelector(s)},pth=svg.getElementById(u+'p'),LEN=pth.getTotalLength();
+  return function(speed,gear,rpm,nitro,active,eq){
+    var E=eq!==false;q('.nbar').style.display=E?'':'none';q('.ng').style.display=E?'':'none';
+    /* with no nitro equipped the bar and the N2O label are gone: the speed grows and is centred in the shape */
+    var sp=q('.sp'),gr=q('.gr'),un=q('.un');
+    if(E){sp.setAttribute('x',245);sp.setAttribute('y',56);sp.setAttribute('font-size',29);sp.setAttribute('letter-spacing',3);gr.setAttribute('x',155);gr.setAttribute('y',56);gr.setAttribute('font-size',17);un.setAttribute('x',253);un.setAttribute('y',56);un.setAttribute('font-size',9)}
+    else{sp.setAttribute('x',242);sp.setAttribute('y',73);sp.setAttribute('font-size',40);sp.setAttribute('letter-spacing',4);gr.setAttribute('x',158);gr.setAttribute('y',73);gr.setAttribute('font-size',23);un.setAttribute('x',250);un.setAttribute('y',73);un.setAttribute('font-size',11)}
+    q('.sp').textContent=Math.round(speed);q('.gr').textContent=gear;
+    var w=Math.min(rpm,RL)*100,r=Math.max(0,rpm-RL)*100;
+    q('.lw').setAttribute('stroke-dasharray',w.toFixed(2)+' 300');q('.lr').setAttribute('stroke-dasharray','0 '+(RL*100)+' '+r.toFixed(2)+' 300');
+    var pt=pth.getPointAtLength(LEN*Math.max(.001,Math.min(.999,rpm)));q('.mk').setAttribute('transform','translate('+pt.x.toFixed(1)+' '+(pt.y-2).toFixed(1)+')');
+    q('.mk').setAttribute('fill',rpm>RL?REDL:WHITE);
+    var nf=q('.nf');nf.setAttribute('width',(325*nitro).toFixed(1));nf.setAttribute('fill',active?NOS_ON:NOS);
+    q('.ng').setAttribute('fill',active?NOS:TEXT);var none=E&&nitro<.012;q('.ng').setAttribute('opacity',none?.4:1);q('.bb').setAttribute('stroke-opacity',none?.3:.55);q('.tg').setAttribute('opacity',none?.35:1);
+  };
+}
+function mount(id,state){var f=document.getElementById(id);var u=hud(f);u.apply(null,state)}
+mount('f1',[126,4,.58,.7,false]);mount('f0',[126,4,.58,0,false,false]);
+mount('f2',[168,5,.9,.5,true]);
+
+/* ---------- functional stage ---------- */
+var st=document.getElementById('stage');
+[['brake',928,666],['gas',1064,590]].forEach(function(a){var d=document.createElement('div');d.className='abs';d.style.left=a[1]+'px';d.style.top=a[2]+'px';d.innerHTML=pedal(a[0],1);st.appendChild(d);wirePedal(d.querySelector('.pd'),null)});
+var hd=document.createElement('div');hd.className='abs';hd.style.cssText='left:390px;top:668px;line-height:0';st.appendChild(hd);var upd=hud(hd);
+function nbSvg(pressed,empty){var disc=pressed?.96:(empty?.1:.2),ink=pressed?'#20252c':'#fff',op=empty&&!pressed?.35:1;
+  return '<svg width="96" height="96" viewBox="0 0 100 100"><circle cx="50" cy="50" r="48.4" fill="#fff" fill-opacity="'+disc+'"/><circle cx="50" cy="50" r="44.95" fill="none" stroke="#fff" stroke-width="6.9" opacity="'+(empty&&!pressed?.5:1)+'"/><path d="M57 18 L33 52 H48 L42 80 L69 43 H53 Z" fill="'+ink+'" opacity="'+op+'" stroke="'+ink+'" stroke-width="2" stroke-linejoin="miter"/></svg>'}
+var nbw=document.createElement('div');nbw.className='abs';nbw.style.cssText='left:1068px;top:462px';
+nbw.innerHTML='<div class="nb" id="nb" role="button" tabindex="0" aria-label="Nitro"><span class="r">'+nbSvg(0,0)+'</span><span class="p">'+nbSvg(1,0)+'</span><span class="e">'+nbSvg(0,1)+'</span></div>';st.appendChild(nbw);
+var NB=document.getElementById('nb'),nbHeld=false;
+NB.addEventListener('pointerdown',function(ev){try{NB.setPointerCapture(ev.pointerId)}catch(_){}nbHeld=true;NB.classList.add('on')});
+['pointerup','pointercancel','lostpointercapture'].forEach(function(n){NB.addEventListener(n,function(){nbHeld=false;NB.classList.remove('on')})});
+NB.addEventListener('keydown',function(k){if((k.key===' '||k.key==='Enter')&&!k.repeat){nbHeld=true;NB.classList.add('on')}});NB.addEventListener('keyup',function(){nbHeld=false;NB.classList.remove('on')});
+var wr=document.getElementById('wrap');function fit(){st.style.transform='scale('+(wr.clientWidth/1200)+')'}fit();new ResizeObserver(fit).observe(wr);
+var T=[0,45,85,125,170,215,265],speed=0,nitro=1,ph=0,last=performance.now(),lane=document.getElementById('lane'),bl=document.getElementById('bl'),br=document.getElementById('br'),gear=1,shiftT=0;
+(function loop(now){var dt=Math.min(.05,(now-last)/1000);last=now;
+  var EQ=document.getElementById('eq').checked;nbw.style.display=EQ?'':'none';var active=EQ&&nbHeld&&nitro>0.01&&P.gas>0;
+  var target=P.gas*(active?285:235);
+  speed+=(target-speed)*(.32+(active?.35:0))*P.gas*dt;
+  speed-=(P.gas?2:14)*dt+P.brake*150*dt;speed=Math.max(0,Math.min(300,speed));
+  if(active)nitro=Math.max(0,nitro-.16*dt);else nitro=Math.min(1,nitro+.035*dt);
+  var g=1;for(var i=1;i<=6;i++)if(speed>=T[i-1])g=i;if(g>6)g=6;
+  if(g!==gear){shiftT=.12;gear=g}
+  var lo=T[gear-1],hi=T[gear]||300,r=Math.max(0,Math.min(1,(speed-lo)/(hi-lo)));
+  var rpm=Math.min(1,.26+.74*r);if(P.gas===0&&speed<2)rpm=.18;if(shiftT>0){shiftT-=dt;rpm=Math.max(.2,rpm-.25)}
+  var gd=gear;if(speed<1.5)gd=(P.brake>0&&P.gas===0)?'R':'N';upd(speed,gd,rpm,nitro,active,EQ);NB.classList.toggle('empty',nitro<.012);
+  ph=(ph+speed*dt*1.4)%60;lane.style.backgroundPosition='0 '+ph+'px';
+  var b=P.brake>0?'#d34a4a':'#5b2a2a';bl.setAttribute('fill',b);br.setAttribute('fill',b);
+  requestAnimationFrame(loop)})(last);
+</script></body></html>

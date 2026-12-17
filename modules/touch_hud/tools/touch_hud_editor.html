@@ -54,6 +54,8 @@ ul.list small{color:var(--muted)}
 .h{position:absolute;width:12px;height:12px;background:var(--sel);border:2px solid #0b2733;border-radius:2px;display:none;pointer-events:auto}
 .el.piece .h{background:var(--hud)}
 .el.primary .h{display:block}
+.groupbox{position:absolute;outline:2px dashed var(--sel);pointer-events:none}
+.groupbox .h{display:block}
 .h.nw{left:-7px;top:-7px;cursor:nwse-resize}.h.ne{right:-7px;top:-7px;cursor:nesw-resize}.h.sw{left:-7px;bottom:-7px;cursor:nesw-resize}.h.se{right:-7px;bottom:-7px;cursor:nwse-resize}
 .fields{display:grid;grid-template-columns:auto 1fr;gap:6px 8px;align-items:center}
 .fields input{font:inherit;color:var(--ink);background:#0f141a;border:1px solid var(--line);border-radius:6px;padding:5px 7px;width:100%;min-height:32px}
@@ -62,7 +64,7 @@ ul.list small{color:var(--muted)}
 .hint{color:var(--muted);font-size:12px;margin-top:10px}
 #status{margin-left:auto;color:var(--muted)}
 textarea{width:100%;height:150px;font:12px/1.4 ui-monospace,Consolas,monospace;color:var(--ink);background:#0f141a;border:1px solid var(--line);border-radius:6px;padding:6px}
-@media(max-width:900px){.main{grid-template-columns:1fr}aside{max-height:32vh}}
+@media(max-width:900px){.main{grid-template-columns:1fr;grid-template-rows:minmax(62vh,1fr) auto auto;overflow:auto}.stagewrap{order:-1;padding:6px}aside{max-height:24vh}}
 </style>
 </head>
 <body>
@@ -73,6 +75,10 @@ textarea{width:100%;height:150px;font:12px/1.4 ui-monospace,Consolas,monospace;c
   <label class="btn">Añadir imagen<input id="addimg" type="file" accept="image/png,image/webp,image/svg+xml" multiple></label>
   <label class="btn">Fondo<input id="bg" type="file" accept="image/*"></label>
   <label class="btn">Abrir touch_layout.ini<input id="open" type="file" accept=".ini,.txt"></label>
+  <select id="variant" aria-label="Modo" title="Dos modos: el juego usa touch_layout_drag.ini en drag y touch_layout.ini en todo lo demás">
+    <option value="">General (touch_layout.ini)</option>
+    <option value="drag">Drag (touch_layout_drag.ini)</option>
+  </select>
   <select id="screen" aria-label="Pantalla">
     <option value="1200x800">Referencia 1200 × 800</option>
     <option value="1280x720">16:9 (1280 × 720)</option>
@@ -257,8 +263,10 @@ const scaleOf = () => Math.min(screen.w / REF_W, screen.h / REF_H);
 function place(e, withPad) {
   const s = scaleOf(), p = withPad ? e.pad : 0;
   const x = e.x - p, y = e.y - p, w = e.w + 2 * p, h = e.h + 2 * p;
+  // As the game (touch_layout.cpp): anchored to the nearer edge; a button centred across (within half a unit) stays in the middle.
+  const middle = Math.abs(e.x + e.w / 2 - REF_W / 2) <= 0.5;
   const right = e.x + e.w / 2 > REF_W / 2, bottom = e.y + e.h / 2 > REF_H / 2;
-  const x0 = right ? screen.w - (REF_W - x) * s : x * s, y0 = bottom ? screen.h - (REF_H - y) * s : y * s;
+  const x0 = middle ? screen.w / 2 - (REF_W / 2 - x) * s : right ? screen.w - (REF_W - x) * s : x * s, y0 = bottom ? screen.h - (REF_H - y) * s : y * s;
   return {x0, y0, x1: x0 + w * s, y1: y0 + h * s};
 }
 
@@ -274,14 +282,17 @@ function render() {
   fit();
   const ph = pieces.map((p, i) => {
     const on = isSel('p', i);
-    return `<div class="el piece${on ? ' on' : ''}${sel.k === 'p' && sel.i === i ? ' primary' : ''}${p.hide ? ' hidden' : ''}${hiddenInEditor.has(tag('p', i)) ? ' gone' : ''}" data-k="p" data-i="${i}" style="left:${p.x0 * view}px;top:${p.y0 * view}px;width:${(p.x1 - p.x0) * view}px;height:${(p.y1 - p.y0) * view}px"><img src="${p.url}" alt="">${handles}</div>`;
+    return `<div class="el piece${on ? ' on' : ''}${sel.k === 'p' && sel.i === i && multi.length <= 1 ? ' primary' : ''}${p.hide ? ' hidden' : ''}${hiddenInEditor.has(tag('p', i)) ? ' gone' : ''}" data-k="p" data-i="${i}" style="left:${p.x0 * view}px;top:${p.y0 * view}px;width:${(p.x1 - p.x0) * view}px;height:${(p.y1 - p.y0) * view}px"><img src="${p.url}" alt="">${handles}</div>`;
   });
   const th = els.map((e, i) => {
     const r = place(e, true), u = src(e.image), on = isSel('t', i);
-    return `<div class="el${on ? ' on' : ''}${sel.k === 't' && sel.i === i ? ' primary' : ''}${hiddenInEditor.has(tag('t', i)) ? ' gone' : ''}" data-k="t" data-i="${i}" style="left:${r.x0 * view}px;top:${r.y0 * view}px;width:${(r.x1 - r.x0) * view}px;height:${(r.y1 - r.y0) * view}px;opacity:${e.opacity}">` +
+    return `<div class="el${on ? ' on' : ''}${sel.k === 't' && sel.i === i && multi.length <= 1 ? ' primary' : ''}${hiddenInEditor.has(tag('t', i)) ? ' gone' : ''}" data-k="t" data-i="${i}" style="left:${r.x0 * view}px;top:${r.y0 * view}px;width:${(r.x1 - r.x0) * view}px;height:${(r.y1 - r.y0) * view}px;opacity:${e.opacity}">` +
       (u ? `<img src="${u}" alt="">` : `<div style="width:100%;height:100%;display:grid;place-items:center;background:rgba(242,179,61,.25);font-size:11px;text-align:center">falta ${esc(e.image)}</div>`) + handles + '</div>';
   });
-  stage.innerHTML = ph.join('') + th.join('');
+  // Several layers selected: one box around them, its corners resize them together.
+  const box = multi.length > 1 ? groupBox() : null;
+  const gb = box ? `<div class="groupbox" style="left:${box.x0 * view}px;top:${box.y0 * view}px;width:${(box.x1 - box.x0) * view}px;height:${(box.y1 - box.y0) * view}px">${handles.replaceAll('data-h=', 'data-g="1" data-h=')}</div>` : '';
+  stage.innerHTML = ph.join('') + th.join('') + gb;
   const row = (k, i, label, small, off) => {
     const t = tag(k, i), seen = !hiddenInEditor.has(t), fixed = locked.has(t);
     return `<li class="${isSel(k, i) ? 'on' : ''}${off ? ' off' : ''}" data-k="${k}" data-i="${i}"><span>${esc(label)} <small>${esc(small)}</small></span>` +
@@ -383,8 +394,31 @@ function scaleLayer(c, f) {
   if (c.k === 'p') scalePiece(it, f);
   else { const cx = it.x + it.w / 2, cy = it.y + it.h / 2; it.w *= f; it.h *= f; it.pad *= f; it.x = cx - it.w / 2; it.y = cy - it.h / 2; }
 }
+// A layer's box in frame units (as drawn), and the box around the selection.
+function boxOf(c) {
+  const it = itemOf(c);
+  if (!it) return null;
+  return c.k === 'p' ? {x0: it.x0, y0: it.y0, x1: it.x1, y1: it.y1} : place(it, true);
+}
+function groupBox() {
+  let b = null;
+  for (const c of multi) {
+    const r = boxOf(c);
+    if (!r) continue;
+    b = b ? {x0: Math.min(b.x0, r.x0), y0: Math.min(b.y0, r.y0), x1: Math.max(b.x1, r.x1), y1: Math.max(b.y1, r.y1)} : r;
+  }
+  return b;
+}
 let drag = null;
 stage.addEventListener('pointerdown', ev => {
+  if (ev.target.dataset.g && multi.length > 1) {          // a corner of the selection's box: resize the whole selection
+    ev.preventDefault();
+    snap();
+    drag = {handle: ev.target.dataset.h, groupResize: true, box: groupBox(), x: ev.clientX, y: ev.clientY, start: JSON.parse(JSON.stringify(itemOf(sel))),
+            group: multi.map(c => ({c, start: JSON.parse(JSON.stringify(itemOf(c))), box: boxOf(c)}))};
+    stage.setPointerCapture(ev.pointerId);
+    return;
+  }
   const handle = ev.target.dataset.h ? ev.target.closest('.el') : null;   // a handle of the primary layer: resize it
   const hit = handle ? {k: handle.dataset.k, i: +handle.dataset.i} : pick(ev, ev.altKey);
   const adding = ev.ctrlKey || ev.metaKey || ev.shiftKey;
@@ -405,6 +439,22 @@ stage.addEventListener('pointermove', ev => {
   if (!drag) return;
   const dxPx = (ev.clientX - drag.x) / view, dyPx = (ev.clientY - drag.y) / view, s = drag.start;
   if (!drag.handle) { for (const g of drag.group) moveLayer(g.c, g.start, dxPx, dyPx); render(); return; }
+  if (drag.groupResize) {
+    // One factor for the whole selection, from the corner held; the opposite corner stays: every layer keeps its shape, the spaces between
+    // them grow or shrink with it.
+    const b = drag.box, w0 = b.x1 - b.x0, h0 = b.y1 - b.y0, hd = drag.handle;
+    const gw = w0 + (hd.includes('e') ? dxPx : -dxPx), gh = h0 + (hd.includes('s') ? dyPx : -dyPx);
+    const f = Math.max(.05, Math.max(gw / w0, gh / h0));
+    const ax = hd.includes('w') ? b.x1 : b.x0, ay = hd.includes('n') ? b.y1 : b.y0;
+    for (const g of drag.group) {
+      if (!g.box) continue;
+      const cx = (g.box.x0 + g.box.x1) / 2, cy = (g.box.y0 + g.box.y1) / 2;
+      moveLayer(g.c, g.start, ax + (cx - ax) * f - cx, ay + (cy - ay) * f - cy);
+      scaleLayer(g.c, f);
+    }
+    render();
+    return;
+  }
   if (sel.k === 'p') {
     const p = pieces[sel.i];
     Object.assign(p, JSON.parse(JSON.stringify(s)));
@@ -559,8 +609,10 @@ $('folder').onchange = ev => {
     if (!/\.(png|webp|svg)$/i.test(f.name)) continue;
     images.set(f.webkitRelativePath.split('/').slice(1).join('/'), URL.createObjectURL(f)); n++;   // relative to the folder, as the game reads it
   }
-  const ini = [...ev.target.files].find(f => f.webkitRelativePath.split('/').length === 2 && f.name === 'touch_layout.ini');
-  if (ini) ini.text().then(t => { const list = fromIni(t); if (list.length) { snap(); els = list; selectOnly({k: 't', i: 0}); render(); status(`${n} imágenes y su touch_layout.ini`); } });
+  // The layout of the race type chosen (touch_layout_drag.ini ...), else the normal one.
+  const top = [...ev.target.files].filter(f => f.webkitRelativePath.split('/').length === 2);
+  const ini = top.find(f => f.name === layoutName()) || top.find(f => f.name === 'touch_layout.ini');
+  if (ini) ini.text().then(t => { const list = fromIni(t); if (list.length) { snap(); els = list; selectOnly({k: 't', i: 0}); render(); status(`${n} imágenes y su ${ini.name}`); } });
   status(`${n} imágenes cargadas`);
   render();
 };
@@ -596,7 +648,10 @@ function download(name, text) {
   a.download = name;
   a.click();
 }
-$('save').onclick = () => { download('touch_layout.ini', toIni()); status('guardado touch_layout.ini: ponlo en tu carpeta de assets'); };
+// The file of the race type chosen: the game reads touch_layout_<type>.ini during that race type, touch_layout.ini in the others.
+function layoutName() { const v = $('variant').value; return v ? `touch_layout_${v}.ini` : 'touch_layout.ini'; }
+$('variant').onchange = () => { $('save').textContent = `Guardar ${layoutName()}`; status(`los botones se guardan en ${layoutName()}`); };
+$('save').onclick = () => { const name = layoutName(); download(name, toIni()); status(`guardado ${name}: ponlo en tu carpeta de assets`); };
 $('savehud').onclick = () => {
   if (!scene) { status('abre primero una escena del juego'); return; }
   const name = (scene.layout && scene.layout !== 'original') ? scene.layout : 'tactil_v1';
@@ -608,6 +663,7 @@ $('savehud').onclick = () => {
 const pre = window.EDITOR_PRELOAD;
 if (pre) {
   for (const [name, url] of Object.entries(pre.assets || {})) images.set(name, url);
+  if (pre.variant) { $('variant').value = pre.variant; $('save').textContent = `Guardar ${layoutName()}`; }
   if (pre.touchLayout) { const list = fromIni(pre.touchLayout); if (list.length) { els = list; selectOnly({k: 't', i: 0}); } }
   if (pre.scene) loadScene(pre.scene.ini, pre.scene.layout || '', name => (pre.scene.files || {})[name] || '');
   else status(`${Object.keys(pre.assets || {}).length} imágenes incluidas`);

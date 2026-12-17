@@ -24,6 +24,8 @@ void apply_touch_setting(TouchHudSettings& settings, const std::string& key, con
         const std::string hud = lower(value);
         if (hud != "auto" && hud != "classic" && hud != "touch") throw std::runtime_error(origin + ": hud must be auto, classic or touch");
         settings.hud = hud;
+    } else if (k == "hud_layout") {
+        settings.hud_layout = value;
     } else if (k == "assets") {
         // UTF-8 text as a path (std::filesystem::path(std::string) would read it in the system's code page on Windows); relative to the working folder.
         settings.assets = value.empty() ? std::filesystem::path() : std::filesystem::absolute(std::filesystem::path(std::u8string(value.begin(), value.end())));

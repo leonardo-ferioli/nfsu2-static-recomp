@@ -292,6 +292,19 @@ class Launcher64(unittest.TestCase):
             local = Path(os.environ["LOCALAPPDATA"]) / "NFS Underground 2"
             self.assertIn(f"saves: {local} (the user's Local AppData, as the original game)", self.log())
 
+    def test_the_saves_in_the_app_layout(self):
+        """--layout app: the game's local application data is <app data>/saves, so its profiles are saves/NFS Underground 2; --save-dir still wins."""
+        app = self.tmp / "app"
+        args = ["--verify-only", "--config", str(self.write_ini("")), "--layout", "app", "--app-data-dir", str(app), "--source-dir", str(self.tmp / "docs"),
+                "--game-dir", str(GAME), "--log-dir", str(self.logs), "--convert-assets", "off"]
+        result = run(args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"saves: {app / 'saves' / 'NFS Underground 2'} (the app's saves folder)", self.log())
+        self.assertFalse((app / "saves" / "NFS Underground 2").exists(), "--verify-only writes nothing there")
+        result = run(args + ["--save-dir", str(self.tmp / "cli")])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"saves: {self.tmp / 'cli' / 'NFS Underground 2'} (--save-dir)", self.log())
+
     def test_frame_wait_defaults_to_sleep(self):
         result = run(["--verify-only", "--config", str(self.write_ini("")), "--game-dir", str(GAME), "--log-dir", str(self.logs)])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

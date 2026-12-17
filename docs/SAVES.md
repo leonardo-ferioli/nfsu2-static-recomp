@@ -25,6 +25,15 @@ Before this change the layer answered `E_FAIL` with an empty path. The game then
 pointed inside the game folder, so it never reached `UserFiles` either. On the user's PC `UserFiles` holds only `registry64.txt`: no saves
 of the port to migrate.
 
+## Verified
+
+- Windows x64, system layout (2026-12-15, the user, with the test build of cdd037b, the same Windows behaviour as integrate-port 333e16c): the
+  game loaded the user's own profile `NAME` from `%LOCALAPPDATA%\NFS Underground 2`.
+- x64 headless: `save_location_tests` (simulated roots of every host, backups, copy-in), `platform64_tests` (SHGetFolderPathA and drive `U:` as
+  the game calls them), `tools/test_launcher64.py` (`--save-dir`, `save_dir=`, `--layout app` and `--layout system`).
+- Not verified: Android, iOS, macOS and Linux (only built in CI where a job exists: linux-x64 and android-arm64; no macOS, iOS or Linux aarch64
+  job), the backup and copy-in of a real run in the app layout.
+
 ## The folder, per host
 
 Two layouts (the user's rule, 2026-12-15):
@@ -37,9 +46,9 @@ Two layouts (the user's rule, 2026-12-15):
   nuepack-vfs) and the user's PC copy is in `<documents>/NUE Recomp/<game>`. The game's local application data is `saves/`, so its profiles are
   `saves/NFS Underground 2/<profile>/<profile>`: the game itself adds that folder, and keeping it makes a PC profile a plain copy.
 
-The switch between the two follows the target and can be forced for testing on x64; it is decided with the app folders (one switch for the
-saves, the mods, the packages and the first-start conversion), in `platform/app_folders.hpp`. Until that is merged into this program
-(`app_saves()` in launcher64.cpp returns `app == false`) every host takes the system layout; Android, iOS and macOS then fall back to NUE's `user` root.
+The switch between the two follows the target and is decided with the app folders (one switch for the saves, the mods, the packages and the
+first-start conversion): `folders::default_layout()` in `platform/app_folders.hpp`, forced with `--layout system|app` or `[launcher] layout=`
+(so the app layout can be tried on x64). launcher64's `app_saves()` reads it from `resolve_layout()`.
 
 The launcher picks the folder the game takes for its local application data (the first that is set):
 

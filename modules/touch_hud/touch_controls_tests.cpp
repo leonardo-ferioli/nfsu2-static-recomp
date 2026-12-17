@@ -1,6 +1,7 @@
 // Tests for touch_controls.hpp: fingers on the built-in layout of the touch HUD, on the 1200 x 800 reference screen.
 #include "touch_controls.hpp"
 
+#include <algorithm>
 #include <cstdio>
 
 using namespace nfsu2::touchhud;
@@ -46,7 +47,7 @@ int main() {
     t.finger_down(3, bx, by); t.finger_down(4, hx, hy); t.finger_down(5, nx, ny);
     const PadOutput o = t.output();
     check(o.brake == 1.0f && o.handbrake && o.nitro && o.gas == 1.0f, "brake, handbrake and nitro at once (the nitro accelerates)");
-    check(!t.finger_motion(4, gx, gy) && t.pressed(Control::handbrake) && !t.pressed(Control::gas), "a button stays held where the finger went down");
+    check(t.finger_motion(4, gx, gy) && !t.pressed(Control::handbrake) && t.pressed(Control::gas), "the handbrake finger slides to the gas (it is in the pedal group)");
     check(t.release_all() && t.output() == PadOutput{}, "release_all: everything lets go");
 
     check(!t.finger_down(6, 600, 300) && t.output() == PadOutput{}, "a finger on no control is ignored");
@@ -117,6 +118,60 @@ int main() {
         check(p.finger_down(31, nx, ny) && p.output().gas == 1.0f && p.output().nitro, "the nitro alone accelerates too");
     }
 
+    // Sliding counts near a control, not only on it; the handbrake is in the group.
+    {
+        TouchControls p;
+        p.set_layout(elements, 1200, 800);
+        ScreenRect gas{}, brake{}, hb{};
+        for (const auto& e : elements) {
+            if (e.id == "gas") gas = nfsu2::hud::place_touch_element(e, 1200, 800);
+            if (e.id == "brake") brake = nfsu2::hud::place_touch_element(e, 1200, 800);
+            if (e.id == "handbrake") hb = nfsu2::hud::place_touch_element(e, 1200, 800);
+        }
+        const float gx = 0.5f * (gas.x0 + gas.x1), gy = 0.5f * (gas.y0 + gas.y1);
+        const float by = 0.5f * (brake.y0 + brake.y1), reach = 0.5f * std::min(brake.x1 - brake.x0, brake.y1 - brake.y0);
+        const float bside = brake.x0 > gas.x1 ? brake.x0 - 0.6f * reach : brake.x1 + 0.6f * reach;   // beside the brake, outside it, within reach
+        check(p.finger_down(40, gx, gy) && p.output().gas == 1.0f, "gas");
+        if (!(bside > gas.x0 && bside < gas.x1)) {
+            check(p.finger_motion(40, bside, by) && p.output().brake == 1.0f && p.output().gas == 0.0f, "near the brake, not on it: the brake");
+        }
+        check(p.finger_motion(40, 0.5f * (hb.x0 + hb.x1), 0.5f * (hb.y0 + hb.y1)) && p.output().handbrake, "slid onto the handbrake: handbrake");
+        check(p.finger_motion(40, gx, gy) && p.output().gas == 1.0f && !p.output().handbrake, "and back to the gas");
+        check(!p.finger_motion(40, -1000, -1000) && p.output().gas == 1.0f, "far from every pedal: it keeps the last one");
+        p.finger_up(40);
+        check(p.finger_down(41, 0.5f * (hb.x0 + hb.x1), 0.5f * (hb.y0 + hb.y1)) && p.output().handbrake && p.output().gas == 0.0f,
+              "a finger down on the handbrake: handbrake only");
+        check(p.finger_motion(41, gx, gy) && p.output().gas == 1.0f && !p.output().handbrake, "slid from the handbrake to the gas");
+    }
+
+    {   // the gear buttons: their own controls, not pedals (a finger sliding off the gas does not take them)
+        std::vector<nfsu2::hud::TouchElement> els = nfsu2::hud::movement_touch_elements();
+        nfsu2::hud::TouchElement up, down;
+        up.id = "shift_up"; up.image = "buttons/shift_up_rest.png"; up.x = 100; up.y = 300; up.w = 80; up.h = 80;
+        down.id = "shift_down"; down.image = "buttons/shift_down_rest.png"; down.x = 100; down.y = 420; down.w = 80; down.h = 80;
+        els.push_back(up);
+        els.push_back(down);
+        TouchControls g;
+        g.set_layout(els, 1200, 800);
+        check(control_of("shift_up") == Control::shift_up && control_of("shift_down") == Control::shift_down, "the gear buttons' ids");
+        check(g.finger_down(7, 140, 340) && g.output().shift_up && !g.output().shift_down && g.pressed(Control::shift_up), "shift up held");
+        check(g.finger_up(7) && !g.output().shift_up, "shift up let go");
+        check(g.finger_down(8, 140, 460) && g.output().shift_down && !g.output().shift_up, "shift down held");
+        check(g.finger_up(8) && !g.output().shift_down, "shift down let go");
+        // A larger reach: a finger just off the button presses it; far off, nothing.
+        check(g.finger_down(9, 140, 270) && g.output().shift_up, "30 px above shift up (its reach is 64): pressed");
+        check(g.finger_up(9) && !g.output().shift_up, "and let go");
+        g.finger_down(10, 140, 200);   // (the built-in map is up there)
+        check(!g.output().shift_up && !g.pressed(Control::shift_up), "100 px above: not the gear");
+        g.finger_up(10);
+        // Sliding: from the steering up onto the gears, from one gear to the other, off them: let go.
+        check(g.finger_down(11, 124, 675) && g.output().steer == -1.0f, "a finger on the left steering pad");
+        check(g.finger_motion(11, 124, 540) && g.output().shift_down && g.output().steer == 0.0f, "slid up near shift down: takes it, lets the steering go");
+        check(g.finger_motion(11, 140, 340) && g.output().shift_up && !g.output().shift_down, "slid on to shift up");
+        check(g.finger_motion(11, 600, 200) && !g.output().shift_up && !g.output().shift_down, "slid away from them: let go");
+        check(!g.finger_motion(11, 140, 340) && !g.output().shift_up, "the finger let go: coming back does not press");
+        g.finger_up(11);
+    }
     if (failures == 0) std::printf("PASS touch_controls\n");
     return failures == 0 ? 0 : 1;
 }

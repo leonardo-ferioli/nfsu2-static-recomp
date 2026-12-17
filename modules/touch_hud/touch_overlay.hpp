@@ -29,6 +29,9 @@ public:
     // uses; when the file changed it reads the layout again, when an image changed (or the layout names other images) it reads the images and
     // makes their textures again. A layout that does not parse is reported and the controls on screen stay as they were.
     void watch_layout(std::filesystem::path layout_file);
+    // The layout file to show now (asked twice a second from draw(); the race type has its own file): when it changes, its controls come in.
+    using LayoutChooser = std::function<std::filesystem::path()>;
+    void set_layout_chooser(LayoutChooser chooser);
 
     // The touch side (touch_controls.hpp). Set before the first frame; all three are called on the render thread, from draw().
     using Pressed = std::function<bool(size_t element)>;                                                  // draw that element's pressed picture

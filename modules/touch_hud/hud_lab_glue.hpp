@@ -22,5 +22,9 @@ bool hud_lab_scene_busy();
 // True while the lab runs and the game draws its race HUD (a piece the layout knows, in the last few frames); false during the race intro and
 // the talking, when the game hides it. `known` is false when the lab is not running (nothing can be said).
 bool hud_lab_game_hud_drawn(bool& known);
+// Any piece of the game's HUD on screen lately (Lab::any_hud_on_screen); `known` as above.
+bool hud_lab_any_hud_on_screen(bool& known);
+// The piece `key` drawn lately (Lab::key_drawn); `known` as above.
+bool hud_lab_key_drawn(uint16_t key, bool& known);
 
 }  // namespace nfsu2::hudlab
