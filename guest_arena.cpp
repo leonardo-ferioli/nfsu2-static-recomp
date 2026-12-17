@@ -87,10 +87,21 @@ uint8_t* reserve_aligned(uint64_t size, uint64_t alignment) {
     if (aligned > start) munmap(probe, aligned - start);                                   // keep exactly [aligned, aligned + size)
     const uintptr_t tail = aligned + size, end = start + size + alignment;
     if (end > tail) munmap(reinterpret_cast<void*>(tail), end - tail);
+#if defined(__ANDROID__)
+    // Android: the whole arena is read-write from the start, one mapping that never splits (MAP_NORESERVE: no memory is taken until a page is touched;
+    // a decommit gives it back with MADV_DONTNEED). Committing run by run split the PROT_NONE reservation around every committed island: the game
+    // commits part of each 64 KiB allocation, the process went past 60000 mappings in 6 minutes and stopped at the kernel's limit (vm.max_map_count).
+    // The guest's page table still says which pages are committed; touching an uncommitted page no longer faults.
+    if (mprotect(reinterpret_cast<void*>(aligned), size, PROT_READ | PROT_WRITE) != 0) { munmap(reinterpret_cast<void*>(aligned), size); return nullptr; }
+#endif
     return reinterpret_cast<uint8_t*>(aligned);
 }
 void os_release(uint8_t* base, uint64_t size) { munmap(base, size); }
 bool os_commit(uint8_t* at, uint64_t bytes) {
+#if defined(__ANDROID__)
+    (void)at; (void)bytes;
+    return true;   // the arena is read-write already (reserve_aligned)
+#endif
     const uint64_t page = host_page();
     const uintptr_t begin = reinterpret_cast<uintptr_t>(at) & ~(page - 1), end = (reinterpret_cast<uintptr_t>(at) + bytes + page - 1) & ~(page - 1);
     if (mprotect(reinterpret_cast<void*>(begin), end - begin, PROT_READ | PROT_WRITE) == 0) return true;
