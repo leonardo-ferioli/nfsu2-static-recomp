@@ -1,4 +1,5 @@
 #include "platform64.hpp"
+#include "atomic_ref_compat.hpp"
 #include "audio_banks.hpp"
 #include "frame_trace.hpp"
 #include "host_os.hpp"
@@ -222,10 +223,10 @@ bool Platform64::dispatch(Cpu& c){
     const std::string& stop_at=stop_at_;
     // The label ("dll!name") is built only when something needs it: a first call to trace, a stop to check, a fault to report. This is the path of every
     // call the game makes (tens of thousands a frame in a race).
-    const bool first_call=trace_.is_open() && handler && !std::atomic_ref<bool>(handler->noted).load(std::memory_order_relaxed);
+    const bool first_call=trace_.is_open() && handler && !::nfsu2::atomic_ref<bool>(handler->noted).load(std::memory_order_relaxed);
     std::string label;
     if(first_call || !stop_at.empty() || !handler)find_handler(token,known,&label);
-    if(first_call){std::atomic_ref<bool>(handler->noted).store(true,std::memory_order_relaxed);note_import(label,c);}
+    if(first_call){::nfsu2::atomic_ref<bool>(handler->noted).store(true,std::memory_order_relaxed);note_import(label,c);}
     if(!stop_at.empty() && label.size()>stop_at.size() && label.compare(label.size()-stop_at.size()-1,std::string::npos,"!"+stop_at)==0)
         throw Fault("stopped at import "+label+" (NFSU2_STOP_AT_IMPORT)");
     if(!handler){

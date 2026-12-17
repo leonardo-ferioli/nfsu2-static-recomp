@@ -2,6 +2,7 @@
 // release, commit, decommit, clear an environment variable), for Windows (VirtualAlloc) and POSIX (mmap PROT_NONE + mprotect: Linux, Android, macOS,
 // iOS). The canonical implementation is nue::legacy::ArenaMemory in the NUE engine; this file is the port's self-contained copy.
 #include "guest_arena.hpp"
+#include "atomic_ref_compat.hpp"
 
 #ifndef NFSU2_GUEST_IDENTITY
 #include <atomic>
@@ -222,8 +223,8 @@ private:
                base == kPageExecuteRead || base == kPageExecuteReadWrite || base == kPageExecuteWriteCopy;
     }
     // The page table is read without the lock by host(): writes are atomic stores (made under the lock), reads atomic loads.
-    void set_page(uint64_t page, uint32_t value) { std::atomic_ref<uint16_t>(pages_[page]).store(static_cast<uint16_t>(value), std::memory_order_release); }
-    uint16_t page_value(uint64_t page) const { return std::atomic_ref<uint16_t>(const_cast<uint16_t&>(pages_[page])).load(std::memory_order_acquire); }
+    void set_page(uint64_t page, uint32_t value) { ::nfsu2::atomic_ref<uint16_t>(pages_[page]).store(static_cast<uint16_t>(value), std::memory_order_release); }
+    uint16_t page_value(uint64_t page) const { return ::nfsu2::atomic_ref<uint16_t>(const_cast<uint16_t&>(pages_[page])).load(std::memory_order_acquire); }
     // Every page of the range committed (safe with or without the lock).
     bool mapped_locked(uint32_t address, uint32_t bytes) const {
         if (static_cast<uint64_t>(address) + bytes > config_.arena_size) return false;

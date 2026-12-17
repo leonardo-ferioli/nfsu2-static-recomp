@@ -2,6 +2,7 @@
 // itself: it is installed only when the guest lives in the arena (Platform64). Everything is answered from the Level A library; a guest thread or a timer
 // callback runs on its own guest processor through GuestPlatform::callback.
 #include "win32_facade_internal.hpp"
+#include "atomic_ref_compat.hpp"
 
 namespace nfsu2raw {
 
@@ -132,10 +133,10 @@ void Win32Facade::Impl::install_loader() {
     on("IsBadCodePtr", 1, [bad_pointer](Cpu& c) { return bad_pointer(arg(c, 0), 1, false) ? 1u : 0u; });
 
     // ---- atomics (the game imports them as functions)
-    on("InterlockedExchange", 2, [](Cpu& c) { return std::atomic_ref<uint32_t>(*ptr<uint32_t>(arg(c, 0))).exchange(arg(c, 1)); });
+    on("InterlockedExchange", 2, [](Cpu& c) { return ::nfsu2::atomic_ref<uint32_t>(*ptr<uint32_t>(arg(c, 0))).exchange(arg(c, 1)); });
     on("InterlockedCompareExchange", 3, [](Cpu& c) {
         uint32_t expected = arg(c, 2);
-        std::atomic_ref<uint32_t>(*ptr<uint32_t>(arg(c, 0))).compare_exchange_strong(expected, arg(c, 1));
+        ::nfsu2::atomic_ref<uint32_t>(*ptr<uint32_t>(arg(c, 0))).compare_exchange_strong(expected, arg(c, 1));
         return expected;                                                                          // the value that was there
     });
 
