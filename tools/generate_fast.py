@@ -1031,10 +1031,19 @@ def write_hash_dispatch(f, regs, blocks):
     f.write('extern "C" const s32 nfsu2_dispatch_table[];\n')
     f.write(f"struct DispatchPage{{u32 base;u32 mask;u32 shift;}};\nalignas(64) static const DispatchPage kDispatchPages[{hi - lo + 1}]={{" + ",".join(pages) + "};\n")
     f.write("using BlockFn=decltype(&ent_missing);\n")
-    f.write(f"PN u32 ent_dispatch({regs.declare_args()}){{const u32 pc=c.pc;const u32 pi=(pc>>12)-0x{lo:x}u;\n"
+    # In front of the table, 1024 recent transfers in 8 KB (the hot targets of a frame stay in the L1 cache; the table itself missed it on most
+    # lookups): an entry is one 64-bit word, the guest address and the block function as an offset from ent_missing, written and read whole so
+    # that another guest thread never sees half of one. An empty entry (0) is pc 0 -> ent_missing, which is right.
+    f.write("alignas(64) static u64 kDispatchCache[1024];\n")
+    f.write(f"PN u32 ent_dispatch({regs.declare_args()}){{const u32 pc=c.pc;const uintptr_t anchor=reinterpret_cast<uintptr_t>(&ent_missing);\n"
+            f"u64* const slot=&kDispatchCache[u32(pc*0x9E3779B1u)>>22];const u64 hit=__atomic_load_n(slot,__ATOMIC_RELAXED);\n"
+            f"if(__builtin_expect(u32(hit>>32)==pc,1)){{const BlockFn fn=reinterpret_cast<BlockFn>(anchor+intptr_t(s32(u32(hit))));"
+            f"[[clang::musttail]] return fn({regs.arg_names()});}}\n"
+            f"const u32 pi=(pc>>12)-0x{lo:x}u;\n"
             f"if(__builtin_expect(pi<{hi - lo + 1}u,1)){{const DispatchPage pg=kDispatchPages[pi];u32 h=u32((pc&0xfffu)*0x9E3779B1u)>>pg.shift;\n"
             f"for(;;){{const s32* e=nfsu2_dispatch_table+2*(pg.base+h);const u32 k=u32(e[0]);"
             f"if(__builtin_expect(k==pc,1)){{const BlockFn fn=reinterpret_cast<BlockFn>(reinterpret_cast<uintptr_t>(e+1)+intptr_t(e[1]));"
+            f"__atomic_store_n(slot,(u64(pc)<<32)|u32(reinterpret_cast<uintptr_t>(fn)-anchor),__ATOMIC_RELAXED);"
             f"[[clang::musttail]] return fn({regs.arg_names()});}}"
             f"if(!k)break;h=(h+1)&pg.mask;}}}}\n"
             f"[[clang::musttail]] return ent_missing({regs.arg_names()});}}\n")
