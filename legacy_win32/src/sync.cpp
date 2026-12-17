@@ -478,7 +478,9 @@ uint32_t Sync::time_set_event(uint32_t delay_ms, bool periodic, std::function<vo
         callback(id);
         t_in_timer_callback = false;
         impl->threads.mutex_unlock(impl->timer_callback_mutex);
-        if (!periodic) { std::lock_guard lock(impl->small); auto it = impl->timers.find(id); if (it != impl->timers.end()) it->second.expired = true; }
+        // A one-shot timer is forgotten once it has fired (the platform's timer is gone too): timeKillEvent on it answers 97 as for an expired one, and a
+        // game that never kills its one-shot timers no longer grows the table.
+        if (!periodic) { std::lock_guard lock(impl->small); impl->timers.erase(id); }
     };
     const int64_t delay_ns = int64_t(delay_ms) * 1000000;
     auto t = impl_->threads.timer_create(delay_ns, periodic ? std::max<int64_t>(delay_ns, 1000000) : 0, std::move(fn));
