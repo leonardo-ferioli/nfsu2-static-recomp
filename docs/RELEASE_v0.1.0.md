@@ -1,8 +1,8 @@
 # NFS Underground 2 - NUE, v0.1.0
 
 The first general version of the 64-bit static recompilation. Every branch with live work is brought together on `integrate-port`,
-on NUE-Engine **v0.2.0** (`60a2134`, API 0.2.0). Status: **experimental**. Tag: `v0.1.0` (annotated); `main`, the default
-branch, points at it. There is no GitHub Release.
+on NUE-Engine **v0.2.0** (`60a2134`, API 0.2.0). Status: **experimental**. Tag: `v0.1.0` (annotated) on commit **`da5fd0f`**,
+the commit every check below ran on. `main`, the default branch, carries on after it. There is no GitHub Release.
 
 You need your own copy of the game (PC, the supported `SPEED2.EXE`). No game data files are in the package.
 
@@ -56,7 +56,10 @@ On Windows x64, on NUE v0.2.0:
 - `tools/test_launcher64.py` 27/27;
 - headless boot (`speed_fast64 --boot64`, mods on): 60 fps, no stop;
 - package `dist/NFSU2-x64` built;
-- `port64` CI on linux-x64 and android-arm64 (see the tag message for the run).
+- `port64` CI run 49963685129 on `da5fd0f`: linux-x64 and android-arm64 success.
+
+Commits after `da5fd0f` (on `main` from `1285dd3`: no multisampling by default on Android, the upscaler chosen by the GPU's
+maker, the game's audio threads paused while the app is in the background) are not part of v0.1.0.
 
 ## Not included
 
