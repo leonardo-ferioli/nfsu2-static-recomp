@@ -230,6 +230,12 @@ struct D3D9Group {
     std::atomic<bool> serialise{true};
     const void* device_thread = nullptr;   // the thread that made the device (read only while serialise is false)
     std::unordered_map<uint32_t, std::unique_ptr<Object>> objects;   // by the guest address of the COM object
+    // find()'s cache in front of `objects`: the game makes tens of thousands of Direct3D calls a frame and each looks its object up (AddRef/Release alone
+    // were 2.4% of the game thread on a phone: a modulo by the bucket count and a pointer chase). Direct-mapped by the address (objects are 16-byte
+    // allocations); an entry is dropped when its object leaves `objects` (forget()).
+    struct FindSlot { uint32_t address = 0; Object* object = nullptr; };
+    std::array<FindSlot, 1024> find_cache{};
+    void forget(uint32_t address) { FindSlot& s = find_cache[(address >> 4) & 1023]; if (s.address == address) s = {}; }
     uint32_t vtables[size_t(Kind::count)] = {};
     std::unique_ptr<DeviceState> dev;
     std::map<std::string, int> unsupported_seen;
@@ -287,7 +293,14 @@ struct D3D9Group {
 
     // ---- objects
     d9::Device* layer() { return dev ? dev->layer : nullptr; }
-    Object* find(uint32_t address) { auto it = objects.find(address); return it == objects.end() ? nullptr : it->second.get(); }
+    Object* find(uint32_t address) {
+        FindSlot& s = find_cache[(address >> 4) & 1023];
+        if (s.address == address && address) return s.object;
+        auto it = objects.find(address);
+        if (it == objects.end()) return nullptr;
+        s = {address, it->second.get()};
+        return s.object;
+    }
     Object* find(uint32_t address, Kind k) { Object* o = find(address); return o && o->kind == k ? o : nullptr; }
     Object* texture_of(uint32_t address) { Object* o = find(address); return o && (o->kind == Kind::texture || o->kind == Kind::cube_texture) ? o : nullptr; }
     Object& make(Kind k) {
@@ -297,6 +310,7 @@ struct D3D9Group {
         o->device = dev ? dev->address : 0;
         *ptr<uint32_t>(o->address) = vtables[size_t(k)];
         Object& r = *o;
+        forget(o->address);
         objects[o->address] = std::move(o);
         return r;
     }
@@ -324,6 +338,7 @@ struct D3D9Group {
         auto it = objects.find(address);
         if (it == objects.end()) return;
         std::unique_ptr<Object> o = std::move(it->second);
+        forget(address);
         objects.erase(it);
         d9::Device* L = layer();
         switch (o->kind) {
@@ -334,6 +349,7 @@ struct D3D9Group {
                 if (st == objects.end()) continue;
                 if (L && st->second->surface) L->destroy(st->second->surface);
                 guest_free(s);
+                forget(s);
                 objects.erase(st);
             }
             for (auto& [key, lock] : o->texture_locks) guest_free(lock.bounce);
