@@ -130,7 +130,10 @@ void loading_screen_frame() {
     if (g_loading_filled) return;
     g_loading_filled = true;
     LoadingScreenFill fill;
-    if (!g_answers.fill_loading_screen(game_language(), fill)) return;
+    if (!g_answers.fill_loading_screen(game_language(), fill)) {
+        std::fprintf(stderr, "console hub: loading screen up, nothing to fill (language %d)\n", game_language());
+        return;
+    }
     for (uint32_t object : fill.hide) {
         if (object) hide(find_object(object));
     }
@@ -145,13 +148,19 @@ void loading_screen_frame() {
         if (string) call_function("fn_console_hub_set_text_key", 0, 0, {string, text.key});
         show(object);
     }
+    uint32_t image = 0;
     if (fill.image_texture) {
-        const uint32_t image = find_object(fill.image_object);
+        image = find_object(fill.image_object);
         if (image) {
             call_function("fn_console_hub_set_texture", 0, 0, {image, fill.image_texture});
             show(image);
         }
     }
+    // Once per time it comes up, to the log (console.log): what the fill found, to see in a run where the screen falls short.
+    int found_texts = 0;
+    for (int i = 0; i < fill.text_count && i < int(std::size(fill.texts)); ++i) found_texts += find_object(fill.texts[i].object) != 0;
+    std::fprintf(stderr, "console hub: loading screen up (language %d): pad drawing %#x on object %#x -> %#x, labels found %d of %d\n",
+                 game_language(), unsigned(fill.image_texture), unsigned(fill.image_object), unsigned(image), found_texts, fill.text_count);
 }
 }  // namespace
 
