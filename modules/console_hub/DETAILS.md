@@ -86,6 +86,9 @@ shows `PC_Loading.fng`, its keyboard legend, and names it by one string everywhe
 resources). How the hub does it (tools/mods/console_hub.py, mods_console_hub.cpp):
 
 - with a console profile, every one of those 18 instructions reads the name from a mod variable that points at "Loading_Controller.fng";
+- the PC's other two loading screens, the boot's `loading_boot.fng` (3 PUSHes) and the one over the world `HUD_World_Loading.fng`
+  (4 PUSHes, FUN_006038f0 picks it or PC_Loading), name it too (two more mod variables): the user's consoles show the controller
+  screen for every load;
 - each frame, when that screen has just come up, the module fills it as the console does, through the PC's own twins of the console
   helpers: is a package up (0x52cf60), find an object / a text object of a package by name (0x5379c0 / 0x537a10), hide / show (0x50ca00 /
   0x50ca50), set a text's language key (0x50c900), set an object's texture (0x50c990). The drawing and the callouts follow the pad in hand

@@ -76,6 +76,7 @@ SHOW = "8B 44 24 04 85 C0 74 49 8B 0D ?? ?? ?? ?? 85 C9 75 06 F6 40 1C 01 74 0F 
 # FUN_004a8480: find object (by package name), show it, find its text object, set the text's language key; on the object 0x3c44a2c.
 OBJECT_AND_TEXT = "8B 46 04 68 2C 4A C4 03 50 E8 ?? ?? ?? ?? 50 E8 ?? ?? ?? ?? 8B 4F 08 8B 46 04 83 C4 0C 51 68 2C 4A C4 03 50 E8 ?? ?? ?? ?? 83 C4 08 50 E8"
 PC_LOADING = b"PC_Loading.fng\0"
+OTHER_LOADING = [(b"loading_boot.fng", "console_hub_loading_boot"), (b"HUD_World_Loading.fng", "console_hub_loading_world")]
 # FUN_0051c860: the visitor a package's load runs over its objects (vtable 0x79ab8c, from 0x54e55d): hides every object flagged 0x40, the
 # objects only the consoles show (the bars of their screens: the main menu's player name, cash and Help, ...). ret 4.
 # The PC's text drawing (FUN_0051c1xx, this = the string's render object in ebx, the text pointer in ebp) at a $token$: `JE`, then
@@ -88,6 +89,15 @@ TOKEN_LOOKUP = "55 8B EC 83 E4 F8 81 EC 00 01 00 00 8B 4D 08 56 33 C0 66 83 39 2
 # is a texture that replaces the font's) is at +0x139.
 GLYPH_QUAD = "83 EC 1C 8B 54 24 20 0F B7 42 04 56 8B 71 08"
 CONSOLE_ONLY_HIDER = "8B 54 24 04 F6 42 1C 40 74 22 52 E8"
+
+
+def rdata_address(text):
+    """The address of a NUL-terminated string in the exported read-only data (it must be there once)."""
+    data = (ROOT / "export/memory_783000.bin").read_bytes()
+    found = [i for i in range(len(data)) if data.startswith(text + b"\0", i) and (i == 0 or data[i - 1] == 0)]
+    if len(found) != 1:
+        raise ValueError(f"{text!r} is in .rdata {len(found)} times")
+    return 0x783000 + found[0]
 
 
 def rdata_string(address):
@@ -144,6 +154,17 @@ def build():
     sites = P.find_all(" ".join(f"{b:02X}" for b in name.to_bytes(4, "little")))
     for byte in sites:
         s.address_operand(byte, "console_hub_loading_screen", "the loading screen's name")
+    # The consoles show their loading screen for every load; the PC has two more of its own: the boot's (loading_boot.fng) and the one
+    # over the world (HUD_World_Loading.fng). Each instruction naming them (PUSH imm32) names the console's screen as well.
+    for other, var in OTHER_LOADING:
+        address = rdata_address(other)
+        others = P.find_all(" ".join(f"{b:02X}" for b in address.to_bytes(4, "little")))
+        if not others:
+            raise ValueError(f"{other!r} is not named by any instruction")
+        for byte in others:
+            if P.text()[byte - 1 - P.TEXT_BASE] != 0x68:
+                raise ValueError(f"{byte - 1:#x} names {other!r} other than by PUSH imm32")
+            s.address_operand(byte, var, f"{other.decode()}'s name, which the module sets to the console's screen")
     s.named_address("fn_console_hub_screen_up", call_target(pop + 5))
     s.named_address("fn_console_hub_hide", P.get(HIDE, count=1))
     s.named_address("fn_console_hub_show", P.get(SHOW, count=1))
