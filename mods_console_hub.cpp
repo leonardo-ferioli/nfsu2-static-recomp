@@ -71,18 +71,17 @@ bool help_bar_object(uint32_t object) {
     return false;
 }
 
-uint32_t g_menu_bar_flag = 0;                      // the main menu's "player/help group already faded in" byte (0x836495), from the spec
-
 void help_bar_frame() {
-    // The consoles' bar lives in the main menu's group 0x2ddf58c, which the menu fades in only after it has waited (FUN_004c5580), or at
-    // once when this byte is set (0x4a925f). With a console profile it is shown at once: the byte stays set.
-    if (g_menu_bar_flag) u8_at(g_menu_bar_flag) = 1;
     const bool up = (call_function("fn_console_hub_screen_up", 0, 0, {g_help_bar_name}) & 0xff) != 0;
     for (size_t i = 0; i < std::size(kPcHelpBarObjects); ++i) {
         g_help_bar_objects[i] = up ? call_function("fn_console_hub_find_object", 0, 0, {g_help_bar_name, kPcHelpBarObjects[i]}) : 0;
         hide(g_help_bar_objects[i]);
     }
 }
+
+// FUN_0051c860, run by a package's load over each of its objects: on the PC it hides the objects flagged 0x40, those only the consoles
+// show (the screens' own bars). With a console profile they stay as the package has them; the visitor still answers "go on" (al = 1).
+void console_only_objects(Cpu& c) { set_reg(c, EAX, (reg(c, EAX) & ~0xffu) | 1u); }
 
 // The front end's "show an object" (cdecl, the object): refused for the PC help bar's objects, the rest go on.
 void show_object(Cpu& c) {
@@ -139,11 +138,11 @@ std::string install_console_hub_details(const ConsoleHubAnswers& answers) {
     }
     if (answers.hide_pc_help_bar) {
         g_help_bar_name = guest_text(kPcHelpBar);
-        g_menu_bar_flag = get_var("console_hub_menu_bar_flag");
         install_hook("console_hub_show_object", show_object);
+        install_hook("console_hub_console_only_objects", console_only_objects);
         ensure_frame_events();
         events().process.push_back(help_bar_frame);
-        done += std::string(done.empty() ? "" : "; ") + "the PC's help bar opens hidden; the main menu's player/help bar shows at once";
+        done += std::string(done.empty() ? "" : "; ") + "the PC's help bar opens hidden; the console-only objects (the screens' own bars) are kept";
     }
     if (answers.loading_screen && answers.fill_loading_screen) {
         static const std::string name = answers.loading_screen;   // the 32-bit host hands the guest this very string: keep it alive

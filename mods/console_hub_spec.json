@@ -21,15 +21,15 @@
    "default": 8351952
   },
   {
-   "name": "console_hub_menu_bar_flag",
-   "default": 8610965
-  },
-  {
    "name": "console_hub_loading_screen",
    "default": 7931700
   },
   {
    "name": "hook_console_hub_show_object",
+   "default": 0
+  },
+  {
+   "name": "hook_console_hub_console_only_objects",
    "default": 0
   }
  ],
@@ -198,6 +198,13 @@
    "end": null,
    "mode": "function",
    "pop": 0
+  },
+  {
+   "name": "console_hub_console_only_objects",
+   "begin": 5359712,
+   "end": null,
+   "mode": "function",
+   "pop": 4
   }
  ],
  "data": [
@@ -240,6 +247,11 @@
    "name": "fn_console_hub_show_object",
    "address": 5294672,
    "byte": 5294672
+  },
+  {
+   "name": "fn_console_hub_console_only_objects",
+   "address": 5359712,
+   "byte": 5359712
   }
  ],
  "retargets": [],
