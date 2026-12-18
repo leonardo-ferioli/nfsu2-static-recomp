@@ -83,6 +83,23 @@ def test_glyphs() -> None:
     expect("inc language row", "HELP_GLYPH_LANGUAGE(xbox, 0x68FDF2FD, 1, 0xBCC1C032)  // XBOX_LEFT_TRIGGER_FRENCH" in inc, True)
 
 
+def test_contexts() -> None:
+    # The PS2's way: the base icon is context 30's, and a control type whose context (30 + type) finds another record gets its own row.
+    records = [
+        (b"\x22", 47, 0xAAAA0034),            # context 34 only (type 4), listed first: the lookup takes the first that matches
+        (b"\x14\x1e\x1f\x20\x21\x22\x23", 47, 0xAAAA0001),   # 20, 30-35
+        (b"\xff", 37, 0x8522E0A0),
+    ]
+    data, table = executable(records)
+    glyphs = front_end_glyphs(Image(data, BASE), table, len(records), 30)
+    expect("context 30 base", glyphs.icons["JOY_EVENT_FENG_PAD_UP_ALTERNATE"], 0xAAAA0001)
+    expect("by control", glyphs.by_control, [("JOY_EVENT_FENG_PAD_UP_ALTERNATE", 4, 0xAAAA0034)])
+    inc = emit_inc({"ps2": glyphs}, {})
+    expect("inc control row", 'HELP_GLYPH_CONTROL(ps2, "JOY_EVENT_FENG_PAD_UP_ALTERNATE", 4, 0xAAAA0034)  //  (context 34)' in inc, True)
+    plain = front_end_glyphs(Image(data, BASE), table, len(records))
+    expect("no contexts: first record", (plain.icons["JOY_EVENT_FENG_PAD_UP_ALTERNATE"], plain.by_control), (0xAAAA0034, []))
+
+
 def test_count_check(tmp: str) -> None:
     records = [(b"\xff", 37, 0x8522E0A0)]
     data, table = executable(records)
@@ -121,6 +138,7 @@ if __name__ == "__main__":
     test_hash()
     test_names()
     test_glyphs()
+    test_contexts()
     with tempfile.TemporaryDirectory() as tmp:
         test_count_check(tmp)
     test_elf()

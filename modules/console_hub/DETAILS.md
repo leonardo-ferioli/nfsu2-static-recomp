@@ -186,6 +186,11 @@ the same in all three (`{id, char*}` pairs; Xbox 0x3a40f8, PlayStation 2 0x51860
 | FENG_PAD_UP/DOWN/LEFT_ALTERNATE, _RIGHT_ALTERNATE | XBOX_LEFTANALOG, XBOX_RIGHTANALOG | PS2_LEFTANALOG, PS2_RIGHTANALOG |
 | FENG_CANCEL_ALTERNATE | XBOX_BACK | -- |
 
+The PlayStation 2 looks the records up in the context of the pad in hand: with a DualShock 2, 30 + the Control Type (0-8). The table's
+PlayStation 2 icons are context 30's, and `HELP_GLYPH_CONTROL` rows hold the Control Types whose context finds another record. In the PAL
+disc there is one: in context 34 (Control Type 4, "Configuration 5") FENG_PAD_RIGHT_ALTERNATE is PS2_LEFTANALOG, as the disc's records
+show for contexts 30-38. `help_glyph_now` follows the control type in force, so the stick icon changes with it.
+
 The user's captures agree: "Ⓐ Select Car / Ⓨ Help" is FENG_SELECT / FENG_HELP on the Xbox, "✕ Install / □ Test N2O Purge / ○ Help" is
 FENG_SELECT / FENG_BUTTON1 / FENG_HELP on the PlayStation 2.
 
