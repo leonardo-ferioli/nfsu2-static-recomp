@@ -176,10 +176,14 @@ def pad_drawings_pack(console_dyntex: bytes, platform: str, shell: bytes, base_m
     return build_pack(bytes(renamed), textures, base_mod)
 
 
-# ---------------------------------------------------------------- the controller loading screen in GLOBALA
+# ---------------------------------------------------------------- the controller loading screen in the hub's own bundle
 
 LOADING_SCREEN = "LOADING_CONTROLLER.FNG"
-GLOBALA = "GLOBAL/GLOBALA.BUN"
+HUB_BUNDLE_FOLDER = "CONSOLEHUB"   # the hub's own files, as a module's (console_hub_details.hpp, kHubBundleFolder / hub_bundle_file)
+
+
+def hub_bundle_file(platform: str) -> str:
+    return f"Loading_{platform}.bun"
 TEXTURE_RESOURCE = 1   # RsRq type of a texture (0: the untextured image, 2: a font)
 
 
@@ -261,10 +265,11 @@ def retagged_texture(raw, resource: str, tag: str):
     return replace(raw, key=key, entry=bytes(entry))
 
 
-def globala_with_loading_screen(pc_globala: bytes, hub_globalb: bytes, tag: str, pads_pack: Callable[[bytes, int, list], bytes]) -> tuple[bytes, list[str]]:
-    """The PC's GLOBALA with the hub's own copy of the controller loading screen (retag_screen) and one texture pack: the pad drawings
-    (pads_pack) and tagged copies of the screen's textures out of the hub's GLOBALB. GLOBALA is the first bundle the game loads and it stays
-    loaded, so the screen can show from the boot's load on. Returns the bundle and the textures copied."""
+def loading_bundle(hub_globalb: bytes, tag: str, pads_pack: Callable[[bytes, int, list], bytes]) -> tuple[bytes, list[str]]:
+    """The hub's own bundle: its copy of the controller loading screen (retag_screen) and one texture pack, the pad drawings (pads_pack)
+    with tagged copies of the screen's textures out of the hub's GLOBALB. The module has the game load it right after GLOBALA, the first
+    bundle, and it stays, so the screen can show from the boot's load on while the game's own bundles keep theirs. Returns the bundle and
+    the textures copied."""
     from console_tpk import name_hash
     from console_tpk_pc import payload_origin, raw_textures
     screens = screens_of(hub_globalb)
@@ -293,11 +298,9 @@ def globala_with_loading_screen(pc_globala: bytes, hub_globalb: bytes, tag: str,
             out.extend(struct.pack("<II", PADDING, pad - 8) + bytes(pad - 8))
         out.extend(struct.pack("<II", chunk_id, len(payload)) + payload)
 
-    for chunk_id, position, payload in chunks(pc_globala):
-        if chunk_id != PADDING:
-            append(chunk_id, payload, (position + 8) % ALIGN)
-    append(screen_id, retag_screen(package, tag, found), (len(out) + 8) % ALIGN)
+    # The pack first, then the screen, as GLOBALA has them.
     append(TEXTURE_PACK, pads_pack(shell, 0, copies), 0)
+    append(screen_id, retag_screen(package, tag, found), (len(out) + 8) % ALIGN)
     return bytes(out), sorted(found)
 
 
@@ -440,7 +443,7 @@ def main(argv: list[str] | None = None) -> int:
             if guest_path is not None:
                 with open(guest_path, "rb") as handle:
                     guest_packs = {path: (payload, args.glifos_de[1]) for path, payload in packs_of(unpack_if_needed(handle.read())).items()}
-        resident = {}   # the pad drawings go in GLOBALA, with the controller loading screen (below)
+        resident = {}   # the pad drawings go in the hub's own bundle, with the controller loading screen (below)
         try:
             hybrid, report = build_hybrid(unpack_if_needed(pc_packed), unpack_if_needed(console_packed), relative, pack_builder, platform,
                                           guest_packs, resident)
@@ -472,31 +475,28 @@ def main(argv: list[str] | None = None) -> int:
               + (f", anadidos: {', '.join(report.packs_added)}" if report.packs_added else "")
               + (f", del PC sin pareja: {', '.join(report.packs_kept)}" if report.packs_kept else "")
               + f"; {report.out_size:,} B ({growth:+,} frente al PC)")
-    # GLOBALA: the hub's own copy of the controller loading screen, tagged with its console, with the pad drawings and tagged copies of
-    # its textures, so it shows from the boot's load on (the launcher names it: console_hub_details.hpp, loading_controller_screen).
+    # The hub's own bundle: its copy of the controller loading screen, tagged with its console, with the pad drawings and tagged copies of
+    # its textures; the module loads it after GLOBALA, so it shows from the boot's load on (console_hub_details.hpp, hub_bundle_path).
     if pack_builder is not None and hub_globalb is not None:
-        pc_globala_path, dyntex_path = find(args.pc, GLOBALA), find(args.console, "GLOBAL/DYNTEX.BIN")
-        if pc_globala_path is None or dyntex_path is None:
-            print(f"  {GLOBALA}: falta {'el del PC' if pc_globala_path is None else 'el DYNTEX de consola'}, se omite")
+        dyntex_path = find(args.console, "GLOBAL/DYNTEX.BIN")
+        if dyntex_path is None:
+            print(f"  {HUB_BUNDLE_FOLDER}: falta el DYNTEX de consola, se omite")
         else:
-            with open(pc_globala_path, "rb") as handle:
-                pc_globala = handle.read()
             with open(dyntex_path, "rb") as handle:
                 dyntex = handle.read()
             try:
-                globala, copied = globala_with_loading_screen(
-                    unpack_if_needed(pc_globala), hub_globalb, platform,
-                    lambda shell, base_mod, extra: pad_drawings_pack(dyntex, platform, shell, base_mod, extra))
+                bundle, copied = loading_bundle(hub_globalb, platform,
+                                                lambda shell, base_mod, extra: pad_drawings_pack(dyntex, platform, shell, base_mod, extra))
             except PortError as exc:
-                print(f"  {GLOBALA}: no se puede construir: {exc}", file=sys.stderr)
+                print(f"  {HUB_BUNDLE_FOLDER}: no se puede construir: {exc}", file=sys.stderr)
                 return 2
-            target = os.path.join(args.out, *os.path.relpath(pc_globala_path, args.pc).split(os.sep))
+            target = os.path.join(args.out, HUB_BUNDLE_FOLDER, hub_bundle_file(platform))
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with open(target, "wb") as handle:
-                handle.write(globala)
+                handle.write(bundle)
             written += 1
-            print(f"  {GLOBALA}: {tagged_name('Loading_Controller.fng', platform)} con los dibujos de mando y {len(copied)} texturas"
-                  f" etiquetadas ({', '.join(copied)}); {len(globala):,} B ({len(globala) - len(pc_globala):+,} frente al PC)")
+            print(f"  {HUB_BUNDLE_FOLDER}/{hub_bundle_file(platform)}: {tagged_name('Loading_Controller.fng', platform)} con los dibujos de"
+                  f" mando y {len(copied)} texturas etiquetadas ({', '.join(copied)}); {len(bundle):,} B")
     print(f"{written} bundles escritos en {args.out}")
     return 0
 

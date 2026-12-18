@@ -88,6 +88,10 @@ TOKEN_LOOKUP = "55 8B EC 83 E4 F8 81 EC 00 01 00 00 8B 4D 08 56 33 C0 66 83 39 2
 # FUN_0051bfc0: a glyph's quad; its CALL FUN_00519fc0 (add a quad to a render list; thiscall, 12 arguments, returns the quad, whose +0x90
 # is a texture that replaces the font's) is at +0x139.
 GLYPH_QUAD = "83 EC 1C 8B 54 24 20 0F B7 42 04 56 8B 71 08"
+# FUN_0057fb00: the load of GLOBAL\GLOBALA.BUN: PUSH 0,0,0,1, name; CALL open-as-resource-file (FUN_0057cef0, cdecl, 5 arguments); the
+# file's load (FUN_0057bd70, thiscall, 2 arguments); then while [pending] CALL serve (FUN_0057ef60). The hub's own bundle loads after it,
+# the same way (mods_console_hub.cpp, load_globala).
+LOAD_GLOBALA = "6A 00 6A 00 6A 00 6A 01 68 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 14 6A 00 6A 00 8B C8 E8 ?? ?? ?? ?? A1 ?? ?? ?? ?? 85 C0 74 15"
 CONSOLE_ONLY_HIDER = "8B 54 24 04 F6 42 1C 40 74 22 52 E8"
 
 
@@ -178,6 +182,14 @@ def build():
     s.function_hook("console_hub_show_object", P.get(SHOW, count=1), 0)
     s.function_hook("console_hub_console_only_objects", P.get(CONSOLE_ONLY_HIDER, count=1), 4)
     s.hook("console_hub_token_draw", P.get(TOKEN_SKIP, count=1) + 2, mode="before")
+    globala = P.get(LOAD_GLOBALA, count=1)
+    if rdata_string(pushed(globala + 8)) != b"GLOBAL\\GLOBALA.BUN\0":
+        raise ValueError(f"{globala:#x} does not load GLOBAL\\GLOBALA.BUN")
+    s.function_hook("console_hub_load_globala", globala, 0)
+    s.named_address("fn_console_hub_resource_file", call_target(globala + 13))
+    s.named_address("fn_console_hub_resource_load", call_target(globala + 27))
+    s.named_address("fn_console_hub_resource_service", call_target(globala + 48))
+    s.var("console_hub_loads_pending", int.from_bytes(P.text()[globala + 33 - P.TEXT_BASE:][:4], "little"))
     s.named_address("fn_console_hub_token_icon", P.get(TOKEN_LOOKUP, count=1))
     s.named_address("fn_console_hub_add_quad", call_target(P.get(GLYPH_QUAD, count=1) + 0x139))
     return s

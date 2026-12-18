@@ -86,11 +86,13 @@ shows `PC_Loading.fng`, its keyboard legend, and names it by one string everywhe
 resources). How the hub does it (tools/mods/console_hub.py, mods_console_hub.cpp):
 
 - with a console profile, every one of those 18 instructions reads the name from a mod variable that points at "Loading_Controller.fng";
-- the screen is the hub's own tagged copy, `Loading_Controller_xbox.fng` / `Loading_Controller_ps2.fng`, in the hub's GLOBALA.BUN
-  (tools/console_frontend_port.py, `globala_with_loading_screen`): GLOBALA is the first bundle loaded and stays, so it shows from the
-  boot's load on (loading_boot.fng is in GLOBALA; GLOBALB, where Loading_Controller.fng is, comes later). Its textures are tagged copies
-  (`U2_Menu_Box_xbox.tga` ..., key = hash of the tagged name) in the hub's `Global\ConsolePads.tpk`, which moved to GLOBALA with the pad
-  drawings; the launcher names it (`loading_controller_screen`);
+- the screen is the hub's own tagged copy, `Loading_Controller_xbox.fng` / `Loading_Controller_ps2.fng`, in the hub's own bundle
+  `CONSOLEHUB\Loading_xbox.bun` / `Loading_ps2.bun` (tools/console_frontend_port.py, `loading_bundle`), loaded as a module's assets:
+  the module hooks the game's load of GLOBALA.BUN (FUN_0057fb00) and loads its bundle right after, the same way (open as a resource file
+  FUN_0057cef0, load FUN_0057bd70, serve FUN_0057ef60 while [0x864f54]). So it is there from the boot's load on (loading_boot.fng is in
+  GLOBALA; GLOBALB, where Loading_Controller.fng is, comes later) and the game's bundles keep theirs. Its textures are tagged copies
+  (`U2_Menu_Box_xbox.tga` ..., key = hash of the tagged name) in the bundle's `Global\ConsolePads.tpk`, with the pad drawings; the
+  launcher names both (`loading_controller_screen`, `hub_bundle_path`) and loads the bundle only when the hub folder has it;
 - the PC's other two loading screens, the boot's `loading_boot.fng` (3 PUSHes) and the one over the world `HUD_World_Loading.fng`
   (4 PUSHes, FUN_006038f0 picks it or PC_Loading), name it too (two more mod variables): the user's consoles show the controller
   screen for every load;

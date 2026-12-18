@@ -52,13 +52,19 @@ uint32_t help_glyph_now(const char* event, int language);
 // ---- the loading screen with the pad (Loading_Controller.fng), as the consoles fill it (Xbox FUN_000f0490 -> FUN_000c2570,
 // FUN_000dc8b0, FUN_000c2490; DETAILS.md)
 constexpr const char* kLoadingControllerScreen = "Loading_Controller.fng";
-// The hub's own copy of it, tagged with its console, in the hub's GLOBALA.BUN (tools/console_frontend_port.py, GLOBALA_LOADING): GLOBALA is
-// loaded first and stays, so the screen and its textures (also tagged, "U2_Menu_Box_xbox" ...) are there from the boot's load on; the
-// untagged one in GLOBALB is not used.
+// The hub's own copy of it, tagged with its console, in the hub's own bundle (tools/console_frontend_port.py, loading_bundle), which the
+// module loads right after GLOBALA (mods_console_hub.hpp, extra_bundle): so the screen and its textures (also tagged, "U2_Menu_Box_xbox"
+// ...) are there from the boot's load on, and the game's bundles keep theirs; the untagged one in GLOBALB is not used.
 constexpr const char* kLoadingControllerScreenXbox = "Loading_Controller_xbox.fng";
 constexpr const char* kLoadingControllerScreenPs2 = "Loading_Controller_ps2.fng";
 constexpr const char* loading_controller_screen(ConsolePlatform console) {
     return console == ConsolePlatform::ps2 ? kLoadingControllerScreenPs2 : kLoadingControllerScreenXbox;
+}
+// That bundle: its folder in the hub, its file, and the path the game is given (relative to the game's folder, where the hub is mounted).
+constexpr const char* kHubBundleFolder = "CONSOLEHUB";
+constexpr const char* hub_bundle_file(ConsolePlatform console) { return console == ConsolePlatform::ps2 ? "Loading_ps2.bun" : "Loading_xbox.bun"; }
+constexpr const char* hub_bundle_path(ConsolePlatform console) {
+    return console == ConsolePlatform::ps2 ? "CONSOLEHUB\\Loading_ps2.bun" : "CONSOLEHUB\\Loading_xbox.bun";
 }
 constexpr uint32_t kLoadingPadObject = 0x922A39C4;   // the drawing
 constexpr uint32_t kLoadingTipObject = 0xBE813131;   // a tip the consoles hide on this screen

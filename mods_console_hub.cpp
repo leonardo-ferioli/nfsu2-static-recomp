@@ -74,6 +74,25 @@ void token_draw(Cpu& c) {
     f32_at(frame + 0x10) = x + width;
 }
 
+// The game's load of GLOBALA.BUN (FUN_0057fb00: open the bundle as a resource file, FUN_0057cef0; load it, FUN_0057bd70; serve the loads
+// until none is pending, FUN_0057ef60 while [0x864f54]), then the hub's own bundle the same way: the hub's assets load as a module's,
+// in a file of their own, and the game's GLOBALA stays as it is.
+uint32_t g_extra_bundle = 0;                        // the hub's bundle's path, as a guest string
+uint32_t g_loads_pending = 0;                       // the count of pending loads (0x864f54), from the spec
+
+void load_globala(Cpu& c) {
+    call_original("console_hub_load_globala", reg(c, ECX), reg(c, EDX), {});
+    if (!g_extra_bundle) return;
+    const uint32_t file = call_function("fn_console_hub_resource_file", 0, 0, {g_extra_bundle, 1, 0, 0, 0});
+    if (!file) {
+        std::fprintf(stderr, "console hub: the hub's bundle could not be opened\n");
+        return;
+    }
+    call_function("fn_console_hub_resource_load", file, 0, {0, 0});
+    while (g_loads_pending && u32_at(g_loads_pending)) call_function("fn_console_hub_resource_service", 0, 0, {});
+    std::fprintf(stderr, "console hub: the hub's bundle is loaded\n");
+}
+
 // Each frame: when the console's loading screen has just come up, fill it as the console code does. The PC build pushes, checks and pops
 // it under its own name's every use (tools/mods/console_hub.py swaps the name), so nothing here pushes or pops anything.
 uint32_t find_object(uint32_t object) { return call_function("fn_console_hub_find_object", 0, 0, {g_loading_name, object}); }
@@ -184,6 +203,13 @@ std::string install_console_hub_details(const ConsoleHubAnswers& answers) {
         ensure_frame_events();
         events().process.push_back(help_bar_frame);
         done += std::string(done.empty() ? "" : "; ") + "the PC's help bar opens hidden; the console-only objects (the screens' own bars) are kept";
+    }
+    if (answers.extra_bundle) {
+        static const std::string bundle = answers.extra_bundle;   // the 32-bit host hands the guest this very string: keep it alive
+        g_extra_bundle = guest_text(bundle);
+        g_loads_pending = get_var("console_hub_loads_pending");
+        install_hook("console_hub_load_globala", load_globala);
+        done += std::string(done.empty() ? "" : "; ") + "the hub's bundle " + bundle + " loads after GLOBALA";
     }
     if (answers.loading_screen && answers.fill_loading_screen) {
         static const std::string name = answers.loading_screen;   // the 32-bit host hands the guest this very string: keep it alive
