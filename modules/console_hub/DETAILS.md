@@ -144,6 +144,11 @@ screen's labels are placeholders the code fills).
 On the PC the bars are there with their tokens, and the tokens draw no icon; the PC adds its own bar (`UI_PC_HELP_BAR.fng`, six generic
 buttons for the mouse whose texts its code sets). Whether the PC also hides the console bars' labels is not read yet.
 
+With a console profile the module lets the PC's bar open and keeps its 39 objects hidden (hide each frame it is up; the show function,
+FUN_0050ca50, refuses them). Refusing the bar's push instead (`FUN_00555d00`, the package's name its second argument) crashed the game
+about ten seconds in, in `FUN_00542990` (a screen's show/hide walk of its widget list) on a widget list that was never made: the PC's
+screens keep calling into the bar's screen, so the bar has to exist.
+
 The input records are 32 bytes: `+0x00` u8[8] contexts (0xFF = any, 0 ends the list), `+0x08` JOY_EVENT id, `+0x0C` handler, `+0x10`
 physical input, `+0x14` flags, `+0x18` the icon, `+0x1C`. The lookup takes the first record of the event whose contexts hold 0xFF or the
 context in force. Xbox: 213 records from 0x3a5f90, the count stored right after them (0x3a7a30). PlayStation 2: 335 from 0x51e8c0. PC: 83

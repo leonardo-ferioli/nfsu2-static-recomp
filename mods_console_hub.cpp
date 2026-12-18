@@ -49,24 +49,41 @@ uint32_t find_object(uint32_t object) { return call_function("fn_console_hub_fin
 void hide(uint32_t object) { if (object) call_function("fn_console_hub_hide", 0, 0, {object}); }
 void show(uint32_t object) { if (object) call_function("fn_console_hub_show", 0, 0, {object}); }
 
-// The front end's "open a package" (thiscall; the package's name is the second argument): the PC's help bar is refused, the rest go on.
-bool guest_name_is(uint32_t name, const char* wanted) {
-    if (!name) return false;
-    for (uint32_t i = 0;; ++i) {
-        const char a = char(u8_at(name + i)), b = wanted[i];
-        const auto low = [](char ch) { return ch >= 'A' && ch <= 'Z' ? char(ch + 32) : ch; };
-        if (low(a) != low(b)) return false;
-        if (!b) return true;
+// The PC's help bar (UI_PC_Help_Bar.fng) under a console profile: it opens as on the PC, because the PC's screens keep using its screen
+// object (refusing the push left them showing a screen that was never made, and the game crashed in FUN_00542990). Each frame it is up,
+// every object of its package is hidden, and the show hook below keeps them hidden, so only the console screens' own bar is drawn.
+constexpr const char* kPcHelpBar = "UI_PC_Help_Bar.fng";
+// Every object of UI_PC_Help_Bar.fng (FOb chunks, field Oh) of the PC's FrontB.
+constexpr uint32_t kPcHelpBarObjects[] = {
+    0x47ff4e7c, 0xb8a7c6cf, 0x62376d1b, 0xb8a7c6ce, 0x62376d1a, 0x62376d19, 0xb8a7c6cd, 0xb8a7c6cc, 0x62376d18, 0xb8a7c6d0,
+    0x62376d1c, 0x62376d1d, 0xb8a7c6d1, 0xa444d171, 0xa444d172, 0xa444d170, 0xa444d16f, 0xa444d16e, 0xe0ae8220, 0xa22ed3b7,
+    0x2bac0cee, 0xe8e1e298, 0xe8e1e29a, 0xe8e1e297, 0x12df3004, 0x5145a2bf, 0x5145a2bd, 0x5145a2bc, 0x3b949cd0, 0x84eb1500,
+    0xeb406fec, 0xeb3a688a, 0x2253bc50, 0xa67c3fe2, 0x6d2a1ae9, 0xd253b8f3, 0x0894449b, 0x22534096, 0xd6b3da2d,
+};
+uint32_t g_help_bar_name = 0;                       // kPcHelpBar as a guest string
+uint32_t g_help_bar_objects[std::size(kPcHelpBarObjects)] = {};   // its objects while it is up, else zeros
+
+bool help_bar_object(uint32_t object) {
+    if (!object) return false;
+    for (uint32_t held : g_help_bar_objects) {
+        if (held == object) return true;
+    }
+    return false;
+}
+
+void help_bar_frame() {
+    const bool up = (call_function("fn_console_hub_screen_up", 0, 0, {g_help_bar_name}) & 0xff) != 0;
+    for (size_t i = 0; i < std::size(kPcHelpBarObjects); ++i) {
+        g_help_bar_objects[i] = up ? call_function("fn_console_hub_find_object", 0, 0, {g_help_bar_name, kPcHelpBarObjects[i]}) : 0;
+        hide(g_help_bar_objects[i]);
     }
 }
 
-void push_package(Cpu& c) {
-    if (g_answers.hide_pc_help_bar && guest_name_is(argument(c, 1), "UI_PC_Help_Bar.fng")) {
-        set_reg(c, EAX, 0);
-        return;
-    }
-    set_reg(c, EAX, call_original("console_hub_push_package", reg(c, ECX), reg(c, EDX),
-                                  {argument(c, 0), argument(c, 1), argument(c, 2), argument(c, 3), argument(c, 4)}));
+// The front end's "show an object" (cdecl, the object): refused for the PC help bar's objects, the rest go on.
+void show_object(Cpu& c) {
+    const uint32_t object = argument(c, 0);
+    if (g_answers.hide_pc_help_bar && help_bar_object(object)) return;
+    set_reg(c, EAX, call_original("console_hub_show_object", reg(c, ECX), reg(c, EDX), {object}));
 }
 
 void loading_screen_frame() {
@@ -116,8 +133,11 @@ std::string install_console_hub_details(const ConsoleHubAnswers& answers) {
         done += std::string(done.empty() ? "" : "; ") + "the texts' button tokens draw the console's icons";
     }
     if (answers.hide_pc_help_bar) {
-        install_hook("console_hub_push_package", push_package);
-        done += std::string(done.empty() ? "" : "; ") + "the PC's help bar stays closed";
+        g_help_bar_name = guest_text(kPcHelpBar);
+        install_hook("console_hub_show_object", show_object);
+        ensure_frame_events();
+        events().process.push_back(help_bar_frame);
+        done += std::string(done.empty() ? "" : "; ") + "the PC's help bar opens hidden";
     }
     if (answers.loading_screen && answers.fill_loading_screen) {
         static const std::string name = answers.loading_screen;   // the 32-bit host hands the guest this very string: keep it alive

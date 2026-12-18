@@ -87,7 +87,6 @@ def rdata_string(address):
     return data[start: data.index(b"\0", start) + 1]
 
 
-PUSH_PACKAGE = "A1 ?? ?? ?? ?? 53 55 56 57 50 8B F9 E8 ?? ?? ?? ?? 33 D2"   # FUN_00555d00: open a package by name (ret 0x14)
 
 
 def call_target(site):
@@ -143,7 +142,7 @@ def build():
     s.named_address("fn_console_hub_find_text", call_target(labels + 36))
     s.named_address("fn_console_hub_set_text_key", call_target(labels + 45))
     s.named_address("fn_console_hub_set_texture", call_target(STATE3_TARGETS[0] + 11))
-    s.function_hook("console_hub_push_package", P.get(PUSH_PACKAGE, count=1), 0x14)
+    s.function_hook("console_hub_show_object", P.get(SHOW, count=1), 0)
     return s
 
 
