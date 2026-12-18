@@ -33,7 +33,7 @@ from typing import Callable
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from ea_huff import decompress as huff_decompress, is_huff  # noqa: E402
-from jdlz import compress, decompress, is_jdlz, unpack_if_needed  # noqa: E402
+from jdlz import compress, decompress, game_reads_cleanly, is_jdlz, unpack_if_needed  # noqa: E402
 
 SCREEN_CHUNKS = (0x00030210, 0x00030203)
 TEXTURE_PACK = 0xB3300000
@@ -470,7 +470,10 @@ def main(argv: list[str] | None = None) -> int:
         if is_jdlz(pc_packed) and len(packed) >= len(hybrid):
             print(f"  {relative}: empaquetado ({len(packed):,} B) no menor que los datos ({len(hybrid):,} B)", file=sys.stderr)
             return 2
-        # Check what was written reads back as what was meant before trusting it.
+        # Check what was written reads back as what was meant before trusting it, and that the game's reader stops at its end.
+        if is_jdlz(packed) and not game_reads_cleanly(packed):
+            print(f"  {relative}: el lector del juego no acabaria en el final del empaquetado", file=sys.stderr)
+            return 2
         if unpack_if_needed(packed) != hybrid:
             print(f"  {relative}: lo escrito no se lee igual", file=sys.stderr)
             return 2
