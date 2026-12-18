@@ -2,6 +2,7 @@
 #include "mods_internal.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <iterator>
 #include <set>
 #include <string>
@@ -49,6 +50,28 @@ void help_glyph(Cpu& c) {
     if (logged.size() < 64 && logged.insert(event).second) {
         std::fprintf(stderr, "console hub: token $%s$ (language %d): icon %#x\n", event, game_language(), unsigned(icon));
     }
+}
+
+// The PC's text drawing at a $token$ (tools/mods/console_hub.py, TOKEN_SKIP), before it skips the token: esp is the drawing's frame,
+// ebx the string's render object, ebp the text at the '$'. The consoles draw the token's icon here (Xbox FUN_00128f80): a quad of the icon's
+// size at the pen, centred on the font's height when the font has a baseline offset, with the icon's texture in place of the font's; then
+// the pen moves by the icon's width. The PC's drawing keeps the pen at [esp+0x10] and y at [esp+0x18], the glyph colours at [esp+0x38], the
+// render list at [esp+0x5c] and its next argument at [esp+0x60] (as it passes them to its glyph quad, FUN_0051bfc0).
+void token_draw(Cpu& c) {
+    const uint32_t frame = reg(c, ESP), font = reg(c, EBX), text = reg(c, EBP);
+    const uint32_t icon = call_function("fn_console_hub_token_icon", 0, 0, {text});
+    if (!icon) return;
+    const float width = float(*nfsu2::guest::ptr<int16_t>(icon + 0x44)), height = float(*nfsu2::guest::ptr<int16_t>(icon + 0x46));
+    const float x = f32_at(frame + 0x10), y = f32_at(frame + 0x18);
+    float top = y;
+    if (f32_at(font + 0x28) != 0.0f) top = (f32_at(font + 0x24) - height) * 0.5f + y;
+    const uint32_t list = u32_at(frame + 0x5c);
+    if (!list) return;
+    const uint32_t quad = call_function("fn_console_hub_add_quad", list, 0,
+        {bits(x), bits(top), bits(x + width), bits(top + height), bits(1.0f), bits(0.0f), bits(0.0f), bits(1.0f), bits(1.0f),
+         frame + 0x38, u32_at(frame + 0x60), 0});
+    if (quad) u32_at(quad + 0x90) = icon;
+    f32_at(frame + 0x10) = x + width;
 }
 
 // Each frame: when the console's loading screen has just come up, fill it as the console code does. The PC build pushes, checks and pops
@@ -142,7 +165,8 @@ std::string install_console_hub_details(const ConsoleHubAnswers& answers) {
     g_language_global = get_var("console_hub_language_global");
     if (answers.help_glyph) {
         install_hook("console_hub_help_glyph", help_glyph);
-        done += std::string(done.empty() ? "" : "; ") + "the texts' button tokens draw the console's icons";
+        install_hook("console_hub_token_draw", token_draw);
+        done += std::string(done.empty() ? "" : "; ") + "the texts' button tokens draw the console's icons (drawn inline, as the consoles do)";
     }
     if (answers.hide_pc_help_bar) {
         g_help_bar_name = guest_text(kPcHelpBar);

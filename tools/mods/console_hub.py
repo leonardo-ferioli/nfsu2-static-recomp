@@ -78,6 +78,15 @@ OBJECT_AND_TEXT = "8B 46 04 68 2C 4A C4 03 50 E8 ?? ?? ?? ?? 50 E8 ?? ?? ?? ?? 8
 PC_LOADING = b"PC_Loading.fng\0"
 # FUN_0051c860: the visitor a package's load runs over its objects (vtable 0x79ab8c, from 0x54e55d): hides every object flagged 0x40, the
 # objects only the consoles show (the bars of their screens: the main menu's player name, cash and Help, ...). ret 4.
+# The PC's text drawing (FUN_0051c1xx, this = the string's render object in ebx, the text pointer in ebp) at a $token$: `JE`, then
+# `MOV ecx,[esp+0x14]; PUSH ecx; PUSH ebp; CALL skip-token` (FUN_0050bac0). The consoles look the token's icon up, draw it as a quad and
+# move the pen by its width before skipping (Xbox FUN_00139eae, its icon quad FUN_00128f80); the PC only skips.
+TOKEN_SKIP = "74 1A 8B 4C 24 14 51 55 E8 ?? ?? ?? ?? 83 C4 08 8B E8 C6 44 24 54 01"
+# FUN_0050bb10: a $token$'s icon (its texture's info, +0x44 width, +0x46 height), or 0. ret 4.
+TOKEN_LOOKUP = "55 8B EC 83 E4 F8 81 EC 00 01 00 00 8B 4D 08 56 33 C0 66 83 39 24"
+# FUN_0051bfc0: a glyph's quad; its CALL FUN_00519fc0 (add a quad to a render list; thiscall, 12 arguments, returns the quad, whose +0x90
+# is a texture that replaces the font's) is at +0x139.
+GLYPH_QUAD = "83 EC 1C 8B 54 24 20 0F B7 42 04 56 8B 71 08"
 CONSOLE_ONLY_HIDER = "8B 54 24 04 F6 42 1C 40 74 22 52 E8"
 
 
@@ -147,6 +156,9 @@ def build():
     s.named_address("fn_console_hub_set_texture", call_target(STATE3_TARGETS[0] + 11))
     s.function_hook("console_hub_show_object", P.get(SHOW, count=1), 0)
     s.function_hook("console_hub_console_only_objects", P.get(CONSOLE_ONLY_HIDER, count=1), 4)
+    s.hook("console_hub_token_draw", P.get(TOKEN_SKIP, count=1) + 2, mode="before")
+    s.named_address("fn_console_hub_token_icon", P.get(TOKEN_LOOKUP, count=1))
+    s.named_address("fn_console_hub_add_quad", call_target(P.get(GLYPH_QUAD, count=1) + 0x139))
     return s
 
 

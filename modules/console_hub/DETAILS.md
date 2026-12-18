@@ -141,7 +141,13 @@ A per-screen table (screen, label, event, PS2 icon, Xbox icon, PC) is built from
 (`assets console/BOTONES_POR_PANTALLA.md`, 269 pairs over 111 screens; the label of a pair is found by position and is a guess where a
 screen's labels are placeholders the code fills).
 
-On the PC the bars are there with their tokens, and the tokens draw no icon; the PC adds its own bar (`UI_PC_HELP_BAR.fng`, six generic
+On the PC the bars are there with their tokens, and the tokens draw no icon: besides its input records having no icons, its text drawing
+(`FUN_0051c1xx`) skips a `$token$` (`FUN_0050bac0`) where the consoles' drawing (Xbox `FUN_00139eae`) looks its icon up (`FUN_001183e0`,
+PC `FUN_0050bb10`), draws it as a quad (`FUN_00128f80`: the icon's size at the pen, centred on the font height when the font's +0x28 is
+not 0, the icon's texture in the quad's +0x90 in place of the font's) and moves the pen by its width. The PC kept the quad's +0x90 and
+its renderer honours it (`FUN_0051a5d0`), so the module draws the icon there as the consoles do (hook before 0x51c36e; the quad is
+`FUN_00519fc0`, called by the PC's glyph quad `FUN_0051bfc0`). The PC measures icons only in a layout used by a few widgets
+(`FUN_00520070`). Also the PC adds its own bar (`UI_PC_HELP_BAR.fng`, six generic
 buttons for the mouse whose texts its code sets). Whether the PC also hides the console bars' labels is not read yet.
 
 With a console profile the module lets the PC's bar open and keeps its 39 objects hidden (hide each frame it is up; the show function,
