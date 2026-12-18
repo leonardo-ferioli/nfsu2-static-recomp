@@ -31,6 +31,10 @@
   {
    "name": "hook_console_hub_console_only_objects",
    "default": 0
+  },
+  {
+   "name": "hook_console_hub_token_draw",
+   "default": 0
   }
  ],
  "immediates": [],
@@ -205,6 +209,13 @@
    "end": null,
    "mode": "function",
    "pop": 4
+  },
+  {
+   "name": "console_hub_token_draw",
+   "begin": 5358446,
+   "end": null,
+   "mode": "before",
+   "pop": 0
   }
  ],
  "data": [
@@ -252,6 +263,16 @@
    "name": "fn_console_hub_console_only_objects",
    "address": 5359712,
    "byte": 5359712
+  },
+  {
+   "name": "fn_console_hub_token_icon",
+   "address": 5290768,
+   "byte": 5290768
+  },
+  {
+   "name": "fn_console_hub_add_quad",
+   "address": 5349312,
+   "byte": 5349312
   }
  ],
  "retargets": [],
