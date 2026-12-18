@@ -21,6 +21,10 @@
    "default": 8351952
   },
   {
+   "name": "console_hub_menu_bar_flag",
+   "default": 8610965
+  },
+  {
    "name": "console_hub_loading_screen",
    "default": 7931700
   },
