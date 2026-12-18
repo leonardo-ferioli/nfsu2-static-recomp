@@ -149,6 +149,11 @@ FUN_0050ca50, refuses them). Refusing the bar's push instead (`FUN_00555d00`, th
 about ten seconds in, in `FUN_00542990` (a screen's show/hide walk of its widget list) on a widget list that was never made: the PC's
 screens keep calling into the bar's screen, so the bar has to exist.
 
+The main menu's own bar (player name, cash, `$JOY_EVENT_FENG_HELP$` Help) is the group 0x2ddf58c of UI_Main. On all three the menu fades it
+in (script `FadeIn`) only after a wait from a timestamp its messages set (PC `FUN_004c5580`, 0x3e80 ticks; Xbox 0xdd285, 4.0), and then sets
+a byte (PC 0x836495, Xbox 0x3f9d10) after which every build of the menu fades it in at once (PC 0x4a925f). With a console profile the
+module keeps that byte set, so the bar is there from the start.
+
 The input records are 32 bytes: `+0x00` u8[8] contexts (0xFF = any, 0 ends the list), `+0x08` JOY_EVENT id, `+0x0C` handler, `+0x10`
 physical input, `+0x14` flags, `+0x18` the icon, `+0x1C`. The lookup takes the first record of the event whose contexts hold 0xFF or the
 context in force. Xbox: 213 records from 0x3a5f90, the count stored right after them (0x3a7a30). PlayStation 2: 335 from 0x51e8c0. PC: 83
