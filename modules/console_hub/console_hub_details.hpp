@@ -53,7 +53,7 @@ uint32_t help_glyph_now(const char* event, int language);
 // FUN_000dc8b0, FUN_000c2490; DETAILS.md)
 constexpr const char* kLoadingControllerScreen = "Loading_Controller.fng";
 // The hub's own copy of it, tagged with its console, in the hub's own bundle (tools/console_frontend_port.py, loading_bundle), which the
-// module loads right after GLOBALA (mods_console_hub.hpp, extra_bundle): so the screen and its textures (also tagged, "U2_Menu_Box_xbox"
+// module loads once GLOBALB is in (mods_console_hub.hpp, extra_bundle): so the screen and its textures (also tagged, "U2_Menu_Box_xbox"
 // ...) are there from the boot's load on, and the game's bundles keep theirs; the untagged one in GLOBALB is not used.
 constexpr const char* kLoadingControllerScreenXbox = "Loading_Controller_xbox.fng";
 constexpr const char* kLoadingControllerScreenPs2 = "Loading_Controller_ps2.fng";

@@ -45,7 +45,7 @@
    "default": 0
   },
   {
-   "name": "hook_console_hub_load_globala",
+   "name": "hook_console_hub_load_globalb",
    "default": 0
   },
   {
@@ -283,8 +283,8 @@
    "pop": 0
   },
   {
-   "name": "console_hub_load_globala",
-   "begin": 5765888,
+   "name": "console_hub_load_globalb",
+   "begin": 5765952,
    "end": null,
    "mode": "function",
    "pop": 0
@@ -337,9 +337,9 @@
    "byte": 5359712
   },
   {
-   "name": "fn_console_hub_load_globala",
-   "address": 5765888,
-   "byte": 5765888
+   "name": "fn_console_hub_load_globalb",
+   "address": 5765952,
+   "byte": 5765952
   },
   {
    "name": "fn_console_hub_resource_file",

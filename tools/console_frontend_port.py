@@ -151,7 +151,21 @@ PADS_PATH = "Global\\ConsolePads.tpk"           # the hub's own resident pack: t
 PAD_DRAWING_PREFIXES = ("LOADING_CONTROLLER", "01_WHEEL", "02_WHEEL", "03_WHEEL", "04_WHEEL", "05_WHEEL", "06_GTFORCE_WHEEL")
 
 
-def pad_drawings_pack(console_dyntex: bytes, platform: str, shell: bytes, base_mod: int, extra: list | None = None) -> bytes:
+# The pad drawings the controller loading screen shows (modules/console_hub/console_hub_details.cpp, loading_pad_texture): the
+# PlayStation 2's, and the Xbox's by language (English/German/Spanish, French, Italian, Swedish), each with its d-pad-steering alternate.
+# Only these go in the hub's own bundle: the game's memory for the bundles is tight (GLOBALB plus the bundle must stay within what GLOBALB
+# alone took before, ~9.5 MB, or GLOBALB's buffer is not had and the game crashes unpacking it).
+LOADING_PAD_DRAWINGS = {
+    0x42226734, 0xF00C0AE5,   # PlayStation 2
+    0x86736C80, 0x7BF0A2B1,   # Xbox
+    0x87E50855, 0xC2EBFCE6,   # Xbox, French
+    0x6FD5B8A1, 0xC2C1DFB2,   # Xbox, Italian
+    0x78DF9356, 0x417DFCC7,   # Xbox, Swedish
+}
+
+
+def pad_drawings_pack(console_dyntex: bytes, platform: str, shell: bytes, base_mod: int, extra: list | None = None,
+                      only: set[int] | None = None) -> bytes:
     """A pack in the PC's format with the pad drawings of a console's DYNTEX (the loading screen's and the Controls screen's: each
     console's pad, by language and with the alternate guide lines, and the wheels), to be resident in GLOBALB. The game streams DYNTEX
     only for what its own code asks; the PC asks for none of these, so the hub keeps them in a pack of its own, named and hashed
@@ -161,7 +175,7 @@ def pad_drawings_pack(console_dyntex: bytes, platform: str, shell: bytes, base_m
     start, end = find_packs(console_dyntex)[0]
     names = {t.hash: t.tpk_name.upper() for t in read_pack(console_dyntex, start, end, platform)[1]}
     wanted = [raw for raw in raw_textures(console_dyntex, start, end)
-              if names.get(raw.key, "").startswith(PAD_DRAWING_PREFIXES)]
+              if names.get(raw.key, "").startswith(PAD_DRAWING_PREFIXES) and (only is None or raw.key in only)]
     if not wanted:
         raise PortError("el DYNTEX de consola no tiene dibujos de mando")
     renamed = bytearray(shell)
@@ -486,7 +500,8 @@ def main(argv: list[str] | None = None) -> int:
                 dyntex = handle.read()
             try:
                 bundle, copied = loading_bundle(hub_globalb, platform,
-                                                lambda shell, base_mod, extra: pad_drawings_pack(dyntex, platform, shell, base_mod, extra))
+                                                lambda shell, base_mod, extra: pad_drawings_pack(dyntex, platform, shell, base_mod, extra,
+                                                                                                 LOADING_PAD_DRAWINGS))
             except PortError as exc:
                 print(f"  {HUB_BUNDLE_FOLDER}: no se puede construir: {exc}", file=sys.stderr)
                 return 2

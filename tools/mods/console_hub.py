@@ -92,6 +92,9 @@ GLYPH_QUAD = "83 EC 1C 8B 54 24 20 0F B7 42 04 56 8B 71 08"
 # file's load (FUN_0057bd70, thiscall, 2 arguments); then while [pending] CALL serve (FUN_0057ef60). The hub's own bundle loads after it,
 # the same way (mods_console_hub.cpp, load_globala).
 LOAD_GLOBALA = "6A 00 6A 00 6A 00 6A 01 68 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 14 6A 00 6A 00 8B C8 E8 ?? ?? ?? ?? A1 ?? ?? ?? ?? 85 C0 74 15"
+# FUN_0057fb40: the load of GLOBAL\GLOBALB.LZC, right after GLOBALA's (PUSH 0,0,9,1, name; CALL open-as-resource-file; ...), not waited
+# for. The hub's own bundle loads after it, once it is in: loaded between the two, the game crashed unpacking GLOBALB.
+LOAD_GLOBALB = "56 57 6A 00 6A 00 6A 09 6A 01 68 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 14 8B F0 6A 00 6A 00 8B CE E8"
 CONSOLE_ONLY_HIDER = "8B 54 24 04 F6 42 1C 40 74 22 52 E8"
 
 
@@ -185,7 +188,10 @@ def build():
     globala = P.get(LOAD_GLOBALA, count=1)
     if rdata_string(pushed(globala + 8)) != b"GLOBAL\\GLOBALA.BUN\0":
         raise ValueError(f"{globala:#x} does not load GLOBAL\\GLOBALA.BUN")
-    s.function_hook("console_hub_load_globala", globala, 0)
+    globalb = P.get(LOAD_GLOBALB, count=1)
+    if rdata_string(pushed(globalb + 10)) != b"GLOBAL\\GLOBALB.LZC\0":
+        raise ValueError(f"{globalb:#x} does not load GLOBAL\\GLOBALB.LZC")
+    s.function_hook("console_hub_load_globalb", globalb, 0)
     s.named_address("fn_console_hub_resource_file", call_target(globala + 13))
     s.named_address("fn_console_hub_resource_load", call_target(globala + 27))
     s.named_address("fn_console_hub_resource_service", call_target(globala + 48))
