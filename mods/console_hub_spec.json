@@ -25,7 +25,7 @@
    "default": 7931700
   },
   {
-   "name": "hook_console_hub_push_package",
+   "name": "hook_console_hub_show_object",
    "default": 0
   }
  ],
@@ -189,11 +189,11 @@
    "pop": 0
   },
   {
-   "name": "console_hub_push_package",
-   "begin": 5594368,
+   "name": "console_hub_show_object",
+   "begin": 5294672,
    "end": null,
    "mode": "function",
-   "pop": 20
+   "pop": 0
   }
  ],
  "data": [
@@ -233,9 +233,9 @@
    "byte": 5294480
   },
   {
-   "name": "fn_console_hub_push_package",
-   "address": 5594368,
-   "byte": 5594368
+   "name": "fn_console_hub_show_object",
+   "address": 5294672,
+   "byte": 5294672
   }
  ],
  "retargets": [],
