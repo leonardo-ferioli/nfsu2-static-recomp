@@ -52,6 +52,14 @@ uint32_t help_glyph_now(const char* event, int language);
 // ---- the loading screen with the pad (Loading_Controller.fng), as the consoles fill it (Xbox FUN_000f0490 -> FUN_000c2570,
 // FUN_000dc8b0, FUN_000c2490; DETAILS.md)
 constexpr const char* kLoadingControllerScreen = "Loading_Controller.fng";
+// The hub's own copy of it, tagged with its console, in the hub's GLOBALA.BUN (tools/console_frontend_port.py, GLOBALA_LOADING): GLOBALA is
+// loaded first and stays, so the screen and its textures (also tagged, "U2_Menu_Box_xbox" ...) are there from the boot's load on; the
+// untagged one in GLOBALB is not used.
+constexpr const char* kLoadingControllerScreenXbox = "Loading_Controller_xbox.fng";
+constexpr const char* kLoadingControllerScreenPs2 = "Loading_Controller_ps2.fng";
+constexpr const char* loading_controller_screen(ConsolePlatform console) {
+    return console == ConsolePlatform::ps2 ? kLoadingControllerScreenPs2 : kLoadingControllerScreenXbox;
+}
 constexpr uint32_t kLoadingPadObject = 0x922A39C4;   // the drawing
 constexpr uint32_t kLoadingTipObject = 0xBE813131;   // a tip the consoles hide on this screen
 constexpr uint32_t kNotUsed = 0xF8B4303B;            // "Not Used"

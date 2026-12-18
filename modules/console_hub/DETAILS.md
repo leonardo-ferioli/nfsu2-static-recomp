@@ -86,6 +86,11 @@ shows `PC_Loading.fng`, its keyboard legend, and names it by one string everywhe
 resources). How the hub does it (tools/mods/console_hub.py, mods_console_hub.cpp):
 
 - with a console profile, every one of those 18 instructions reads the name from a mod variable that points at "Loading_Controller.fng";
+- the screen is the hub's own tagged copy, `Loading_Controller_xbox.fng` / `Loading_Controller_ps2.fng`, in the hub's GLOBALA.BUN
+  (tools/console_frontend_port.py, `globala_with_loading_screen`): GLOBALA is the first bundle loaded and stays, so it shows from the
+  boot's load on (loading_boot.fng is in GLOBALA; GLOBALB, where Loading_Controller.fng is, comes later). Its textures are tagged copies
+  (`U2_Menu_Box_xbox.tga` ..., key = hash of the tagged name) in the hub's `Global\ConsolePads.tpk`, which moved to GLOBALA with the pad
+  drawings; the launcher names it (`loading_controller_screen`);
 - the PC's other two loading screens, the boot's `loading_boot.fng` (3 PUSHes) and the one over the world `HUD_World_Loading.fng`
   (4 PUSHes, FUN_006038f0 picks it or PC_Loading), name it too (two more mod variables): the user's consoles show the controller
   screen for every load;
