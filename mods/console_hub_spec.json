@@ -43,6 +43,14 @@
   {
    "name": "hook_console_hub_token_draw",
    "default": 0
+  },
+  {
+   "name": "hook_console_hub_load_globala",
+   "default": 0
+  },
+  {
+   "name": "console_hub_loads_pending",
+   "default": 8802132
   }
  ],
  "immediates": [],
@@ -273,6 +281,13 @@
    "end": null,
    "mode": "before",
    "pop": 0
+  },
+  {
+   "name": "console_hub_load_globala",
+   "begin": 5765888,
+   "end": null,
+   "mode": "function",
+   "pop": 0
   }
  ],
  "data": [
@@ -320,6 +335,26 @@
    "name": "fn_console_hub_console_only_objects",
    "address": 5359712,
    "byte": 5359712
+  },
+  {
+   "name": "fn_console_hub_load_globala",
+   "address": 5765888,
+   "byte": 5765888
+  },
+  {
+   "name": "fn_console_hub_resource_file",
+   "address": 5754608,
+   "byte": 5754608
+  },
+  {
+   "name": "fn_console_hub_resource_load",
+   "address": 5750128,
+   "byte": 5750128
+  },
+  {
+   "name": "fn_console_hub_resource_service",
+   "address": 5762912,
+   "byte": 5762912
   },
   {
    "name": "fn_console_hub_token_icon",

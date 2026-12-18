@@ -30,6 +30,10 @@ struct ConsoleHubAnswers {
     // and what to put in it, asked each time it comes up with the game's language id. Both or neither.
     const char* loading_screen = nullptr;
     bool (*fill_loading_screen)(int language, LoadingScreenFill& out) = nullptr;
+    // The hub's own bundle (a path as the game names files, "CONSOLEHUB\\Loading_xbox.bun"), loaded the way the game loads GLOBALA.BUN and
+    // right after it, so what it holds (the tagged controller loading screen, its textures, the pad drawings) is there from the boot's load
+    // on and stays. Null for none.
+    const char* extra_bundle = nullptr;
     // Keep the PC's own help bar (UI_PC_Help_Bar.fng, mouse buttons) closed, so the console's bar the screens carry shows.
     bool hide_pc_help_bar = false;
 };

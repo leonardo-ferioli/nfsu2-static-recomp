@@ -654,6 +654,14 @@ int run(int argc, char** argv) {
             if (config.console_hub.profile != ch::ConsolePlatform::pc) {
                 answers.hide_pc_help_bar = true;
                 answers.loading_screen = ch::loading_controller_screen(config.console_hub.profile);
+                // The hub's own bundle with that screen, loaded after GLOBALA, when the hub folder has it.
+                if (!console_front_end.folder.empty()
+                    && fs::exists(console_front_end.folder / ch::kHubBundleFolder / ch::hub_bundle_file(config.console_hub.profile))) {
+                    answers.extra_bundle = ch::hub_bundle_path(config.console_hub.profile);
+                } else {
+                    say(std::string("console hub: no ") + ch::kHubBundleFolder + "\\" + ch::hub_bundle_file(config.console_hub.profile)
+                        + " in the hub folder: the controller loading screen will not show");
+                }
                 answers.fill_loading_screen = [](int language, nfsu2raw::LoadingScreenFill& out) {
                     // Away from the free roam the consoles mark four callouts "Not Used"; which mode the PC is in is not read yet, so the
                     // callouts keep their free-roam meaning.
