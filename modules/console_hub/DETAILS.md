@@ -88,7 +88,7 @@ resources). How the hub does it (tools/mods/console_hub.py, mods_console_hub.cpp
 - with a console profile, every one of those 18 instructions reads the name from a mod variable that points at "Loading_Controller.fng";
 - the screen is the hub's own tagged copy, `Loading_Controller_xbox.fng` / `Loading_Controller_ps2.fng`, in the hub's own bundle
   `CONSOLEHUB\Loading_xbox.bun` / `Loading_ps2.bun` (tools/console_frontend_port.py, `loading_bundle`), loaded as a module's assets:
-  the module hooks the game's load of GLOBALA.BUN (FUN_0057fb00) and loads its bundle right after, the same way (open as a resource file
+  the module hooks the game's load of GLOBALB.LZC (FUN_0057fb40), waits for it, and loads its bundle the way GLOBALA.BUN is loaded (FUN_0057fb00; loaded between GLOBALA and GLOBALB, the game crashed unpacking GLOBALB) (open as a resource file
   FUN_0057cef0, load FUN_0057bd70, serve FUN_0057ef60 while [0x864f54]). So it is there from the boot's load on (loading_boot.fng is in
   GLOBALA; GLOBALB, where Loading_Controller.fng is, comes later) and the game's bundles keep theirs. Its textures are tagged copies
   (`U2_Menu_Box_xbox.tga` ..., key = hash of the tagged name) in the bundle's `Global\ConsolePads.tpk`, with the pad drawings; the
