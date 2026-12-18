@@ -25,6 +25,14 @@
    "default": 7931700
   },
   {
+   "name": "console_hub_loading_boot",
+   "default": 7970752
+  },
+  {
+   "name": "console_hub_loading_world",
+   "default": 8021044
+  },
+  {
    "name": "hook_console_hub_show_object",
    "default": 0
   },
@@ -164,6 +172,55 @@
    "value": 7931700,
    "var": "console_hub_loading_screen",
    "note": "the loading screen's name"
+  },
+  {
+   "insn": 5766928,
+   "byte": 5766929,
+   "value": 7970752,
+   "var": "console_hub_loading_boot",
+   "note": "loading_boot.fng's name, which the module sets to the console's screen"
+  },
+  {
+   "insn": 6306263,
+   "byte": 6306264,
+   "value": 7970752,
+   "var": "console_hub_loading_boot",
+   "note": "loading_boot.fng's name, which the module sets to the console's screen"
+  },
+  {
+   "insn": 6306280,
+   "byte": 6306281,
+   "value": 7970752,
+   "var": "console_hub_loading_boot",
+   "note": "loading_boot.fng's name, which the module sets to the console's screen"
+  },
+  {
+   "insn": 6306064,
+   "byte": 6306065,
+   "value": 8021044,
+   "var": "console_hub_loading_world",
+   "note": "HUD_World_Loading.fng's name, which the module sets to the console's screen"
+  },
+  {
+   "insn": 6306161,
+   "byte": 6306162,
+   "value": 8021044,
+   "var": "console_hub_loading_world",
+   "note": "HUD_World_Loading.fng's name, which the module sets to the console's screen"
+  },
+  {
+   "insn": 6306293,
+   "byte": 6306294,
+   "value": 8021044,
+   "var": "console_hub_loading_world",
+   "note": "HUD_World_Loading.fng's name, which the module sets to the console's screen"
+  },
+  {
+   "insn": 6306310,
+   "byte": 6306311,
+   "value": 8021044,
+   "var": "console_hub_loading_world",
+   "note": "HUD_World_Loading.fng's name, which the module sets to the console's screen"
   }
  ],
  "nops": [],

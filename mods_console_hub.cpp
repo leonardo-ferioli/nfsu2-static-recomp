@@ -189,6 +189,8 @@ std::string install_console_hub_details(const ConsoleHubAnswers& answers) {
         static const std::string name = answers.loading_screen;   // the 32-bit host hands the guest this very string: keep it alive
         g_loading_name = guest_text(name);
         set_var("console_hub_loading_screen", g_loading_name);    // every use of PC_Loading.fng's name now names the console's screen
+        set_var("console_hub_loading_boot", g_loading_name);      // and of the PC's other two: the consoles show it for every load
+        set_var("console_hub_loading_world", g_loading_name);
         ensure_frame_events();
         events().process.push_back(loading_screen_frame);
         done += std::string(done.empty() ? "" : "; ") + "loading screens are " + name + ", filled for the pad in hand";
