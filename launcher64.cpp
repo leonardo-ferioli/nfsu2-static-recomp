@@ -653,7 +653,7 @@ int run(int argc, char** argv) {
             nfsu2raw::ConsoleHubAnswers answers{ch::engage_dpad_now, ch::help_glyph_now};
             if (config.console_hub.profile != ch::ConsolePlatform::pc) {
                 answers.hide_pc_help_bar = true;
-                answers.loading_screen = ch::kLoadingControllerScreen;
+                answers.loading_screen = ch::loading_controller_screen(config.console_hub.profile);
                 answers.fill_loading_screen = [](int language, nfsu2raw::LoadingScreenFill& out) {
                     // Away from the free roam the consoles mark four callouts "Not Used"; which mode the PC is in is not read yet, so the
                     // callouts keep their free-roam meaning.
