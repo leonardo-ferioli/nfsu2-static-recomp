@@ -76,7 +76,9 @@ SHOW = "8B 44 24 04 85 C0 74 49 8B 0D ?? ?? ?? ?? 85 C9 75 06 F6 40 1C 01 74 0F 
 # FUN_004a8480: find object (by package name), show it, find its text object, set the text's language key; on the object 0x3c44a2c.
 OBJECT_AND_TEXT = "8B 46 04 68 2C 4A C4 03 50 E8 ?? ?? ?? ?? 50 E8 ?? ?? ?? ?? 8B 4F 08 8B 46 04 83 C4 0C 51 68 2C 4A C4 03 50 E8 ?? ?? ?? ?? 83 C4 08 50 E8"
 PC_LOADING = b"PC_Loading.fng\0"
-MENU_BAR_SHOWN = "C6 05 ?? ?? ?? ?? 01 8B 4E 04 68 8C F5 DD 02"
+# FUN_0051c860: the visitor a package's load runs over its objects (vtable 0x79ab8c, from 0x54e55d): hides every object flagged 0x40, the
+# objects only the consoles show (the bars of their screens: the main menu's player name, cash and Help, ...). ret 4.
+CONSOLE_ONLY_HIDER = "8B 54 24 04 F6 42 1C 40 74 22 52 E8"
 
 
 def rdata_string(address):
@@ -119,9 +121,6 @@ def build():
         s.hook(f"console_hub_engage_icon_{number}", site, mode="before")
     s.hook("console_hub_help_glyph", P.get(TOKEN_ICON, count=1) + 14, mode="before")
     s.var("console_hub_language_global", language_global())
-    # FUN_004c5580 (the main menu's messages): `MOV byte [flag], 1` right before it fades in the player/help group 0x2ddf58c, once the
-    # menu has waited; with the flag set, the menu fades the group in as soon as it is built (0x4a925f).
-    s.var("console_hub_menu_bar_flag", int.from_bytes(P.text()[P.get(MENU_BAR_SHOWN, count=1) + 2 - P.TEXT_BASE:][:4], "little"))
 
     # The loading screen: its name, and the front end's helpers.
     def pushed(site):
@@ -147,6 +146,7 @@ def build():
     s.named_address("fn_console_hub_set_text_key", call_target(labels + 45))
     s.named_address("fn_console_hub_set_texture", call_target(STATE3_TARGETS[0] + 11))
     s.function_hook("console_hub_show_object", P.get(SHOW, count=1), 0)
+    s.function_hook("console_hub_console_only_objects", P.get(CONSOLE_ONLY_HIDER, count=1), 4)
     return s
 
 
