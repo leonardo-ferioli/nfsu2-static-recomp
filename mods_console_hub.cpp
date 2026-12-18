@@ -1,7 +1,10 @@
 #include "mods_console_hub.hpp"
 #include "mods_internal.hpp"
 
+#include <cstdio>
 #include <iterator>
+#include <set>
+#include <string>
 
 namespace nfsu2raw {
 namespace {
@@ -41,6 +44,11 @@ void help_glyph(Cpu& c) {
     event[length] = 0;
     const uint32_t icon = g_answers.help_glyph(event, game_language());
     if (icon) set_reg(c, EAX, icon);
+    // Each event's first answer goes to the log (console.log), to see in a run which tokens the PC asks for and what they get.
+    static std::set<std::string> logged;
+    if (logged.size() < 64 && logged.insert(event).second) {
+        std::fprintf(stderr, "console hub: token $%s$ (language %d): icon %#x\n", event, game_language(), unsigned(icon));
+    }
 }
 
 // Each frame: when the console's loading screen has just come up, fill it as the console code does. The PC build pushes, checks and pops
