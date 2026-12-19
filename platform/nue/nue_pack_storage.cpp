@@ -80,7 +80,8 @@ bool ends_with_folded(const std::string& name, const char* suffix) {
     return name.size() > n && path::fold(std::string_view(name).substr(name.size() - n)) == suffix;
 }
 
-struct ZipEntry { std::string name; uint16_t method = 0; uint32_t csize = 0, usize = 0, local = 0; };
+struct ZipEntry { std::string name; uint16_t method = 0; uint64_t csize = 0, usize = 0, local = 0; };
+uint64_t le64(const uint8_t* p) { return uint64_t(le32(p)) | (uint64_t(le32(p + 4)) << 32); }
 
 // The central directory of a zip file (no zip64).
 bool read_zip_directory(const std::string& path, std::vector<ZipEntry>& out, std::string& why) {
@@ -112,6 +113,28 @@ bool read_zip_directory(const std::string& path, std::vector<ZipEntry>& out, std
         e.usize = le32(&cd[pos + 24]);
         e.local = le32(&cd[pos + 42]);
         e.name.assign(reinterpret_cast<const char*>(&cd[pos + 46]), name_len);
+        // A field that does not fit 32 bits is 0xFFFFFFFF and its value is in the entry's zip64 extra field (id 1: the sizes, then the offset, each only when it was 0xFFFFFFFF).
+        // zip tools write it for an entry that starts past 2 GiB even when the file is under 4 GB.
+        if (e.csize == 0xFFFFFFFFu || e.usize == 0xFFFFFFFFu || e.local == 0xFFFFFFFFu) {
+            const uint8_t* x = &cd[pos + 46 + name_len];
+            size_t left = extra_len;
+            bool found = false;
+            while (left >= 4 && !found) {
+                const uint16_t id = le16(x), len = le16(x + 2);
+                if (4u + len > left) break;
+                if (id == 1) {
+                    size_t at = 4;
+                    auto take = [&](uint64_t& field) { if (field == 0xFFFFFFFFu && at + 8 <= 4u + len) { field = le64(x + at); at += 8; } };
+                    take(e.usize);
+                    take(e.csize);
+                    take(e.local);
+                    found = true;
+                }
+                x += 4 + len;
+                left -= 4 + len;
+            }
+            if (!found || e.csize == 0xFFFFFFFFu || e.usize == 0xFFFFFFFFu || e.local == 0xFFFFFFFFu) { why = "'" + path + "': the zip64 field of '" + e.name + "' is missing or damaged"; return false; }
+        }
         out.push_back(std::move(e));
         pos += 46 + size_t(name_len) + extra_len + comment_len;
     }
@@ -191,7 +214,7 @@ public:
             any_root = any_root || listed;
         }
         if (!any_root) return fail(first_problem.empty() ? "no readable package root" : first_problem);
-        for (const auto& kv : packages_) (kv.second->raw ? stats_.archived_files : stats_.packages)++;
+        for (const auto& kv : packages_) for (const Entry* e = kv.second.get(); e; e = e->fallback.get()) (e->raw ? stats_.archived_files : stats_.packages)++;   // fallbacks count too
         return true;
     }
 
@@ -208,7 +231,7 @@ public:
             if (e.method != 0 || e.csize != e.usize) { if (why.empty()) why = "'" + path + "': '" + e.name + "' is compressed; the archive must store its entries (tools/make_obb.py)"; continue; }
             uint8_t local_header[30];
             size_t got = 0;
-            if (nue_file_read_at(file, e.local, local_header, sizeof local_header, &got) < 0 || got != sizeof local_header || le32(local_header) != 0x04034b50u) { why = "'" + path + "': damaged entry '" + e.name + "'"; continue; }
+            if (nue_file_read_at(file, e.local, local_header, sizeof local_header, &got) < 0 || got != sizeof local_header || le32(local_header) != 0x04034b50u) { why = "'" + path + "': damaged entry '" + e.name + "'"; return false; }   // a file silently missing from the game is worse than no game
             const bool is_package = ends_with_folded(e.name, kSuffix);
             auto entry = std::make_shared<Entry>();
             entry->vfs_path = path;
@@ -234,10 +257,16 @@ public:
             return;
         }
         Entry& have = *it->second;
-        if (!have.raw && entry->raw && !have.fallback) have.fallback = std::move(entry);
-        else if (have.raw && !entry->raw && have.root == entry->root) {   // the archive holds both forms of one file: the package is preferred, the raw file backs it up
-            entry->fallback = it->second;
-            it->second = std::move(entry);
+        const bool same_root = have.root == entry->root;
+        // One root holding both forms of a file (the game's own bytes, and a package made from them): with prefer_stored the stored bytes are served (a mapping: no rebuild, no
+        // decompression, no CRC, no recompression of a .LZC) and the package backs them up; without it the package is served (rebuilt) and the stored file backs it up.
+        // From different roots the higher one wins and a raw file of a lower root only backs a package up.
+        if (!have.raw && entry->raw) {
+            if (same_root && options_.prefer_stored) { entry->fallback = it->second; it->second = std::move(entry); }
+            else if (!have.fallback) have.fallback = std::move(entry);
+        } else if (have.raw && !entry->raw && same_root) {
+            if (options_.prefer_stored) { if (!have.fallback) have.fallback = std::move(entry); }
+            else { entry->fallback = it->second; it->second = std::move(entry); }
         }
     }
 
@@ -423,7 +452,10 @@ private:
     uint64_t cached_size(const std::string& display) {
         std::lock_guard lock(cache_mutex_);
         const auto it = packages_.find(path::fold(display));
-        return it != packages_.end() && it->second->blob ? it->second->blob->size : 0;
+        if (it == packages_.end()) return 0;
+        const uint64_t known = it->second->known_size.load();
+        if (known != ~0ull) return known;
+        return it->second->blob ? it->second->blob->size : 0;
     }
     std::shared_ptr<PackFile> pack_file(FileHandle h) {
         std::lock_guard lock(handles_mutex_);

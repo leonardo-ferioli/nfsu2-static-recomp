@@ -449,6 +449,8 @@ void test_packages(const fs::path& work) {
 
 // ---- 3. the load order of the app: mods > packs/patch > packs/main > the user's copy
 
+bool g_prefer_stored = false;   // PackOptions::prefer_stored of the stacks below (the older cases test the package-first behaviour)
+
 std::unique_ptr<Storage> app_stack(const fs::path& documents, const std::vector<fs::path>& pack_roots, const fs::path& mods, nue_backend::PackStorage** packs_out = nullptr) {
     auto inner = nue_backend::make_nue_storage();
     MountDesc m;
@@ -458,6 +460,7 @@ std::unique_ptr<Storage> app_stack(const fs::path& documents, const std::vector<
     nue_backend::PackOptions o;
     for (const auto& r : pack_roots) o.package_roots.push_back(r.string());
     o.policy = PackPolicy::pack_first;
+    o.prefer_stored = g_prefer_stored;
     std::string error;
     auto packs = nue_backend::make_pack_storage(std::move(inner), o, &error);
     if (!packs) { std::fprintf(stderr, "make_pack_storage: %s\n", error.c_str()); return nullptr; }
@@ -640,7 +643,7 @@ uint32_t crc32_of(const std::vector<uint8_t>& data) {
 void put16(std::vector<uint8_t>& v, uint32_t x) { v.push_back(uint8_t(x)); v.push_back(uint8_t(x >> 8)); }
 void put32le(std::vector<uint8_t>& v, uint32_t x) { for (int i = 0; i < 4; ++i) v.push_back(uint8_t(x >> (8 * i))); }
 // A zip file whose entries are stored; `compressed_name` (optional) gets an entry that claims deflate (method 8), which the reader must refuse.
-std::vector<uint8_t> make_zip(const std::vector<std::pair<std::string, std::vector<uint8_t>>>& entries, const std::string& compressed_name = {}) {
+std::vector<uint8_t> make_zip(const std::vector<std::pair<std::string, std::vector<uint8_t>>>& entries, const std::string& compressed_name = {}, bool zip64_offsets = false) {
     std::vector<uint8_t> out, central;
     uint32_t count = 0;
     auto add = [&](const std::string& name, const std::vector<uint8_t>& data, uint16_t method) {
@@ -651,9 +654,10 @@ std::vector<uint8_t> make_zip(const std::vector<std::pair<std::string, std::vect
         for (int i = 0; i < 5; ++i) out.push_back(0xEE);
         out.insert(out.end(), data.begin(), data.end());
         put32le(central, 0x02014b50u); put16(central, 20); put16(central, 20); put16(central, 0); put16(central, method); put16(central, 0); put16(central, 0x21);
-        put32le(central, crc); put32le(central, uint32_t(data.size())); put32le(central, uint32_t(data.size())); put16(central, uint32_t(name.size())); put16(central, 0); put16(central, 0);
-        put16(central, 0); put16(central, 0); put32le(central, 0); put32le(central, offset);
+        put32le(central, crc); put32le(central, uint32_t(data.size())); put32le(central, uint32_t(data.size())); put16(central, uint32_t(name.size())); put16(central, zip64_offsets ? 12 : 0); put16(central, 0);
+        put16(central, 0); put16(central, 0); put32le(central, 0); put32le(central, zip64_offsets ? 0xFFFFFFFFu : offset);   // zip64_offsets: how zip tools write an entry that starts past 2 GiB
         central.insert(central.end(), name.begin(), name.end());
+        if (zip64_offsets) { put16(central, 1); put16(central, 8); put32le(central, offset); put32le(central, 0); }
         ++count;
     };
     for (const auto& [name, data] : entries) add(name, data, 0);
@@ -677,6 +681,13 @@ void test_expansion_files(const fs::path& work) {
     write_file(obb_dir / "patch.2.org.nue.test.obb", make_zip({{"global/globala.bun.nuepack", pack_patch_a}}));
     write_file(obb_dir / "notazip.obb", noise(500, 4));
 
+    // entries whose central-directory offset lives in the zip64 extra field (what Python's zipfile writes past 2 GiB)
+    write_file(obb_dir / "main.7.org.nue.test.obb", make_zip({{"GLOBAL/GLOBALA.BUN.nuepack", pack_main_a}, {"SOUND/z64.mus", noise(5000, 11)}}, {}, true));
+    {
+        auto z = app_stack(documents, {obb_dir / "main.7.org.nue.test.obb"}, {});
+        check(z != nullptr && slurp(*z, "data:SOUND/z64.mus") == noise(5000, 11) && slurp(*z, "data:GLOBAL/GLOBALA.BUN") == main_a, "zip64 extra fields (offsets past 2 GiB) are read");
+    }
+    fs::remove(obb_dir / "main.7.org.nue.test.obb");
     // the order of the files in a folder, and the Android location from NUE's user root
     namespace fo = nfsu2::platform::folders;
     write_file(obb_dir / "main.10.org.nue.test.obb", make_zip({}));
@@ -739,7 +750,7 @@ void test_whole_game_archive(const fs::path& work) {
     auto s = app_stack(empty_game, {obb_dir / "patch.2.org.nue.test.obb", obb_dir / "main.1.org.nue.test.obb"}, {}, &packs);
     check(s != nullptr && packs != nullptr, "a stack over an archive that holds the whole game opens, with no game folder behind it");
     if (!s) return;
-    check(packs->stats().packages == 2 && packs->stats().archived_files == 5, "two packages and five stored files (the patch's music wins over main's; the damaged package's raw file is its fallback; the zip's readme.txt)");
+    check(packs->stats().packages == 2 && packs->stats().archived_files == 6, "two packages and six stored files (the patch's music wins over main's; the damaged package's raw file is its fallback; the zip's readme.txt)");
     check(slurp(*s, "data:GLOBAL/GLOBALA.BUN") == bun, "a package of the archive rebuilds the game's file");
     check(slurp(*s, "data:SOUND/music.mus") == patched_music, "a stored file: the patch's one wins");
     check(slurp(*s, "data:movies/INTRO.VP6") == movie && slurp(*s, "data:Support/ereg.bin") == noise(33, 3), "stored files, any case");
@@ -781,6 +792,39 @@ void test_whole_game_archive(const fs::path& work) {
     (void)fo::Layout::app;
     nue_assets_context_destroy(ctx);
 }
+
+// ---- 7. an archive with the originals AND their packages: the originals are served, nothing is rebuilt
+
+void test_stored_originals_preferred(const fs::path& work) {
+    nue_assets_context ctx = nullptr;
+    nue_assets_context_create(nullptr, &ctx);
+    const fs::path empty_game = work / "so_game", obb_dir = work / "so_obb";
+    fs::create_directories(empty_game);
+    const auto bun = make_bun(500), lzc_content = make_bun(501), lzc_file = jdlz(ctx, lzc_content);
+    const auto pack_bun = make_package(ctx, "A.BUN", bun), pack_lzc = make_package(ctx, "B.lzc", lzc_file);
+    write_file(obb_dir / "main.1.org.nue.test.obb", make_zip({{"GLOBAL/A.BUN", bun}, {"GLOBAL/A.BUN.nuepack", pack_bun}, {"GLOBAL/B.lzc", lzc_file}, {"GLOBAL/B.lzc.nuepack", pack_lzc},
+                                                              {"GLOBAL/C.BUN.nuepack", noise(800, 6)}, {"GLOBAL/C.BUN", bun}}));
+    g_prefer_stored = true;
+    nue_backend::PackStorage* packs = nullptr;
+    auto s = app_stack(empty_game, {obb_dir / "main.1.org.nue.test.obb"}, {}, &packs);
+    g_prefer_stored = false;
+    check(s != nullptr && packs != nullptr, "an archive with originals and packages opens");
+    if (!s) return;
+    Status st;
+    check(slurp(*s, "data:GLOBAL/A.BUN", &st) == bun && st == Status::ok, "the stored original is served");
+    check(slurp(*s, "data:GLOBAL/B.lzc") == lzc_file, "a .LZC comes out as the original stream, not recompressed");
+    check(slurp(*s, "data:GLOBAL/C.BUN") == bun, "and a damaged package is never looked at");
+    check(packs->stats().rebuilds == 0 && packs->stats().failures == 0 && packs->stats().cached_bytes == 0, "nothing was rebuilt, decompressed or cached");
+    StatInfo info;
+    check(s->stat("data:GLOBAL/B.lzc", info) == Status::ok && info.size == lzc_file.size(), "stat is the original's size");
+    const auto listing = names(*s, "data:GLOBAL");
+    check(std::count(listing.begin(), listing.end(), "B.lzc:" + std::to_string(lzc_file.size())) == 1, "the listing too");
+    // the other way (the option off): the package is served, rebuilt
+    nue_backend::PackStorage* packs2 = nullptr;
+    auto s2 = app_stack(empty_game, {obb_dir / "main.1.org.nue.test.obb"}, {}, &packs2);
+    check(s2 != nullptr && slurp(*s2, "data:GLOBAL/A.BUN") == bun && packs2->stats().rebuilds == 1, "prefer_stored off: the package is rebuilt");
+    nue_assets_context_destroy(ctx);
+}
 }  // namespace
 
 int main() {
@@ -800,6 +844,7 @@ int main() {
     test_conversion(work);
     test_expansion_files(work);
     test_whole_game_archive(work);
+    test_stored_originals_preferred(work);
     nue_shutdown();
     std::error_code ec;
     fs::remove_all(work, ec);

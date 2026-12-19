@@ -9,6 +9,10 @@ holding: every package of --packs (ASTC textures: the program rebuilds the game'
 is, named by its own path (SOUND/, MOVIES/, SDATA, the vinyls, the files with no package, the packages the program cannot rebuild yet: their original files). The program serves both from
 the archive by mapping them; nothing is extracted, nothing is needed in Documents.
 
+By default each game file that has a package is stored too, as it is: the program serves those bytes by mapping them (no rebuild: rebuilding a package on the game thread costs
+decompression, CRC checks and, for a .LZC, a recompression), and the package stays for the GPU's own textures. --no-originals drops the stored copies (smaller, but every open of a packaged file
+rebuilds it), --no-packages drops the packages (the whole game as it is: the PC copy's size).
+
 Left out (a developer's leftovers, the installer, the program, the saves): logs, .exe/.dll/.pdb, #JIMBO, Uninstall, UserFiles, Support (except ereg.bin), two diagnostic dumps.
 The game folder is only read. Checked at the end against assets/game_manifest.txt (SHA-256 and size of every resource file): each is a package of the OBB or a stored entry with the expected
 SHA-256, every stored entry equals its source file, and the six folders the launcher looks for (GLOBAL, FRONTEND, CARS, TRACKS, SOUND, LANGUAGES) are in the OBB. Game data: never commit the output."""
@@ -67,6 +71,8 @@ def main():
     parser.add_argument("--game", required=True, help="the game folder (the PC copy)")
     parser.add_argument("--packs", required=True, help="folder of .nuepack files made from it (tools/make_nuepack.py --platform mali)")
     parser.add_argument("--out", required=True)
+    parser.add_argument("--no-originals", action="store_true", help="do not store the game's own files next to their packages: the program then rebuilds each from its package when the game opens it (decompression, CRC and, for a .LZC, a new compression: a stall of up to a second or more on a phone when a race starts)")
+    parser.add_argument("--no-packages", action="store_true", help="store only the game's own files, no packages (the smallest and fastest to read, but without the ASTC textures)")
     parser.add_argument("--unrebuildable", help="text file: game files (relative paths) whose packages are left out of the OBB")
     args = parser.parse_args()
     game, packs, out = Path(args.game), Path(args.packs), Path(args.out)
@@ -78,27 +84,36 @@ def main():
         excluded = {l.strip().replace("\\", "/").lower() for l in Path(args.unrebuildable).read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")}
 
     obb_dir = out / "Android" / "obb" / args.package
-    if obb_dir.exists():
-        sys.exit(f"{obb_dir} exists: remove it first (this script never overwrites)")
-    obb_dir.mkdir(parents=True)
+    if (obb_dir / f"main.{args.version}.{args.package}.obb").exists():
+        sys.exit(f"{obb_dir / f'main.{args.version}.{args.package}.obb'} exists: remove it or give another --version (this script never overwrites)")
+    obb_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. what goes in: the packages that are not excluded, then every wanted file of the game that no package stands for
-    package_names = {p.relative_to(packs).as_posix()[:-len(".nuepack")].lower() for p in packs.rglob("*.nuepack") if p.is_file()} - excluded
+    all_packages = {p.relative_to(packs).as_posix()[:-len(".nuepack")].lower() for p in packs.rglob("*.nuepack") if p.is_file()}
+    package_names = set() if args.no_packages else all_packages - excluded
+    store_originals = not args.no_originals or args.no_packages
     loose = []
     for path in sorted(game.rglob("*")):
         if path.is_file():
             rel = path.relative_to(game).as_posix()
-            if wanted(rel) and rel.lower() not in package_names:
+            if wanted(rel) and (rel.lower() not in package_names or store_originals):
                 loose.append(rel)
     list_file = out / "loose_list.txt"
     list_file.write_text("\n".join(loose) + "\n", encoding="utf-8")
     command = [sys.executable, str(HERE / "make_obb.py"), "--package", args.package, "--version", str(args.version), "--packs", str(packs), "--out", str(obb_dir),
                "--loose-root", str(game), "--loose-list", str(list_file)]
-    if args.unrebuildable:
+    exclude_file = None
+    if args.no_packages:
+        exclude_file = out / "exclude_all.txt"
+        exclude_file.write_text("\n".join(sorted(all_packages)) + "\n", encoding="utf-8")
+        command += ["--exclude", str(exclude_file)]
+    elif args.unrebuildable:
         command += ["--exclude", args.unrebuildable]
     print(" ".join(command))
     code = subprocess.run(command).returncode
     list_file.unlink()
+    if exclude_file:
+        exclude_file.unlink()
     if code:
         sys.exit("make_obb.py failed")
     obb = obb_dir / f"main.{args.version}.{args.package}.obb"
@@ -113,9 +128,9 @@ def main():
         stored_packages = {n[:-len(".nuepack")].lower() for n in infos if n.endswith(".nuepack")}
         stored_raw = {n.lower(): n for n in infos if not n.endswith(".nuepack")}
         for key, (sha, size, rel) in sorted(manifest.items()):
-            if key in stored_packages:
-                continue
             name = stored_raw.get(key)
+            if name is None and key in stored_packages:
+                continue
             if name is None:
                 problems.append(f"{rel}: in neither form in the OBB")
                 continue

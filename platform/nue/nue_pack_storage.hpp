@@ -32,6 +32,7 @@ struct PackOptions {
     std::vector<std::string> package_roots;     // several, highest priority first (packs/patch, packs/main); a root that is missing is skipped while another is readable; replaces package_root when not empty
     std::string game_root = "data";             // the root of the inner storage the packages stand for
     PackPolicy policy = PackPolicy::loose_first;
+    bool prefer_stored = true;                  // an archive that holds both the game's own file and a package of it serves the file (mapped in place: no rebuild), the package only backs it up
     uint64_t cache_bytes = 256ull << 20;        // rebuilt files kept for the next open; one bigger than this is rebuilt on every open
 };
 
