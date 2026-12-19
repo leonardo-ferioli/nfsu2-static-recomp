@@ -13,6 +13,13 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#elif defined(__linux__)
+#include <fstream>
+#include <sched.h>
+#include <string>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #endif
 
 namespace nfsu2::platform::stdlib {
@@ -21,7 +28,41 @@ namespace {
 struct ThreadRecord {
     std::thread thread;
     std::atomic<int32_t> exit_code{0};
+    std::atomic<int32_t> tid{0};        // Linux/Android: the kernel's id of the thread, set by the thread when it starts
+    std::atomic<int32_t> priority{0};   // the priority asked for (ThreadPriority), applied by the thread itself if it had not started yet
 };
+
+#if defined(__linux__)
+// Linux / Android: a thread priority is the thread's nice value, and above normal it also asks for the fastest cores. On a phone the game's audio thread
+// (SetThreadPriority above normal, as on Windows) otherwise ran on the little cores and the main thread waited for it every frame in the game's sound
+// update (about 7% of the main thread). Without the right to lower its nice value (a desktop Linux user) the call simply fails.
+uint64_t fastest_cores_mask() {
+    static const uint64_t mask = [] {
+        long best = 0;
+        long freq[64] = {};
+        const long n = std::min<long>(64, sysconf(_SC_NPROCESSORS_CONF));
+        for (long i = 0; i < n; ++i) {
+            std::ifstream f("/sys/devices/system/cpu/cpu" + std::to_string(i) + "/cpufreq/cpuinfo_max_freq");
+            if (f >> freq[i]) best = std::max(best, freq[i]);
+        }
+        uint64_t m = 0, all = 0;
+        for (long i = 0; i < n; ++i) { all |= 1ull << i; if (best && freq[i] == best) m |= 1ull << i; }
+        return m == all ? 0 : m;   // every core alike (or unknown): no preference
+    }();
+    return mask;
+}
+void apply_linux_priority(int32_t tid, int32_t priority) {
+    static const int nice_of[] = {10, 5, 0, -4, -10};   // lowest .. highest
+    setpriority(PRIO_PROCESS, id_t(tid), nice_of[std::clamp(priority, -2, 2) + 2]);
+    if (const uint64_t m = fastest_cores_mask()) {   // above normal: the fastest cores; otherwise any core again
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        const long n = std::min<long>(64, sysconf(_SC_NPROCESSORS_CONF));
+        for (int i = 0; i < n; ++i) if (priority <= 0 || (m >> i & 1)) CPU_SET(i, &set);
+        sched_setaffinity(pid_t(tid), sizeof set, &set);
+    }
+}
+#endif
 
 struct MutexRecord {
     std::recursive_mutex plain_recursive;
@@ -71,7 +112,14 @@ public:
             std::lock_guard lock(m_);
             threads_[id] = record;
         }
-        record->thread = std::thread([record, body = std::move(body)] { record->exit_code = body(); });
+        record->priority = int32_t(desc.priority);
+        record->thread = std::thread([record, body = std::move(body)] {
+#if defined(__linux__)
+            record->tid = int32_t(syscall(SYS_gettid));
+            if (const int32_t p = record->priority.load()) apply_linux_priority(record->tid, p);
+#endif
+            record->exit_code = body();
+        });
         apply_priority(*record, desc.priority);
         if (desc.affinity_mask) apply_affinity(*record, desc.affinity_mask);
         return {Status::ok, ThreadHandle{id}};
@@ -222,6 +270,9 @@ public:
 private:
     // The timer service thread: fires the earliest due timer, one callback at a time; a periodic timer keeps its cadence (it catches up at most one period).
     void serve_timers() {
+#if defined(__linux__)
+        setpriority(PRIO_PROCESS, id_t(syscall(SYS_gettid)), -10);   // as the system's multimedia timer thread (time critical): callbacks on time
+#endif
         std::unique_lock lock(tm_);
         service_id_ = std::this_thread::get_id();
         while (!stop_) {
@@ -258,6 +309,10 @@ private:
 #if defined(_WIN32)
         static const int levels[] = {THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST};
         return SetThreadPriority(HANDLE(record.thread.native_handle()), levels[int(priority) + 2]) ? Status::ok : Status::unsupported;
+#elif defined(__linux__)
+        record.priority = int32_t(priority);
+        if (const int32_t tid = record.tid.load()) apply_linux_priority(tid, int32_t(priority));   // else the thread applies it when it starts
+        return Status::ok;
 #else
         (void)record; (void)priority;
         return Status::unsupported;
