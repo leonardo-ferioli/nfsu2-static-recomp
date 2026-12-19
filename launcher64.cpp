@@ -1054,9 +1054,11 @@ int run(int argc, char** argv) {
                 answers.hide_pc_help_bar = true;
                 answers.loading_screen = ch::loading_controller_screen(config.console_hub.profile);
                 // The hub's own bundle with that screen, loaded after GLOBALA, when the hub folder has it.
-                if (!console_front_end.folder.empty()
-                    && fs::exists(console_front_end.folder / ch::kHubBundleFolder / ch::hub_bundle_file(config.console_hub.profile))) {
-                    answers.extra_bundle = ch::hub_bundle_path(config.console_hub.profile);
+                static std::string hub_bundle;   // install_console_hub_details keeps its own copy; this one outlives the call anyway
+                hub_bundle = console_front_end.folder.empty() ? std::string()
+                    : saves::utf8(console_front_end.folder / ch::kHubBundleFolder / ch::hub_bundle_file(config.console_hub.profile));
+                if (!hub_bundle.empty() && fs::exists(console_front_end.folder / ch::kHubBundleFolder / ch::hub_bundle_file(config.console_hub.profile))) {
+                    answers.extra_bundle = hub_bundle.c_str();
                 } else {
                     say(std::string("console hub: no ") + ch::kHubBundleFolder + "\\" + ch::hub_bundle_file(config.console_hub.profile)
                         + " in the hub folder: the controller loading screen will not show");

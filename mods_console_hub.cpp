@@ -2,6 +2,8 @@
 #include "mods_internal.hpp"
 
 #include <cstdio>
+#include <fstream>
+#include <vector>
 #include <cstring>
 #include <iterator>
 #include <set>
@@ -74,28 +76,43 @@ void token_draw(Cpu& c) {
     f32_at(frame + 0x10) = x + width;
 }
 
-// The game's load of GLOBALA.BUN (FUN_0057fb00: open the bundle as a resource file, FUN_0057cef0; load it, FUN_0057bd70; serve the loads
-// until none is pending, FUN_0057ef60 while [0x864f54]), then the hub's own bundle the same way, as the game waits for GLOBALA: the
-// hub's assets load as a module's, in a file of their own, and the game's bundles stay as they are. (Waiting here for GLOBALB, which
-// the game does not wait for, served loads early and the game crashed in its audio streams at the first loading screen.)
-uint32_t g_extra_bundle = 0;                        // the hub's bundle's path, as a guest string
-uint32_t g_loads_pending = 0;                       // the count of pending loads (0x864f54), from the spec
-
-void serve_loads() {
-    while (g_loads_pending && u32_at(g_loads_pending)) call_function("fn_console_hub_resource_service", 0, 0, {});
-}
+// After the game's load of GLOBALA.BUN (FUN_0057fb00), the hub's own bundle: read here, put in memory of the module's own (never freed),
+// and handed to the game's chunk loader (FUN_00577b10, data and size) as a loaded bundle is. Opened as the game's resource file it took
+// memory from the game's pools, and the game, which replays a recorded order of its allocations (Global\GlobalMemoryFile.bin,
+// FrontEndMemoryFile.bin ...), crashed later: reading GLOBALB's texture pixels, or in its audio streams at the first loading screen.
+bool g_bundle_in = false;                           // the hub's bundle is loaded (for the upload diagnostics)
+std::string g_extra_bundle;                         // the hub's bundle, its path on the host
 
 void load_globala(Cpu& c) {
     call_original("console_hub_load_globala", reg(c, ECX), reg(c, EDX), {});
-    if (!g_extra_bundle) return;
-    const uint32_t file = call_function("fn_console_hub_resource_file", 0, 0, {g_extra_bundle, 1, 0, 0, 0});
-    if (!file) {
-        std::fprintf(stderr, "console hub: the hub's bundle could not be opened\n");
+    if (g_extra_bundle.empty()) return;
+    std::ifstream file(g_extra_bundle, std::ios::binary);
+    std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    if (bytes.empty()) {
+        std::fprintf(stderr, "console hub: the hub's bundle %s could not be read\n", g_extra_bundle.c_str());
         return;
     }
-    call_function("fn_console_hub_resource_load", file, 0, {0, 0});
-    serve_loads();
-    std::fprintf(stderr, "console hub: the hub's bundle is loaded\n");
+    constexpr uint32_t kAlign = 0x800;               // the texture packs count on the bundle's start being aligned (their data at 128)
+    const uint32_t storage = nfsu2::guest::to_guest(guest_storage(bytes.size() + kAlign));
+    const uint32_t data = (storage + kAlign - 1) & ~(kAlign - 1);
+    std::memcpy(nfsu2::guest::ptr<char>(data), bytes.data(), bytes.size());
+    call_function("fn_console_hub_load_chunks", 0, 0, {data, uint32_t(bytes.size())});
+    std::fprintf(stderr, "console hub: the hub's bundle is loaded at %#010x (%zu bytes)\n", unsigned(data), bytes.size());
+    std::fflush(stderr);
+    g_bundle_in = true;
+}
+
+// Diagnostics: each texture upload (FUN_005ce170, ecx its info) to the log, the first 400 and every one after the hub's bundle loaded,
+// with its key, pixels, first level's size, size and levels: where a bad one is, the log says which.
+int g_uploads_logged = 0;
+void texture_upload(Cpu& c) {
+    const uint32_t info = reg(c, ECX);
+    if (!info || (g_uploads_logged >= 400 && !g_bundle_in) || g_uploads_logged >= 2000) return;
+    ++g_uploads_logged;
+    std::fprintf(stderr, "console hub: upload %#010x pixels %#010x level0 %u %dx%d levels %u%s\n", unsigned(u32_at(info + 0x24)),
+                 unsigned(u32_at(info + 0x70)), unsigned(u32_at(info + 0x40)), int(*nfsu2::guest::ptr<int16_t>(info + 0x44)),
+                 int(*nfsu2::guest::ptr<int16_t>(info + 0x46)), unsigned(u8_at(info + 0x4e)), g_bundle_in ? " (after the hub's bundle)" : "");
+    std::fflush(stderr);
 }
 
 // Each frame: when the console's loading screen has just come up, fill it as the console code does. The PC build pushes, checks and pops
@@ -210,10 +227,10 @@ std::string install_console_hub_details(const ConsoleHubAnswers& answers) {
         done += std::string(done.empty() ? "" : "; ") + "the PC's help bar opens hidden; the console-only objects (the screens' own bars) are kept";
     }
     if (answers.extra_bundle) {
-        static const std::string bundle = answers.extra_bundle;   // the 32-bit host hands the guest this very string: keep it alive
-        g_extra_bundle = guest_text(bundle);
-        g_loads_pending = get_var("console_hub_loads_pending");
+        g_extra_bundle = answers.extra_bundle;
+        const std::string& bundle = g_extra_bundle;
         install_hook("console_hub_load_globala", load_globala);
+        install_hook("console_hub_texture_upload", texture_upload);
         done += std::string(done.empty() ? "" : "; ") + "the hub's bundle " + bundle + " loads after GLOBALA";
     }
     if (answers.loading_screen && answers.fill_loading_screen) {
