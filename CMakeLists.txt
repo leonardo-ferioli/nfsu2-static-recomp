@@ -359,6 +359,22 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
     endif()
     target_include_directories(nfsu2_fast64 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_options(nfsu2_fast64 PRIVATE "-O${RAW_OPT_LEVEL}" -g0 -fno-fast-math -fno-strict-aliasing -Wno-unused-label -ffunction-sections)
+    if(ANDROID AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+        # Scheduled for the big cores of current phones (the game thread runs there); the instruction set stays the arm64 baseline.
+        target_compile_options(nfsu2_fast64 PRIVATE -mtune=cortex-a78)
+    endif()
+    # Profile-guided optimisation of the translated code (Android): NFSU2_FAST64_PGO=generate builds it instrumented (the launcher writes
+    # nfsu2.profraw to its log folder once a minute); `llvm-profdata merge -o <file> nfsu2.profraw` makes the profile that NFSU2_FAST64_PGO=use reads
+    # from NFSU2_FAST64_PROFILE. Empty (the default): neither.
+    set(NFSU2_FAST64_PGO "" CACHE STRING "Translated code PGO: empty, generate or use")
+    set(NFSU2_FAST64_PROFILE "${CMAKE_CURRENT_SOURCE_DIR}/pgo/nfsu2_android.profdata" CACHE FILEPATH "Profile for NFSU2_FAST64_PGO=use")
+    if(NFSU2_FAST64_PGO STREQUAL "generate")
+        target_compile_options(nfsu2_fast64 PRIVATE -fprofile-generate)
+        target_link_options(nfsu2_fast64 PUBLIC -fprofile-generate)
+        target_compile_definitions(nfsu2_fast64 PUBLIC NFSU2_PGO_GENERATE=1)
+    elseif(NFSU2_FAST64_PGO STREQUAL "use")
+        target_compile_options(nfsu2_fast64 PRIVATE "-fprofile-use=${NFSU2_FAST64_PROFILE}" -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-profile-instr-missing)
+    endif()
     target_link_libraries(nfsu2_fast64 PUBLIC nfsu2_audio nfsu2_audio_code)
     if(WIN32)
         target_link_libraries(nfsu2_fast64 PUBLIC legacy_win32_host bcrypt user32 winmm shell32 advapi32)
