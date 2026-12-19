@@ -520,6 +520,7 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
         std::error_code ec;
         return fs::exists(own, ec) ? own : layout_file;
     });
+    m.overlay->preload({layout_file, assets / touch_layout_file_name(RaceHud::drag)});   // both modes' images, decoded off the game's thread
     if (touch_trace_requested()) {
         m.trace = std::make_unique<GameTrace>(m.say);
         m.say("touch HUD: NFSU2_TOUCH_TRACE on: the game's state goes to this log when it changes");

@@ -3,7 +3,12 @@
 #include "nue/d3d9_device.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <map>
+#include <mutex>
+#include <thread>
 #include <array>
 #include <cstring>
 #include <fstream>
@@ -173,10 +178,29 @@ struct TouchOverlay::Impl {
     Log log;
 
     // The rest picture and, when there is one (the name with _rest. -> _pressed.), the pressed picture.
-    struct Loaded { Image image; bool ok = false; d9::TextureId texture; Image pressed_image; bool pressed_ok = false; d9::TextureId pressed_texture; };
+    struct Loaded { std::shared_ptr<const Image> image; d9::TextureId texture; std::shared_ptr<const Image> pressed_image; d9::TextureId pressed_texture; };
     std::vector<Loaded> loaded;          // one per element
     bool images_read = false;
+    bool textures_bound = false;         // `loaded` has its textures on `device`
     d9::Device* device = nullptr;        // the device the textures belong to
+
+    // Every image is decoded once (a PNG with its mip chain is the slow part: on a phone it took the game thread when a race started) and kept:
+    // preload() decodes the images of every layout file on a thread of its own when the game starts, the layouts switch (drag / the rest)
+    // without decoding, and an image is decoded again only when its file changes (live editing). Keyed by the file's path, "@name" for the
+    // built-in ones.
+    struct Decoded { fs::file_time_type stamp{}; std::shared_ptr<const Image> image; std::string error; };
+    std::mutex cache_mutex;
+    std::map<std::string, Decoded> decoded;
+    std::map<std::string, fs::path> resolved;   // an image's name in a layout -> its file (find_image walks the folder for loose names)
+    // Each image's texture on `device`, made once: switching layouts binds the textures already made.
+    std::map<const Image*, std::pair<std::shared_ptr<const Image>, d9::TextureId>> textures;
+    std::thread preloader;
+    std::atomic<bool> stopping{false};
+
+    ~Impl() {
+        stopping = true;
+        if (preloader.joinable()) preloader.join();
+    }
 
     // Live editing (watch_layout), and the file of the race type (set_layout_chooser).
     fs::path layout_file;
@@ -200,17 +224,94 @@ struct TouchOverlay::Impl {
     void remember_image_stamps() {
         image_stamps.assign(elements.size(), {});
         for (size_t i = 0; i < elements.size(); ++i)
-            if (!elements[i].image.empty() && elements[i].image[0] != '@') image_stamps[i] = stamp_of(find_image(elements[i].image));
+            if (!elements[i].image.empty() && elements[i].image[0] != '@') image_stamps[i] = stamp_of(path_of(elements[i].image));
     }
+    // An image changed on disk: every texture goes (they are made again from the images, decoded again where their file changed).
     void drop_textures(d9::Device& d) {
         if (device == &d)
-            for (Loaded& l : loaded) {
-                if (l.texture) d.destroy(l.texture);
-                if (l.pressed_texture) d.destroy(l.pressed_texture);
-            }
+            for (auto& [image, entry] : textures) d.destroy(entry.second);
+        textures.clear();
         loaded.clear();
         images_read = false;
+        textures_bound = false;
         device = nullptr;
+    }
+
+    fs::path path_of(const std::string& name) {
+        {
+            std::lock_guard<std::mutex> lock(cache_mutex);
+            if (auto it = resolved.find(name); it != resolved.end()) return it->second;
+        }
+        fs::path p = find_image(name);
+        std::lock_guard<std::mutex> lock(cache_mutex);
+        return resolved.emplace(name, std::move(p)).first->second;
+    }
+
+    // The decoded image of `name` (a file of the assets folder or "@name"), decoded now only when it was not or its file changed since.
+    std::shared_ptr<const Image> image_of(const std::string& name, std::string& error, int* decoded_now = nullptr) {
+        const bool builtin = !name.empty() && name[0] == '@';
+        const fs::path file = builtin ? fs::path() : path_of(name);
+        const std::string key = builtin ? name : file.string();
+        const fs::file_time_type stamp = builtin ? fs::file_time_type{} : stamp_of(file);
+        {
+            std::lock_guard<std::mutex> lock(cache_mutex);
+            if (auto it = decoded.find(key); it != decoded.end() && it->second.stamp == stamp) {
+                error = it->second.error;
+                return it->second.image;
+            }
+        }
+        auto image = std::make_shared<Image>();
+        std::string why;
+        const bool ok = builtin ? draw_builtin(name, *image, why) : load_png(file, *image, why);
+        if (decoded_now) ++*decoded_now;
+        Decoded entry{stamp, ok ? std::shared_ptr<const Image>(std::move(image)) : nullptr, ok ? std::string() : why};
+        std::lock_guard<std::mutex> lock(cache_mutex);
+        Decoded& stored = decoded[key] = std::move(entry);
+        error = stored.error;
+        return stored.image;
+    }
+
+    // The pressed picture's name for a rest picture ("x_rest.png" -> "x_pressed.png"), "" when the name has no _rest.
+    static std::string pressed_name_of(const std::string& name) {
+        const size_t at = name.rfind("_rest.");
+        if (at == std::string::npos || name.empty() || name[0] == '@') return {};
+        return name.substr(0, at) + "_pressed." + name.substr(at + 6);
+    }
+
+    void preload(std::vector<fs::path> layout_files) {
+        if (preloader.joinable()) return;
+        preloader = std::thread([this, files = std::move(layout_files)] {
+            const auto started = std::chrono::steady_clock::now();
+            int count = 0;
+            for (const fs::path& f : files) {
+                std::error_code ec;
+                if (stopping || !fs::exists(f, ec)) continue;
+                std::ifstream in(f, std::ios::binary);
+                const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                std::vector<TouchElement> listed;
+                std::string error;
+                if (!parse_touch_layout(text, listed, error)) continue;
+                for (const TouchElement& e : listed) {
+                    if (stopping) return;
+                    if (e.image.empty() || e.image == "@none") continue;
+                    if (image_of(e.image, error, &count) == nullptr) continue;
+                    const std::string pressed = pressed_name_of(e.image);
+                    if (!pressed.empty() && fs::exists(path_of(pressed), ec)) image_of(pressed, error, &count);
+                }
+            }
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+            if (log) log("touch HUD: " + std::to_string(count) + " images decoded ahead in " + std::to_string(ms) + " ms (a thread of their own)");
+        });
+    }
+
+    d9::TextureId texture_of(d9::Device& d, const std::shared_ptr<const Image>& image, int& made) {
+        if (!image) return {};
+        if (auto it = textures.find(image.get()); it != textures.end()) return it->second.second;
+        d9::TextureId t;
+        if (!upload(d, *image, t)) return {};
+        ++made;
+        textures.emplace(image.get(), std::make_pair(image, t));
+        return t;
     }
     // Called from draw(): reads the layout and the images again when their files changed.
     void check_for_edits(d9::Device& d) {
@@ -223,7 +324,7 @@ struct TouchOverlay::Impl {
                 layout_stamp = {};             // read now
             }
         }
-        bool reload_images = false;
+        bool reload_images = false, switch_images = false;
         const auto now = stamp_of(layout_file);
         if (now != layout_stamp) {
             layout_stamp = now;
@@ -236,7 +337,11 @@ struct TouchOverlay::Impl {
                 for (size_t i = 0; same_images && i < fresh.size(); ++i) same_images = fresh[i].image == elements[i].image;
                 elements = std::move(fresh);
                 layout_dirty = true;
-                reload_images = !same_images;
+                switch_images = !same_images;
+                if (!same_images) {
+                    std::lock_guard<std::mutex> lock(cache_mutex);
+                    resolved.clear();   // a loose image added with the edit is looked for again
+                }
                 if (log) log("touch HUD: " + layout_file.string() + " changed: " + std::to_string(elements.size()) + " controls");
             } else if (log) {
                 log("touch HUD: " + layout_file.string() + " changed but was not used (" + error + "); the controls stay as they were");
@@ -248,27 +353,29 @@ struct TouchOverlay::Impl {
         if (reload_images) {
             if (log) log("touch HUD: images changed, reading them again");
             drop_textures(d);
+        } else if (switch_images) {
+            images_read = false;   // the other layout's images: decoded already, their textures made once
         }
     }
 
     void read_images() {
         images_read = true;
-        loaded.resize(elements.size());
-        int ok = 0;
+        textures_bound = false;
+        loaded.assign(elements.size(), {});
+        int ok = 0, decoded_now = 0;
         for (size_t i = 0; i < elements.size(); ++i) {
             std::string error;
             const std::string& name = elements[i].image;
             if (name == "@none") continue;   // an invisible touch area (the phone and the map of the game's own HUD): nothing to draw
-            const bool read = !name.empty() && name[0] == '@' ? draw_builtin(name, loaded[i].image, error) : load_png(find_image(name), loaded[i].image, error);
-            if (read) { loaded[i].ok = true; ++ok; }
+            loaded[i].image = image_of(name, error, &decoded_now);
+            if (loaded[i].image) ++ok;
             else if (log) log("touch HUD: " + error);
-            if (const size_t at = name.rfind("_rest."); read && at != std::string::npos && name[0] != '@') {
-                const std::string pressed_name = name.substr(0, at) + "_pressed." + name.substr(at + 6);
-                std::string unused;
-                if (const fs::path p = find_image(pressed_name); fs::exists(p) && load_png(p, loaded[i].pressed_image, unused)) loaded[i].pressed_ok = true;
-            }
+            std::error_code ec;
+            if (const std::string pressed = pressed_name_of(name); loaded[i].image && !pressed.empty() && fs::exists(path_of(pressed), ec))
+                loaded[i].pressed_image = image_of(pressed, error, &decoded_now);
         }
-        if (log) log("touch HUD: " + std::to_string(ok) + " of " + std::to_string(elements.size()) + " images read from " + assets.string());
+        if (log) log("touch HUD: " + std::to_string(ok) + " of " + std::to_string(elements.size()) + " images from " + assets.string() + " (" +
+                     std::to_string(decoded_now) + " decoded now, the rest decoded before)");
         remember_image_stamps();
     }
 
@@ -302,17 +409,21 @@ struct TouchOverlay::Impl {
 
     void prepare(d9::Device& d) {
         if (!images_read) read_images();
-        if (device == &d) return;
-        // A new device (the first frame, or the game made its device again): the textures of the old one went with it.
-        device = &d;
-        int ok = 0;
-        for (Loaded& l : loaded) {
-            l.texture = {};
-            l.pressed_texture = {};
-            if (l.ok && upload(d, l.image, l.texture)) ++ok;
-            if (l.pressed_ok) upload(d, l.pressed_image, l.pressed_texture);
+        if (device != &d) {
+            // A new device (the first frame, or the game made its device again): the textures of the old one went with it.
+            device = &d;
+            textures.clear();
+            textures_bound = false;
         }
-        if (log) log("touch HUD: " + std::to_string(ok) + " textures made on the game's device");
+        if (textures_bound) return;
+        textures_bound = true;
+        int bound = 0, made = 0;
+        for (Loaded& l : loaded) {
+            l.texture = texture_of(d, l.image, made);
+            l.pressed_texture = texture_of(d, l.pressed_image, made);
+            if (l.texture) ++bound;
+        }
+        if (log) log("touch HUD: " + std::to_string(bound) + " textures on the game's device (" + std::to_string(made) + " made now, the rest reused)");
     }
 
     void draw(d9::Device& d, uint32_t width, uint32_t height) {
@@ -348,7 +459,7 @@ struct TouchOverlay::Impl {
         const uint32_t viewport[4] = {0, 0, width, height};
         d.set_viewport(viewport, 0.0f, 1.0f);
         for (size_t i = 0; i < elements.size(); ++i) {
-            if (!loaded[i].ok || !loaded[i].texture) continue;
+            if (!loaded[i].texture) continue;
             const ScreenRect r = place_touch_element(elements[i], float(width), float(height), true);
             const float x0 = r.x0 - 0.5f, y0 = r.y0 - 0.5f, x1 = r.x1 - 0.5f, y1 = r.y1 - 0.5f;   // Direct3D 9 pixel centres
             const uint32_t a = uint32_t(std::lround(std::clamp(elements[i].opacity, 0.0f, 1.0f) * 255.0f));
@@ -380,6 +491,8 @@ void TouchOverlay::set_touch_side(Pressed pressed, LayoutSeen layout_seen, Shown
 }
 
 void TouchOverlay::set_layout_chooser(LayoutChooser chooser) { impl_->chooser = std::move(chooser); }
+
+void TouchOverlay::preload(std::vector<std::filesystem::path> layout_files) { impl_->preload(std::move(layout_files)); }
 
 void TouchOverlay::watch_layout(std::filesystem::path layout_file) {
     impl_->layout_stamp = Impl::stamp_of(layout_file);

@@ -32,6 +32,9 @@ public:
     // The layout file to show now (asked twice a second from draw(); the race type has its own file): when it changes, its controls come in.
     using LayoutChooser = std::function<std::filesystem::path()>;
     void set_layout_chooser(LayoutChooser chooser);
+    // Decodes the images of these layout files (touch_layout.ini, touch_layout_drag.ini) on a thread of its own, now, so that showing the
+    // controls or switching layouts in a race decodes nothing on the game's thread (only the textures are made, once per device).
+    void preload(std::vector<std::filesystem::path> layout_files);
 
     // The touch side (touch_controls.hpp). Set before the first frame; all three are called on the render thread, from draw().
     using Pressed = std::function<bool(size_t element)>;                                                  // draw that element's pressed picture
