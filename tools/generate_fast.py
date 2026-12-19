@@ -1034,9 +1034,9 @@ def write_hash_dispatch(f, regs, blocks):
     # In front of the table, 1024 recent transfers in 8 KB (the hot targets of a frame stay in the L1 cache; the table itself missed it on most
     # lookups): an entry is one 64-bit word, the guest address and the block function as an offset from ent_missing, written and read whole so
     # that another guest thread never sees half of one. An empty entry (0) is pc 0 -> ent_missing, which is right.
-    f.write("alignas(64) static u64 kDispatchCache[1024];\n")
+    f.write('alignas(64) u64 g_dispatch_cache[1024] __attribute__((visibility("hidden")));   // the dynamic transfers of the pages read it too (gen_regs.INLINE_DISPATCH)\n')
     f.write(f"PN u32 ent_dispatch({regs.declare_args()}){{const u32 pc=c.pc;const uintptr_t anchor=reinterpret_cast<uintptr_t>(&ent_missing);\n"
-            f"u64* const slot=&kDispatchCache[u32(pc*0x9E3779B1u)>>22];const u64 hit=__atomic_load_n(slot,__ATOMIC_RELAXED);\n"
+            f"u64* const slot=&g_dispatch_cache[u32(pc*0x9E3779B1u)>>22];const u64 hit=__atomic_load_n(slot,__ATOMIC_RELAXED);\n"
             f"if(__builtin_expect(u32(hit>>32)==pc,1)){{const BlockFn fn=reinterpret_cast<BlockFn>(anchor+intptr_t(s32(u32(hit))));"
             f"[[clang::musttail]] return fn({regs.arg_names()});}}\n"
             f"const u32 pi=(pc>>12)-0x{lo:x}u;\n"
@@ -1063,6 +1063,8 @@ def main():
                              "shape of the differential trace build). See tools/gen_regs.py and docs/REGISTER_PARAMS.md")
     parser.add_argument("--no-tail-calls", dest="tail_calls", action="store_false",
                         help="return to the dispatch loop on every page transfer")
+    parser.add_argument("--no-inline-dispatch", dest="inline_dispatch", action="store_false",
+                        help="aarch64: dynamic transfers call ent_dispatch for the recent-transfer cache lookup instead of doing it in place (one indirect branch per site)")
     parser.add_argument("--no-x87-runs", dest="x87_runs", action="store_false",
                         help="virtual x87 (double): every instruction on the stack in Cpu::regs instead of runs of them on a cached stack in locals")
     parser.add_argument("--no-x87-passthrough", dest="x87_passthrough", action="store_false",
@@ -1162,6 +1164,7 @@ def main():
         import gen_regs
         regs = gen_regs
         gen_regs.set_target(args.reg_params)
+        gen_regs.INLINE_DISPATCH = args.inline_dispatch and HOST == "aarch64"
         if args.predict is not None:
             gen_regs.PREDICT_MAX = args.predict
         TAIL_CALLS = True

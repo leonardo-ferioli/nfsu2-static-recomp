@@ -87,3 +87,8 @@ layer (`native32.cpp`) is 32-bit only, so only the benchmark harness in `tools/s
   instead of a GOT load (one dependent load less at the entry of every function on arm64).
 * Check of the generated tables: every key sits at its slot, size = 2^(32-shift), 249 sites in the 64-bit pages. Programs built from the same
   sources must be regenerated (`generate_fast.py --host aarch64 ...`); a PGO profile of the previous code is out of date for the changed functions.
+
+* aarch64: the lookup in the recent-transfer cache of `ent_dispatch` (`g_dispatch_cache`, 1024 entries) is done at each dynamic transfer itself
+  (`gen_regs.INLINE_DISPATCH`, after the predicted blocks), so every RETURN/CALLIND/BRANCHIND site has its own indirect branch instead of all of them
+  sharing the one `br` in `ent_dispatch`, which is predicted from the global history alone; a miss still calls `ent_dispatch`. About 32,000 sites,
+  roughly 40 bytes each. `generate_fast.py --no-inline-dispatch` gives the previous shape for comparing on the phone.

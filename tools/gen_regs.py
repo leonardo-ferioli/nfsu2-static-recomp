@@ -42,6 +42,10 @@ PREDICT_MAX = 4
 # HASH_MIN predicted blocks on. perfect_hash() finds the multiplier at generation time, deterministically.
 HASH_HOSTS = ("x86_64", "aarch64")
 HASH_MIN = 6
+# aarch64: a dynamic transfer looks the target up in the recent-transfer cache of ent_dispatch (dispatch.cpp, g_dispatch_cache) at its own site, so
+# that every site has its own indirect branch (one shared `br` in ent_dispatch is predicted from the global history alone) and the call into
+# ent_dispatch is left for the misses. Set by generate_fast.py (--no-inline-dispatch).
+INLINE_DISPATCH = False
 
 
 def perfect_hash(keys, tries=20000):
@@ -433,6 +437,10 @@ def emit_page_regs(GF, RegEmitter, prog, page, insns, live_out):
     head.append("PN u32 ent_dispatch(%s);" % declare_args())
     head.append("PN u32 ent_native(%s);" % declare_args())
     head.append("PN u32 ent_missing(%s);" % declare_args())   # the switch default, a tail call (see dispatch.cpp)
+    if INLINE_DISPATCH:
+        head.append('PN u32 ent_missing(%s) __attribute__((visibility("hidden")));   // its address is the anchor of the cache entries: adrp+add, not a GOT load' % declare_args())
+        head.append("using DispFn=decltype(&ent_missing);")
+        head.append('extern u64 g_dispatch_cache[1024] __attribute__((visibility("hidden")));')
     for t in sorted(referenced):
         head.append("PN u32 blk_%x(%s);" % (t, declare_args()))
     own = sorted(i.addr for i in insns if i.addr in prog.blocks)
@@ -490,8 +498,12 @@ def emit_function(GF, prog, start, fn, written, dyn, body):
     # layer's native-call hook without leaving translated code (ent_native, a tail call: a call made here would make every block
     # with a dynamic transfer save registers on entry). Without the hook control returns to the dispatch loop as before.
     inimg = f"u32((t__>>12)-0x{lo:x}u)<=0x{hi - lo:x}u"
+    inline = ""
+    if INLINE_DISPATCH:
+        inline = ("{const u64 h_=__atomic_load_n(&g_dispatch_cache[u32(t__*0x9E3779B1u)>>22],__ATOMIC_RELAXED);"
+                  "if(__builtin_expect(u32(h_>>32)==t__,1)){[[clang::musttail]] return DispFn(reinterpret_cast<uintptr_t>(&ent_missing)+intptr_t(s32(u32(h_))))(ARGS);}}")
     out.append(f"#define TAIL_PRED(T,P) do{{u32 t__=u32(T);{dflush}c.pc=t__;"
-               f"if(__builtin_expect(bud>0&&{inimg},1)){{if(g_speed_predict){{P}}[[clang::musttail]] return ent_dispatch(ARGS);}}"
+               f"if(__builtin_expect(bud>0&&{inimg},1)){{if(g_speed_predict){{P}}{inline}[[clang::musttail]] return ent_dispatch(ARGS);}}"
                f"if(bud>0&&g_native_hook){{[[clang::musttail]] return ent_native(ARGS);}}"
                f"nx=t__;goto XIT;}}while(0)")
     out.append("#define TAIL_DYNAMIC(T) TAIL_PRED(T,)")
