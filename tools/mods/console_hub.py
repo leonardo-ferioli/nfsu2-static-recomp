@@ -76,6 +76,32 @@ SHOW = "8B 44 24 04 85 C0 74 49 8B 0D ?? ?? ?? ?? 85 C9 75 06 F6 40 1C 01 74 0F 
 # FUN_004a8480: find object (by package name), show it, find its text object, set the text's language key; on the object 0x3c44a2c.
 OBJECT_AND_TEXT = "8B 46 04 68 2C 4A C4 03 50 E8 ?? ?? ?? ?? 50 E8 ?? ?? ?? ?? 8B 4F 08 8B 46 04 83 C4 0C 51 68 2C 4A C4 03 50 E8 ?? ?? ?? ?? 83 C4 08 50 E8"
 PC_LOADING = b"PC_Loading.fng\0"
+OTHER_LOADING = [(b"loading_boot.fng", "console_hub_loading_boot"), (b"HUD_World_Loading.fng", "console_hub_loading_world")]
+# FUN_0051c860: the visitor a package's load runs over its objects (vtable 0x79ab8c, from 0x54e55d): hides every object flagged 0x40, the
+# objects only the consoles show (the bars of their screens: the main menu's player name, cash and Help, ...). ret 4.
+# The PC's text drawing (FUN_0051c1xx, this = the string's render object in ebx, the text pointer in ebp) at a $token$: `JE`, then
+# `MOV ecx,[esp+0x14]; PUSH ecx; PUSH ebp; CALL skip-token` (FUN_0050bac0). The consoles look the token's icon up, draw it as a quad and
+# move the pen by its width before skipping (Xbox FUN_00139eae, its icon quad FUN_00128f80); the PC only skips.
+TOKEN_SKIP = "74 1A 8B 4C 24 14 51 55 E8 ?? ?? ?? ?? 83 C4 08 8B E8 C6 44 24 54 01"
+# FUN_0050bb10: a $token$'s icon (its texture's info, +0x44 width, +0x46 height), or 0. ret 4.
+TOKEN_LOOKUP = "55 8B EC 83 E4 F8 81 EC 00 01 00 00 8B 4D 08 56 33 C0 66 83 39 24"
+# FUN_0051bfc0: a glyph's quad; its CALL FUN_00519fc0 (add a quad to a render list; thiscall, 12 arguments, returns the quad, whose +0x90
+# is a texture that replaces the font's) is at +0x139.
+GLYPH_QUAD = "83 EC 1C 8B 54 24 20 0F B7 42 04 56 8B 71 08"
+# FUN_0057fb00: the load of GLOBAL\GLOBALA.BUN: PUSH 0,0,0,1, name; CALL open-as-resource-file (FUN_0057cef0, cdecl, 5 arguments); the
+# file's load (FUN_0057bd70, thiscall, 2 arguments); then while [pending] CALL serve (FUN_0057ef60). The hub's own bundle loads after it,
+# the same way (mods_console_hub.cpp, load_globala).
+LOAD_GLOBALA = "6A 00 6A 00 6A 00 6A 01 68 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 14 6A 00 6A 00 8B C8 E8 ?? ?? ?? ?? A1 ?? ?? ?? ?? 85 C0 74 15"
+CONSOLE_ONLY_HIDER = "8B 54 24 04 F6 42 1C 40 74 22 52 E8"
+
+
+def rdata_address(text):
+    """The address of a NUL-terminated string in the exported read-only data (it must be there once)."""
+    data = (ROOT / "export/memory_783000.bin").read_bytes()
+    found = [i for i in range(len(data)) if data.startswith(text + b"\0", i) and (i == 0 or data[i - 1] == 0)]
+    if len(found) != 1:
+        raise ValueError(f"{text!r} is in .rdata {len(found)} times")
+    return 0x783000 + found[0]
 
 
 def rdata_string(address):
@@ -87,7 +113,6 @@ def rdata_string(address):
     return data[start: data.index(b"\0", start) + 1]
 
 
-PUSH_PACKAGE = "A1 ?? ?? ?? ?? 53 55 56 57 50 8B F9 E8 ?? ?? ?? ?? 33 D2"   # FUN_00555d00: open a package by name (ret 0x14)
 
 
 def call_target(site):
@@ -133,6 +158,17 @@ def build():
     sites = P.find_all(" ".join(f"{b:02X}" for b in name.to_bytes(4, "little")))
     for byte in sites:
         s.address_operand(byte, "console_hub_loading_screen", "the loading screen's name")
+    # The consoles show their loading screen for every load; the PC has two more of its own: the boot's (loading_boot.fng) and the one
+    # over the world (HUD_World_Loading.fng). Each instruction naming them (PUSH imm32) names the console's screen as well.
+    for other, var in OTHER_LOADING:
+        address = rdata_address(other)
+        others = P.find_all(" ".join(f"{b:02X}" for b in address.to_bytes(4, "little")))
+        if not others:
+            raise ValueError(f"{other!r} is not named by any instruction")
+        for byte in others:
+            if P.text()[byte - 1 - P.TEXT_BASE] != 0x68:
+                raise ValueError(f"{byte - 1:#x} names {other!r} other than by PUSH imm32")
+            s.address_operand(byte, var, f"{other.decode()}'s name, which the module sets to the console's screen")
     s.named_address("fn_console_hub_screen_up", call_target(pop + 5))
     s.named_address("fn_console_hub_hide", P.get(HIDE, count=1))
     s.named_address("fn_console_hub_show", P.get(SHOW, count=1))
@@ -143,7 +179,19 @@ def build():
     s.named_address("fn_console_hub_find_text", call_target(labels + 36))
     s.named_address("fn_console_hub_set_text_key", call_target(labels + 45))
     s.named_address("fn_console_hub_set_texture", call_target(STATE3_TARGETS[0] + 11))
-    s.function_hook("console_hub_push_package", P.get(PUSH_PACKAGE, count=1), 0x14)
+    s.function_hook("console_hub_show_object", P.get(SHOW, count=1), 0)
+    s.function_hook("console_hub_console_only_objects", P.get(CONSOLE_ONLY_HIDER, count=1), 4)
+    s.hook("console_hub_token_draw", P.get(TOKEN_SKIP, count=1) + 2, mode="before")
+    globala = P.get(LOAD_GLOBALA, count=1)
+    if rdata_string(pushed(globala + 8)) != b"GLOBAL\\GLOBALA.BUN\0":
+        raise ValueError(f"{globala:#x} does not load GLOBAL\\GLOBALA.BUN")
+    s.function_hook("console_hub_load_globala", globala, 0)
+    s.named_address("fn_console_hub_resource_file", call_target(globala + 13))
+    s.named_address("fn_console_hub_resource_load", call_target(globala + 27))
+    s.named_address("fn_console_hub_resource_service", call_target(globala + 48))
+    s.var("console_hub_loads_pending", int.from_bytes(P.text()[globala + 33 - P.TEXT_BASE:][:4], "little"))
+    s.named_address("fn_console_hub_token_icon", P.get(TOKEN_LOOKUP, count=1))
+    s.named_address("fn_console_hub_add_quad", call_target(P.get(GLYPH_QUAD, count=1) + 0x139))
     return s
 
 

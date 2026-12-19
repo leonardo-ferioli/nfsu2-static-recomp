@@ -22,22 +22,53 @@ struct LanguageGlyph {
     int language;
     uint32_t icon;
 };
+// Where the control type's context draws another icon than the base row (the PlayStation 2 looks its records up in context 30 + control
+// type with a DualShock 2: FENG_PAD_RIGHT_ALTERNATE is the left stick in context 34).
+struct ControlGlyph {
+    GlyphSet glyphs;
+    std::string_view event;
+    int control_type;
+    uint32_t icon;
+};
 constexpr GlyphSet kxbox = GlyphSet::xbox;
 constexpr GlyphSet kps2 = GlyphSet::playstation;
 #define HELP_GLYPH(platform, event, icon) {k##platform, event, icon},
 #define HELP_GLYPH_LANGUAGE(platform, base, language, icon)
+#define HELP_GLYPH_CONTROL(platform, event, control_type, icon)
 constexpr HelpGlyph kHelpGlyphs[] = {
 #include "console_help_glyphs.inc"
 };
 #undef HELP_GLYPH
 #undef HELP_GLYPH_LANGUAGE
+#undef HELP_GLYPH_CONTROL
 #define HELP_GLYPH(platform, event, icon)
 #define HELP_GLYPH_LANGUAGE(platform, base, language, icon) {k##platform, base, language, icon},
+#define HELP_GLYPH_CONTROL(platform, event, control_type, icon)
 constexpr LanguageGlyph kLanguageGlyphs[] = {
 #include "console_help_glyphs.inc"
 };
 #undef HELP_GLYPH
 #undef HELP_GLYPH_LANGUAGE
+#undef HELP_GLYPH_CONTROL
+#define HELP_GLYPH(platform, event, icon)
+#define HELP_GLYPH_LANGUAGE(platform, base, language, icon)
+#define HELP_GLYPH_CONTROL(platform, event, control_type, icon) {k##platform, event, control_type, icon},
+constexpr ControlGlyph kControlGlyphs[] = {
+    {GlyphSet::pc, {}, -1, 0},   // never matched: keeps the array non-empty whatever the table holds
+#include "console_help_glyphs.inc"
+};
+#undef HELP_GLYPH
+#undef HELP_GLYPH_LANGUAGE
+#undef HELP_GLYPH_CONTROL
+
+// help_glyph with the control type's context: its own row when the table has one, else the base answer.
+uint32_t help_glyph_in(GlyphSet glyphs, std::string_view event, int language, int control_type) {
+    if (glyphs == GlyphSet::pc) return 0;
+    for (const ControlGlyph& row : kControlGlyphs) {
+        if (row.glyphs == glyphs && row.control_type == control_type && row.event == event) return row.icon;
+    }
+    return help_glyph(glyphs, event, language);
+}
 }  // namespace
 
 uint32_t engage_dpad_texture(ConsolePlatform platform, int control_type) {
@@ -124,7 +155,7 @@ LoadingScreenContent loading_screen_now(int language, bool open_world) {
 }
 
 uint32_t help_glyph_now(const char* event, int language) {
-    return event ? help_glyph(g_glyphs.load(std::memory_order_acquire), event, language) : 0;
+    return event ? help_glyph_in(g_glyphs.load(std::memory_order_acquire), event, language, g_control_type.load(std::memory_order_relaxed)) : 0;
 }
 
 }  // namespace nfsu2::consolehub

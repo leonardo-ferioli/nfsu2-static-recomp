@@ -33,7 +33,7 @@ from typing import Callable
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from ea_huff import decompress as huff_decompress, is_huff  # noqa: E402
-from jdlz import compress, decompress, is_jdlz, unpack_if_needed  # noqa: E402
+from jdlz import compress, decompress, game_reads_cleanly, is_jdlz, unpack_if_needed  # noqa: E402
 
 SCREEN_CHUNKS = (0x00030210, 0x00030203)
 TEXTURE_PACK = 0xB3300000
@@ -151,7 +151,21 @@ PADS_PATH = "Global\\ConsolePads.tpk"           # the hub's own resident pack: t
 PAD_DRAWING_PREFIXES = ("LOADING_CONTROLLER", "01_WHEEL", "02_WHEEL", "03_WHEEL", "04_WHEEL", "05_WHEEL", "06_GTFORCE_WHEEL")
 
 
-def pad_drawings_pack(console_dyntex: bytes, platform: str, shell: bytes, base_mod: int) -> bytes:
+# The pad drawings the controller loading screen shows (modules/console_hub/console_hub_details.cpp, loading_pad_texture): the
+# PlayStation 2's, and the Xbox's by language (English/German/Spanish, French, Italian, Swedish), each with its d-pad-steering alternate.
+# Only these go in the hub's own bundle: the game's memory for the bundles is tight (GLOBALB plus the bundle must stay within what GLOBALB
+# alone took before, ~9.5 MB, or GLOBALB's buffer is not had and the game crashes unpacking it).
+LOADING_PAD_DRAWINGS = {
+    0x42226734, 0xF00C0AE5,   # PlayStation 2
+    0x86736C80, 0x7BF0A2B1,   # Xbox
+    0x87E50855, 0xC2EBFCE6,   # Xbox, French
+    0x6FD5B8A1, 0xC2C1DFB2,   # Xbox, Italian
+    0x78DF9356, 0x417DFCC7,   # Xbox, Swedish
+}
+
+
+def pad_drawings_pack(console_dyntex: bytes, platform: str, shell: bytes, base_mod: int, extra: list | None = None,
+                      only: set[int] | None = None) -> bytes:
     """A pack in the PC's format with the pad drawings of a console's DYNTEX (the loading screen's and the Controls screen's: each
     console's pad, by language and with the alternate guide lines, and the wheels), to be resident in GLOBALB. The game streams DYNTEX
     only for what its own code asks; the PC asks for none of these, so the hub keeps them in a pack of its own, named and hashed
@@ -161,7 +175,7 @@ def pad_drawings_pack(console_dyntex: bytes, platform: str, shell: bytes, base_m
     start, end = find_packs(console_dyntex)[0]
     names = {t.hash: t.tpk_name.upper() for t in read_pack(console_dyntex, start, end, platform)[1]}
     wanted = [raw for raw in raw_textures(console_dyntex, start, end)
-              if names.get(raw.key, "").startswith(PAD_DRAWING_PREFIXES)]
+              if names.get(raw.key, "").startswith(PAD_DRAWING_PREFIXES) and (only is None or raw.key in only)]
     if not wanted:
         raise PortError("el DYNTEX de consola no tiene dibujos de mando")
     renamed = bytearray(shell)
@@ -172,7 +186,136 @@ def pad_drawings_pack(console_dyntex: bytes, platform: str, shell: bytes, base_m
     path = PADS_PATH.encode()
     renamed[header + 0x20: header + 0x60] = path.ljust(0x40, b"\0")
     struct.pack_into("<I", renamed, header + 0x60, name_hash(PADS_PATH))
-    return build_pack(bytes(renamed), [to_pc(raw, platform) for raw in wanted], base_mod)
+    textures = sorted([to_pc(raw, platform) for raw in wanted] + list(extra or []), key=lambda t: t.key)
+    return build_pack(bytes(renamed), textures, base_mod)
+
+
+# ---------------------------------------------------------------- the controller loading screen in the hub's own bundle
+
+LOADING_SCREEN = "LOADING_CONTROLLER.FNG"
+HUB_BUNDLE_FOLDER = "CONSOLEHUB"   # the hub's own files, as a module's (console_hub_details.hpp, kHubBundleFolder / hub_bundle_file)
+
+
+def hub_bundle_file(platform: str) -> str:
+    return f"Loading_{platform}.bun"
+TEXTURE_RESOURCE = 1   # RsRq type of a texture (0: the untextured image, 2: a font)
+
+
+def _tag(code: bytes) -> int:
+    return struct.unpack("<I", code)[0]
+
+
+def tagged_name(name: str, tag: str) -> str:
+    stem, ext = os.path.splitext(name)
+    return f"{stem}_{tag}{ext}"
+
+
+def resources_of(package: bytes) -> list[tuple[str, int]]:
+    """A screen package's resources (RsRq, by its names in RsNm): (name, type)."""
+    names = requests = None
+    for chunk_id, _position, payload in chunks(package[8:]):
+        if chunk_id == _tag(b"Res\xcc"):
+            for sub_id, _sub, sub in chunks(payload):
+                if sub_id == _tag(b"RsNm"):
+                    names = sub
+                elif sub_id == _tag(b"RsRq"):
+                    requests = sub
+    if names is None or requests is None:
+        raise PortError("la pantalla no tiene RsNm/RsRq")
+    out = []
+    for i in range(struct.unpack_from("<I", requests, 0)[0]):
+        _ident, offset, kind = struct.unpack_from("<III", requests, 4 + 24 * i)
+        out.append((names[offset: names.index(b"\0", offset)].decode("latin1"), kind))
+    return out
+
+
+def retag_screen(package: bytes, tag: str, textures: set[str]) -> bytes:
+    """The screen package (a 0x30203 payload) under its own name tagged with `tag` (Loading_Controller_xbox.fng) and with the textures in
+    `textures` (resource names) tagged the same way (U2_Menu_Box_xbox.tga): the game finds a package by its name and a texture by the hash of
+    its name, so the copy and its textures are told apart from the originals."""
+    if package[:4] != b"FEn\xe7":
+        raise PortError("no es un paquete FEng")
+    out = bytearray()
+    for chunk_id, _position, payload in chunks(package[8:]):
+        if chunk_id == _tag(b"PkHd"):
+            fields = list(struct.unpack_from("<6I", payload, 0))
+            name_end = 24 + fields[4]
+            name = payload[24: name_end - 1].decode("latin1")
+            path = payload[name_end: name_end + fields[5] - 1].decode("latin1")
+            new_name = tagged_name(name, tag).encode("latin1") + b"\0"
+            new_path = (path[: len(path) - len(name)] + tagged_name(name, tag)).encode("latin1") + b"\0"
+            fields[4], fields[5] = len(new_name), len(new_path)
+            body = struct.pack("<6I", *fields) + new_name + new_path
+            body += bytes(-len(body) % 4)
+            payload = body
+        elif chunk_id == _tag(b"Res\xcc"):
+            subs = {sub_id: sub for sub_id, _sub, sub in chunks(payload)}
+            if set(subs) != {_tag(b"RsNm"), _tag(b"RsRq")}:
+                raise PortError("Res con chunks que no se conocen")
+            names, requests = subs[_tag(b"RsNm")], bytearray(subs[_tag(b"RsRq")])
+            new_names = bytearray()
+            for i in range(struct.unpack_from("<I", requests, 0)[0]):
+                offset = struct.unpack_from("<I", requests, 4 + 24 * i + 4)[0]
+                name = names[offset: names.index(b"\0", offset)].decode("latin1")
+                struct.pack_into("<I", requests, 4 + 24 * i + 4, len(new_names))
+                new_names += (tagged_name(name, tag) if name in textures else name).encode("latin1") + b"\0"
+            new_names += bytes(-len(new_names) % 4)
+            payload = (struct.pack("<II", _tag(b"RsNm"), len(new_names)) + new_names
+                       + struct.pack("<II", _tag(b"RsRq"), len(requests)) + bytes(requests))
+        out += struct.pack("<II", chunk_id, len(payload)) + payload
+    return b"FEn\xe7" + struct.pack("<I", len(out)) + bytes(out)
+
+
+def retagged_texture(raw, resource: str, tag: str):
+    """A copy of a PC-format texture under its name tagged with `tag`: the key is the game's hash of the new name (upper case), as the
+    screen's tagged resource asks for it. The entry keeps 23 characters of the name (it is only shown by tools)."""
+    from dataclasses import replace
+    from console_tpk import name_hash
+    new = f"{os.path.splitext(resource)[0]}_{tag}".upper()
+    entry = bytearray(raw.entry)
+    entry[0x0C:0x24] = new.encode("latin1")[:23].ljust(0x18, b"\0")
+    key = name_hash(new)
+    struct.pack_into("<I", entry, 0x24, key)
+    return replace(raw, key=key, entry=bytes(entry))
+
+
+def loading_bundle(hub_globalb: bytes, tag: str, pads_pack: Callable[[bytes, int, list], bytes]) -> tuple[bytes, list[str]]:
+    """The hub's own bundle: its copy of the controller loading screen (retag_screen) and one texture pack, the pad drawings (pads_pack)
+    with tagged copies of the screen's textures out of the hub's GLOBALB. The module has the game load it right after GLOBALA, the first
+    bundle, and it stays, so the screen can show from the boot's load on while the game's own bundles keep theirs. Returns the bundle and
+    the textures copied."""
+    from console_tpk import name_hash
+    from console_tpk_pc import payload_origin, raw_textures
+    screens = screens_of(hub_globalb)
+    if LOADING_SCREEN not in screens:
+        raise PortError("el GLOBALB del hub no tiene Loading_Controller.fng")
+    screen_id, package = screens[LOADING_SCREEN]
+    wanted = {name_hash(os.path.splitext(name)[0].upper()): name for name, kind in resources_of(package) if kind == TEXTURE_RESOURCE}
+    copies, found, shell = [], set(), None
+    for path, payload in packs_of(hub_globalb).items():
+        if path == PADS_PATH.upper():
+            continue
+        shell = shell or payload
+        for raw in raw_textures(payload, 0, len(payload), payload_origin(payload)):
+            if raw.key in wanted and wanted[raw.key] not in found:
+                copies.append(retagged_texture(raw, wanted[raw.key], tag))
+                found.add(wanted[raw.key])
+    if shell is None:
+        raise PortError("el GLOBALB del hub no tiene packs de texturas")
+    out = bytearray()
+
+    def append(chunk_id: int, payload: bytes, want: int) -> None:
+        pad = (want - (len(out) + 8)) % ALIGN
+        if pad:
+            if pad < 8:
+                pad += ALIGN
+            out.extend(struct.pack("<II", PADDING, pad - 8) + bytes(pad - 8))
+        out.extend(struct.pack("<II", chunk_id, len(payload)) + payload)
+
+    # The pack first, then the screen, as GLOBALA has them.
+    append(TEXTURE_PACK, pads_pack(shell, 0, copies), 0)
+    append(screen_id, retag_screen(package, tag, found), (len(out) + 8) % ALIGN)
+    return bytes(out), sorted(found)
 
 
 def build_hybrid(pc: bytes, console: bytes, bundle: str = "", pack_builder: PackBuilder | None = None,
@@ -279,6 +422,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--glifos-de: la plataforma es ps2 o xbox")
 
     written = 0
+    hub_globalb = None
     if streamed_builder is not None:
         for relative in STREAMED:
             pc_path, console_path = find(args.pc, relative), find(args.console, relative)
@@ -313,13 +457,7 @@ def main(argv: list[str] | None = None) -> int:
             if guest_path is not None:
                 with open(guest_path, "rb") as handle:
                     guest_packs = {path: (payload, args.glifos_de[1]) for path, payload in packs_of(unpack_if_needed(handle.read())).items()}
-        resident = {}
-        if pack_builder is not None and relative.upper().startswith("GLOBAL/GLOBALB."):
-            dyntex_path = find(args.console, "GLOBAL/DYNTEX.BIN")
-            if dyntex_path is not None:
-                with open(dyntex_path, "rb") as handle:
-                    dyntex = handle.read()
-                resident[PADS_PATH] = lambda shell, base_mod: pad_drawings_pack(dyntex, platform, shell, base_mod)
+        resident = {}   # the pad drawings go in the hub's own bundle, with the controller loading screen (below)
         try:
             hybrid, report = build_hybrid(unpack_if_needed(pc_packed), unpack_if_needed(console_packed), relative, pack_builder, platform,
                                           guest_packs, resident)
@@ -332,7 +470,10 @@ def main(argv: list[str] | None = None) -> int:
         if is_jdlz(pc_packed) and len(packed) >= len(hybrid):
             print(f"  {relative}: empaquetado ({len(packed):,} B) no menor que los datos ({len(hybrid):,} B)", file=sys.stderr)
             return 2
-        # Check what was written reads back as what was meant before trusting it.
+        # Check what was written reads back as what was meant before trusting it, and that the game's reader stops at its end.
+        if is_jdlz(packed) and not game_reads_cleanly(packed):
+            print(f"  {relative}: el lector del juego no acabaria en el final del empaquetado", file=sys.stderr)
+            return 2
         if unpack_if_needed(packed) != hybrid:
             print(f"  {relative}: lo escrito no se lee igual", file=sys.stderr)
             return 2
@@ -341,6 +482,8 @@ def main(argv: list[str] | None = None) -> int:
         with open(target, "wb") as handle:
             handle.write(packed)
         written += 1
+        if relative.upper() == "GLOBAL/GLOBALB.BUN":
+            hub_globalb = hybrid
         growth = report.out_size - report.pc_size
         print(f"  {relative}: {report.replaced} pantallas de consola, {len(report.kept_pc_only)} solo de PC conservadas"
               f" ({', '.join(report.kept_pc_only[:4])}{'...' if len(report.kept_pc_only) > 4 else ''}),"
@@ -349,6 +492,29 @@ def main(argv: list[str] | None = None) -> int:
               + (f", anadidos: {', '.join(report.packs_added)}" if report.packs_added else "")
               + (f", del PC sin pareja: {', '.join(report.packs_kept)}" if report.packs_kept else "")
               + f"; {report.out_size:,} B ({growth:+,} frente al PC)")
+    # The hub's own bundle: its copy of the controller loading screen, tagged with its console, with the pad drawings and tagged copies of
+    # its textures; the module loads it after GLOBALA, so it shows from the boot's load on (console_hub_details.hpp, hub_bundle_path).
+    if pack_builder is not None and hub_globalb is not None:
+        dyntex_path = find(args.console, "GLOBAL/DYNTEX.BIN")
+        if dyntex_path is None:
+            print(f"  {HUB_BUNDLE_FOLDER}: falta el DYNTEX de consola, se omite")
+        else:
+            with open(dyntex_path, "rb") as handle:
+                dyntex = handle.read()
+            try:
+                bundle, copied = loading_bundle(hub_globalb, platform,
+                                                lambda shell, base_mod, extra: pad_drawings_pack(dyntex, platform, shell, base_mod, extra,
+                                                                                                 LOADING_PAD_DRAWINGS))
+            except PortError as exc:
+                print(f"  {HUB_BUNDLE_FOLDER}: no se puede construir: {exc}", file=sys.stderr)
+                return 2
+            target = os.path.join(args.out, HUB_BUNDLE_FOLDER, hub_bundle_file(platform))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "wb") as handle:
+                handle.write(bundle)
+            written += 1
+            print(f"  {HUB_BUNDLE_FOLDER}/{hub_bundle_file(platform)}: {tagged_name('Loading_Controller.fng', platform)} con los dibujos de"
+                  f" mando y {len(copied)} texturas etiquetadas ({', '.join(copied)}); {len(bundle):,} B")
     print(f"{written} bundles escritos en {args.out}")
     return 0
 
