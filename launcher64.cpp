@@ -84,6 +84,12 @@ using namespace nfsu2raw::launcher_ini;
 namespace fs = std::filesystem;
 namespace pa = nfsu2::platform::audio;
 
+#if defined(NFSU2_PGO_GENERATE)
+// An instrumented build (CMake NFSU2_FAST64_PGO=generate): the profile runtime's entry points.
+extern "C" void __llvm_profile_set_filename(const char*);
+extern "C" int __llvm_profile_write_file(void);
+#endif
+
 namespace {
 constexpr const char* version_text = "NFS Underground 2 - NUE launcher 0.1 (64-bit)";
 // Exit codes, as the 32-bit launcher's: 0 normal, 2 usage or configuration, 3 game folder, 4 verification, 5 run stopped.
@@ -123,6 +129,7 @@ const char* usage_text =
     "  --vsync              fuerza la sincronizacion vertical (sin desgarro de imagen); sin ella se sigue la opcion VSync del juego ([launcher] vsync)\n"
     "  --power performance|sustained|off  pide al sistema rendimiento (por defecto), rendimiento estable (sesiones largas) o nada ([launcher] power)\n"
     "  --frame-wait sleep|spin            la espera de fin de fotograma duerme (por defecto) o gira como el juego original ([launcher] frame_wait)\n"
+    "  --d3d9-worker on|off               la traduccion Direct3D 9 -> bgfx en un hilo propio (por defecto on en Android) ([launcher] d3d9_worker)\n"
     "  --layout auto|system|app  carpetas: system = las habituales del sistema (Windows y Linux x86_64 por defecto: carpeta del juego de siempre, sin conversion); app = <datos de la app>/<juego>/saves|mods|packs + Documentos/NUE Recomp/<juego> con conversion en el primer arranque (Android, iOS, macOS y Linux ARM por defecto)\n"
     "  --obb-dir DIR        carpeta con main.<version>.<paquete>.obb y patch.*.obb (tools/make_obb.py); en Android se busca sola en Android/obb/<paquete>\n"
     "  --upscaler CLAVE     auto | off | sgsr1 | fsr1 | bilinear ... (auto: en moviles el mejor espacial disponible; [upscale] upscaler= en launcher.ini)\n"
@@ -159,6 +166,13 @@ struct Config {
     // [launcher] frame_wait default sleep: with NUE core 5957c91 the precise sleep wakes on time on Windows. Measured headless to the menu: 59.8 fps,
     // slowest frame 18 ms, 25% of a core, against the game's loop: 59.8 fps, slowest 31 ms, 112% of a core.
     bool frame_wait_sleep = true;
+    // [launcher] d3d9_worker / --d3d9-worker: the Direct3D 9 -> bgfx translation on a worker thread of its own (NUE GfxDeviceOptions::worker_thread);
+    // the game thread only records the calls. On by default on Android (verified there), off elsewhere until measured on those hosts.
+#if defined(__ANDROID__)
+    bool d3d9_worker = true;
+#else
+    bool d3d9_worker = false;
+#endif
     WidescreenSettings widescreen;
     DetailSettings detail;
     nfsu2::touchhud::TouchHudSettings touch;                          // [touch], --hud, --touch-assets, --hud-lab* (the touch HUD module)
@@ -217,7 +231,8 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
         if (value != "nue" && value != "std") throw std::runtime_error(origin + ": file_backend must be nue or std");
         config.nue_files = value == "nue";
     }
-    else if (key == "vsync") config.vsync = parse_bool(value, false);   // as the 32-bit launcher's: on forces it, off follows the game
+    else if (key == "vsync") config.vsync = parse_bool(value, false);
+    else if (key == "d3d9_worker") config.d3d9_worker = parse_bool(value, config.d3d9_worker);   // as the 32-bit launcher's: on forces it, off follows the game
     else if (key == "frame_wait") {
         const std::string v = lower(value_before_comment(value));
         if (v != "sleep" && v != "spin") throw std::runtime_error(origin + ": frame_wait is sleep or spin");
@@ -288,6 +303,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--vsync") overrides["vsync"] = "on";
         else if (arg == "--power") overrides["power"] = value();
         else if (arg == "--frame-wait") overrides["frame_wait"] = value();
+        else if (arg == "--d3d9-worker") overrides["d3d9_worker"] = value();
         else if (arg == "--config") ini_override = utf8_path(value());
         else if (arg == "--game-dir") overrides["game_dir"] = value();
         else if (arg == "--log-dir") overrides["log_dir"] = value();
@@ -673,7 +689,7 @@ std::string describe(const Config& config) {
          << ", widescreen " << (w.enabled ? "on" : "off") << ", fps limit " << w.fps_limit << ", window mode " << w.windowed_mode
          << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off")
          << ", motion blur " << treatment(config.detail.motion_blur) << ", depth of field " << treatment(config.detail.depth_of_field) << ", fog " << treatment(config.detail.fog)
-         << ", vsync " << (config.vsync ? "on" : "game") << ", power " << config.power << ", frame wait " << (config.frame_wait_sleep ? "sleep" : "spin") << ", hud " << config.touch.hud
+         << ", vsync " << (config.vsync ? "on" : "game") << ", power " << config.power << ", frame wait " << (config.frame_wait_sleep ? "sleep" : "spin") << ", d3d9 worker " << (config.d3d9_worker ? "on" : "off") << ", hud " << config.touch.hud
          << ", full map " << (config.detail.full_map ? "on" : "off")
          << ", game files through " << (config.nue_files ? "NUE's file system" : "std::filesystem");
     if (!config.pack_dir.empty()) text << ", packages " << config.pack_dir.string() << " (" << (effective_pack_first(config) ? "package first" : "loose file first") << ", cache " << config.pack_cache_mb << " MB)";
@@ -970,7 +986,7 @@ int run(int argc, char** argv) {
         options.display = services.display.get();
         FrameHint frame_hint;   // the game thread's performance hint: created below on this thread (the guest's main thread), reported at each Present
         if (upscaling.provider != NUE_UPSCALER_NONE) { frame_hint.next = &nfsu2::launcher::Upscaling::present; frame_hint.next_user = &upscaling; }
-        options.d3d9_device = [base = d3d9_device_on_nue_gfx(gfx), &frame_hint, &config](uint32_t hwnd, uint32_t width, uint32_t height, const nue::d3d9::LayerOptions& layer_options, std::string& error) {
+        options.d3d9_device = [base = d3d9_device_on_nue_gfx(gfx, config.d3d9_worker), &frame_hint, &config](uint32_t hwnd, uint32_t width, uint32_t height, const nue::d3d9::LayerOptions& layer_options, std::string& error) {
             nue::d3d9::LayerOptions options_for_run = layer_options;
             if (const uint32_t msaa = nfsu2::launcher::msaa_override(config.upscale)) options_for_run.msaa_override = msaa;   // [upscale] msaa (auto: none on phones)
             auto device = base(hwnd, width, height, options_for_run, error);
@@ -1063,9 +1079,17 @@ int run(int argc, char** argv) {
 #if defined(__ANDROID__)
         // Once a minute: the process' mappings and resident memory. A phone has a hard limit of mappings per process (vm.max_map_count, not readable by
         // an app); the game stopped after about 15 minutes when a new thread could not map its stack.
+#if defined(NFSU2_PGO_GENERATE)
+        static const std::string profile_file = (config.log_dir / "nfsu2.profraw").string();
+        __llvm_profile_set_filename(profile_file.c_str());
+        say("profile-guided build: the profile is written to " + profile_file + " once a minute");
+#endif
         std::thread([] {
             for (;;) {
                 std::this_thread::sleep_for(std::chrono::seconds(60));
+#if defined(NFSU2_PGO_GENERATE)
+                __llvm_profile_write_file();
+#endif
                 size_t maps = 0;
                 if (std::ifstream f("/proc/self/maps"); f) for (std::string line; std::getline(f, line);) ++maps;
                 std::string rss = "?";

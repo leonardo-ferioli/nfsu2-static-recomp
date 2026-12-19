@@ -1762,10 +1762,12 @@ void D3D9Group::install() {
 }
 
 #if NFSU2_HAVE_NUE
-decltype(Win32LayerOptions::d3d9_device) d3d9_device_on_nue_gfx(nue_gfx gfx) {
-    return [gfx](uint32_t, uint32_t, uint32_t, const d9::LayerOptions& options, std::string& error) -> std::unique_ptr<d9::GfxDevice> {
+decltype(Win32LayerOptions::d3d9_device) d3d9_device_on_nue_gfx(nue_gfx gfx, bool worker) {
+    return [gfx, worker](uint32_t, uint32_t, uint32_t, const d9::LayerOptions& options, std::string& error) -> std::unique_ptr<d9::GfxDevice> {
         if (!gfx) { error = "no nue_gfx context"; return nullptr; }
-        return d9::create_gfx_device(gfx, options, error);   // MANAGED context made on this thread; the back buffer size comes with the game's Reset
+        d9::GfxDeviceOptions device_options;
+        device_options.worker_thread = worker;
+        return d9::create_gfx_device(gfx, options, device_options, error);   // MANAGED context made on this thread; the back buffer size comes with the game's Reset
     };
 }
 #endif
