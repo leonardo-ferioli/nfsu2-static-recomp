@@ -74,11 +74,10 @@ void token_draw(Cpu& c) {
     f32_at(frame + 0x10) = x + width;
 }
 
-// The game's load of GLOBALB.LZC (FUN_0057fb40, right after GLOBALA's), then the hub's own bundle the way the game loads GLOBALA
-// (FUN_0057fb00: open the bundle as a resource file, FUN_0057cef0; load it, FUN_0057bd70; serve the loads until none is pending,
-// FUN_0057ef60 while [0x864f54]): the hub's assets load as a module's, in a file of their own, and the game's bundles stay as they are.
-// Not between GLOBALA and GLOBALB: there, the game crashed unpacking GLOBALB (its buffer is had after the hub's bundle took memory). So
-// GLOBALB's load, which the game does not wait for, is waited for here first.
+// The game's load of GLOBALA.BUN (FUN_0057fb00: open the bundle as a resource file, FUN_0057cef0; load it, FUN_0057bd70; serve the loads
+// until none is pending, FUN_0057ef60 while [0x864f54]), then the hub's own bundle the same way, as the game waits for GLOBALA: the
+// hub's assets load as a module's, in a file of their own, and the game's bundles stay as they are. (Waiting here for GLOBALB, which
+// the game does not wait for, served loads early and the game crashed in its audio streams at the first loading screen.)
 uint32_t g_extra_bundle = 0;                        // the hub's bundle's path, as a guest string
 uint32_t g_loads_pending = 0;                       // the count of pending loads (0x864f54), from the spec
 
@@ -86,10 +85,9 @@ void serve_loads() {
     while (g_loads_pending && u32_at(g_loads_pending)) call_function("fn_console_hub_resource_service", 0, 0, {});
 }
 
-void load_globalb(Cpu& c) {
-    call_original("console_hub_load_globalb", reg(c, ECX), reg(c, EDX), {});
+void load_globala(Cpu& c) {
+    call_original("console_hub_load_globala", reg(c, ECX), reg(c, EDX), {});
     if (!g_extra_bundle) return;
-    serve_loads();
     const uint32_t file = call_function("fn_console_hub_resource_file", 0, 0, {g_extra_bundle, 1, 0, 0, 0});
     if (!file) {
         std::fprintf(stderr, "console hub: the hub's bundle could not be opened\n");
@@ -215,8 +213,8 @@ std::string install_console_hub_details(const ConsoleHubAnswers& answers) {
         static const std::string bundle = answers.extra_bundle;   // the 32-bit host hands the guest this very string: keep it alive
         g_extra_bundle = guest_text(bundle);
         g_loads_pending = get_var("console_hub_loads_pending");
-        install_hook("console_hub_load_globalb", load_globalb);
-        done += std::string(done.empty() ? "" : "; ") + "the hub's bundle " + bundle + " loads after GLOBALB";
+        install_hook("console_hub_load_globala", load_globala);
+        done += std::string(done.empty() ? "" : "; ") + "the hub's bundle " + bundle + " loads after GLOBALA";
     }
     if (answers.loading_screen && answers.fill_loading_screen) {
         static const std::string name = answers.loading_screen;   // the 32-bit host hands the guest this very string: keep it alive
