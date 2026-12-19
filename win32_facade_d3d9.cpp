@@ -30,6 +30,7 @@
 #include "nue/shader/d3d9_shader.hpp"
 #include "platform/display.hpp"
 #include "platform/null/null_platform.hpp"
+#include <bitset>
 #include <array>
 #include <algorithm>
 #include <bit>
@@ -107,6 +108,18 @@ enum class Kind : uint8_t { d3d, device, texture, cube_texture, vertex_buffer, i
 enum class SurfaceKind : uint8_t { back_buffer, render_target, depth_stencil, system_memory, texture_level };
 
 // What one guest COM object stands for. The guest sees only the block at `address` (its first word is the vtable).
+// A value a state block sets (BeginStateBlock .. EndStateBlock, or CreateStateBlock), kept by the facade: Apply puts it into the Get* mirror of the
+// device and marks it known (see DeviceState), as the layer applies the block. Object values (value = the object's address) hold a reference while
+// the block lives, as Direct3D 9's blocks do.
+struct BlockOp {
+    enum What : uint8_t { rs, ss, tss, texture, stream, indices, declaration, fvf, vertex_shader, pixel_shader, vs_f, ps_f } what = rs;
+    uint8_t index = 0;                                     // sampler, stage, stream or constant register
+    uint16_t type = 0;                                     // render state, sampler state or stage state
+    uint32_t value = 0, offset = 0, stride = 0;
+    d9::Float4 f{};
+    bool holds_object() const { return what == texture || what == stream || what == indices || what == declaration || what == vertex_shader || what == pixel_shader; }
+};
+
 struct Object {
     Kind kind = Kind::d3d;
     uint32_t address = 0;
@@ -129,6 +142,7 @@ struct Object {
     bool levels_auto = false;                              // created with Levels = 0 (the whole chain)
     bool surface_locked = false;
     std::vector<uint8_t> blob;                             // a declaration's elements, a shader's tokens
+    std::vector<BlockOp> block_ops;                        // a state block: what it sets
     std::map<std::array<uint8_t, 16>, std::vector<uint8_t>> private_data;
     uint32_t priority = 0;
 };
@@ -169,6 +183,24 @@ struct DeviceState {
     uint32_t cursor = 1;
     bool in_scene = false, recording = false;
     d9::StateBlockId recording_id;
+    std::vector<BlockOp> recording_ops;                    // between BeginStateBlock and EndStateBlock
+    // Which of the values above are known to be what the layer has. A Set* of a known value is a no-op in Direct3D 9: the facade returns at once,
+    // without the object lookup, the reference counting and the layer's queue (the game sets the same states again and again). Nothing is known after
+    // Reset; a Set* outside a state block, and a block's Apply, make what they set known.
+    std::bitset<256> rs_known;
+    std::bitset<16 * 14> ss_known;
+    std::bitset<8 * 33> tss_known;
+    std::bitset<16> texture_known, stream_known;
+    bool indices_known = false, vs_known = false, ps_known = false, format_known = false;   // format: the declaration or the FVF
+    std::array<d9::Float4, 256> vs_f{};                    // float shader constants as set: Get*ShaderConstantF is answered here when known
+    std::array<d9::Float4, 224> ps_f{};
+    std::bitset<256> vs_f_known;
+    std::bitset<224> ps_f_known;
+    void forget_known() {
+        rs_known.reset(); ss_known.reset(); tss_known.reset(); texture_known.reset(); stream_known.reset();
+        indices_known = vs_known = ps_known = format_known = false;
+        vs_f_known.reset(); ps_f_known.reset();
+    }
 };
 
 GuestPlatform* g_log_platform = nullptr;
@@ -334,6 +366,32 @@ struct D3D9Group {
         if (old) release(old);
     }
 
+    // A state block's Apply: its values into the Get* mirror, and known (see DeviceState). A block that sets both a declaration and an FVF leaves the
+    // vertex format unknown: the layer applies the two in its own order.
+    void apply_block_ops(DeviceState& d, const std::vector<BlockOp>& ops) {
+        bool declaration = false, fvf = false;
+        for (const BlockOp& op : ops) switch (op.what) {
+        case BlockOp::rs: d.render_state[op.type] = op.value; d.rs_known[op.type] = true; break;
+        case BlockOp::ss: d.sampler[op.index][op.type] = op.value; d.ss_known[size_t(op.index) * 14 + op.type] = true; break;
+        case BlockOp::tss: d.stage[op.index][op.type] = op.value; d.tss_known[size_t(op.index) * 33 + op.type] = true; break;
+        case BlockOp::texture: bind(d.textures[op.index], op.value); d.texture_known[op.index] = true; break;
+        case BlockOp::stream: bind(d.streams[op.index], op.value); d.stream_offset[op.index] = op.offset; d.stream_stride[op.index] = op.stride; d.stream_known[op.index] = true; break;
+        case BlockOp::indices: bind(d.indices, op.value); d.indices_known = true; break;
+        case BlockOp::declaration: bind(d.declaration, op.value); d.fvf = 0; d.format_known = true; declaration = true; break;
+        case BlockOp::fvf: d.fvf = op.value; bind(d.declaration, 0); d.format_known = true; fvf = true; break;
+        case BlockOp::vertex_shader: bind(d.vertex_shader, op.value); d.vs_known = true; break;
+        case BlockOp::pixel_shader: bind(d.pixel_shader, op.value); d.ps_known = true; break;
+        case BlockOp::vs_f: d.vs_f[op.index] = op.f; d.vs_f_known[op.index] = true; break;
+        case BlockOp::ps_f: d.ps_f[op.index] = op.f; d.ps_f_known[op.index] = true; break;
+        }
+        if (declaration && fvf) d.format_known = false;
+    }
+    // Recording a state block: what it sets (an object it names holds a reference from now on)
+    void record_op(DeviceState& d, const BlockOp& op) {
+        if (op.holds_object() && op.value) add_ref(op.value);
+        d.recording_ops.push_back(op);
+    }
+
     void destroy(uint32_t address) {
         auto it = objects.find(address);
         if (it == objects.end()) return;
@@ -365,7 +423,10 @@ struct D3D9Group {
             break;
         case Kind::declaration: if (L) L->destroy(o->declaration); break;
         case Kind::vertex_shader: case Kind::pixel_shader: if (L) L->destroy(o->shader); break;
-        case Kind::state_block: if (L) L->destroy(o->block); break;
+        case Kind::state_block:
+            if (L) L->destroy(o->block);
+            for (const BlockOp& op : o->block_ops) if (op.holds_object() && op.value) release(op.value);
+            break;
         case Kind::swap_chain: release(o->device); break;
         case Kind::device: if (dev && dev->address == address) teardown_device(); break;
         default: break;
@@ -408,6 +469,7 @@ struct D3D9Group {
 
     // ---- the device's state as Direct3D 9 has it after CreateDevice and Reset (measured on the real runtime with nue_defaults_test)
     void reset_shadows(DeviceState& d, bool depth_buffer) {
+        d.forget_known();   // the layer went back to its defaults
         static const uint32_t render_defaults[][2] = {
             {7, 1}, {8, 3}, {9, 2}, {14, 1}, {16, 1}, {19, 2}, {20, 1}, {22, 3}, {23, 4}, {25, 8}, {37, 0x3f800000}, {38, 0x3f800000}, {53, 1}, {54, 1}, {55, 1}, {56, 8}, {58, 0xffffffff}, {59, 0xffffffff}, {60, 0xffffffff},
             {136, 1}, {137, 1}, {141, 1}, {142, 1}, {145, 1}, {146, 2}, {154, 0x3f800000}, {155, 0x3f800000}, {158, 0x3f800000}, {161, 1}, {162, 0xffffffff}, {166, 0x43800000}, {168, 0xf}, {171, 1}, {172, 3}, {173, 1},
@@ -1356,10 +1418,18 @@ void D3D9Group::install() {
     });
     method(dv, "Device::SetClipPlane", 3, [](Cpu&) -> uint32_t { return kOk; });
     method(dv, "Device::GetClipPlane", 3, [](Cpu& c) -> uint32_t { if (arg(c, 2)) put_words(arg(c, 2), {0, 0, 0, 0}); return kOk; });
-    method(dv, "Device::SetRenderState", 3, [D](Cpu& c) -> uint32_t {
-        if (!D()) return kInvalidCall;
-        if (!D()->recording && arg(c, 1) < 256) D()->render_state[arg(c, 1)] = arg(c, 2);
-        D()->layer->set_render_state(arg(c, 1), arg(c, 2));
+    method(dv, "Device::SetRenderState", 3, [g, D](Cpu& c) -> uint32_t {
+        DeviceState* d = D();
+        if (!d) return kInvalidCall;
+        const uint32_t state = arg(c, 1), value = arg(c, 2);
+        if (state < 256) {
+            if (d->recording) { BlockOp op; op.what = BlockOp::rs; op.type = uint16_t(state); op.value = value; g->record_op(*d, op); }
+            else {
+                if (d->rs_known[state] && d->render_state[state] == value) return kOk;
+                d->render_state[state] = value; d->rs_known[state] = true;
+            }
+        }
+        d->layer->set_render_state(state, value);
         return kOk;
     });
     method(dv, "Device::GetRenderState", 3, [D](Cpu& c) -> uint32_t { if (!D() || !arg(c, 2) || arg(c, 1) >= 256) return kInvalidCall; put(arg(c, 2), D()->render_state[arg(c, 1)]); return kOk; });
@@ -1368,12 +1438,14 @@ void D3D9Group::install() {
         if (!d || !arg(c, 2) || d->recording) return kInvalidCall;
         d9::Device& l = *d->layer;
         const d9::StateBlockId id = l.begin_state_block();
-        for (uint32_t i = 0; i < 256; ++i) if (d->render_state[i] || i == 7) l.set_render_state(i, d->render_state[i]);
-        for (uint32_t s = 0; s < 16; ++s) for (uint32_t t = 1; t < 14; ++t) l.set_sampler_state(s, t, d->sampler[s][t]);
-        for (uint32_t s = 0; s < 8; ++s) for (uint32_t t = 1; t < 33; ++t) l.set_texture_stage_state(s, t, d->stage[s][t]);
+        std::vector<BlockOp> ops;
+        for (uint32_t i = 0; i < 256; ++i) if (d->render_state[i] || i == 7) { l.set_render_state(i, d->render_state[i]); BlockOp op; op.what = BlockOp::rs; op.type = uint16_t(i); op.value = d->render_state[i]; ops.push_back(op); }
+        for (uint32_t s = 0; s < 16; ++s) for (uint32_t t = 1; t < 14; ++t) { l.set_sampler_state(s, t, d->sampler[s][t]); BlockOp op; op.what = BlockOp::ss; op.index = uint8_t(s); op.type = uint16_t(t); op.value = d->sampler[s][t]; ops.push_back(op); }
+        for (uint32_t s = 0; s < 8; ++s) for (uint32_t t = 1; t < 33; ++t) { l.set_texture_stage_state(s, t, d->stage[s][t]); BlockOp op; op.what = BlockOp::tss; op.index = uint8_t(s); op.type = uint16_t(t); op.value = d->stage[s][t]; ops.push_back(op); }
         l.end_state_block(id);
         Object& b = g->make(Kind::state_block);
         b.block = id;
+        b.block_ops = std::move(ops);
         put(arg(c, 2), b.address);
         return kOk;
     });
@@ -1381,6 +1453,7 @@ void D3D9Group::install() {
         if (!D() || D()->recording) return kInvalidCall;
         D()->recording_id = D()->layer->begin_state_block();
         D()->recording = true;
+        D()->recording_ops.clear();
         return kOk;
     });
     method(dv, "Device::EndStateBlock", 2, [g, D](Cpu& c) -> uint32_t {
@@ -1389,6 +1462,8 @@ void D3D9Group::install() {
         D()->recording = false;
         Object& b = g->make(Kind::state_block);
         b.block = D()->recording_id;
+        b.block_ops = std::move(D()->recording_ops);
+        D()->recording_ops.clear();
         put(arg(c, 1), b.address);
         return kOk;
     });
@@ -1405,26 +1480,41 @@ void D3D9Group::install() {
         DeviceState* d = D();
         if (!d) return kInvalidCall;
         if (arg(c, 1) >= 16) return kOk;   // displacement-map and vertex-texture samplers
+        const uint32_t stage = arg(c, 1);
+        if (!d->recording && d->texture_known[stage] && d->textures[stage] == arg(c, 2)) return kOk;   // bound already: a bound texture is alive (the slot holds a reference)
         Object* t = arg(c, 2) ? g->texture_of(arg(c, 2)) : nullptr;
         if (arg(c, 2) && !t) return kInvalidCall;
-        d->layer->set_texture(arg(c, 1), t ? t->texture : d9::TextureId{});
-        if (!d->recording) g->bind(d->textures[arg(c, 1)], t ? t->address : 0);
+        d->layer->set_texture(stage, t ? t->texture : d9::TextureId{});
+        if (d->recording) { BlockOp op; op.what = BlockOp::texture; op.index = uint8_t(stage); op.value = t ? t->address : 0; g->record_op(*d, op); }
+        else { g->bind(d->textures[stage], t ? t->address : 0); d->texture_known[stage] = true; }
         return kOk;
     });
     method(dv, "Device::GetTextureStageState", 4, [D](Cpu& c) -> uint32_t { if (!D() || !arg(c, 3) || arg(c, 1) >= 8 || arg(c, 2) >= 33) return kInvalidCall; put(arg(c, 3), D()->stage[arg(c, 1)][arg(c, 2)]); return kOk; });
-    method(dv, "Device::SetTextureStageState", 4, [D](Cpu& c) -> uint32_t {
-        if (!D()) return kInvalidCall;
-        if (arg(c, 1) >= 8 || arg(c, 2) >= 33) return kOk;
-        if (!D()->recording) D()->stage[arg(c, 1)][arg(c, 2)] = arg(c, 3);
-        D()->layer->set_texture_stage_state(arg(c, 1), arg(c, 2), arg(c, 3));
+    method(dv, "Device::SetTextureStageState", 4, [g, D](Cpu& c) -> uint32_t {
+        DeviceState* d = D();
+        if (!d) return kInvalidCall;
+        const uint32_t stage = arg(c, 1), type = arg(c, 2), value = arg(c, 3);
+        if (stage >= 8 || type >= 33) return kOk;
+        if (d->recording) { BlockOp op; op.what = BlockOp::tss; op.index = uint8_t(stage); op.type = uint16_t(type); op.value = value; g->record_op(*d, op); }
+        else {
+            if (d->tss_known[stage * 33 + type] && d->stage[stage][type] == value) return kOk;
+            d->stage[stage][type] = value; d->tss_known[stage * 33 + type] = true;
+        }
+        d->layer->set_texture_stage_state(stage, type, value);
         return kOk;
     });
     method(dv, "Device::GetSamplerState", 4, [D](Cpu& c) -> uint32_t { if (!D() || !arg(c, 3) || arg(c, 1) >= 16 || arg(c, 2) >= 14) return kInvalidCall; put(arg(c, 3), D()->sampler[arg(c, 1)][arg(c, 2)]); return kOk; });
     method(dv, "Device::SetSamplerState", 4, [g, D](Cpu& c) -> uint32_t {
-        if (!D()) return kInvalidCall;
-        if (arg(c, 1) >= 16 || arg(c, 2) >= 14) return kOk;
-        if (!D()->recording) D()->sampler[arg(c, 1)][arg(c, 2)] = arg(c, 3);
-        D()->layer->set_sampler_state(arg(c, 1), arg(c, 2), (g->no_mips && arg(c, 2) == kSampMipFilter) ? kTexfNone : arg(c, 3));
+        DeviceState* d = D();
+        if (!d) return kInvalidCall;
+        const uint32_t sampler = arg(c, 1), type = arg(c, 2), value = arg(c, 3);
+        if (sampler >= 16 || type >= 14) return kOk;
+        if (d->recording) { BlockOp op; op.what = BlockOp::ss; op.index = uint8_t(sampler); op.type = uint16_t(type); op.value = value; g->record_op(*d, op); }
+        else {
+            if (d->ss_known[sampler * 14 + type] && d->sampler[sampler][type] == value) return kOk;
+            d->sampler[sampler][type] = value; d->ss_known[sampler * 14 + type] = true;
+        }
+        d->layer->set_sampler_state(sampler, type, (g->no_mips && type == kSampMipFilter) ? kTexfNone : value);
         return kOk;
     });
     method(dv, "Device::ValidateDevice", 2, [](Cpu& c) -> uint32_t { put(arg(c, 1), 1); return kOk; });
@@ -1470,18 +1560,22 @@ void D3D9Group::install() {
     });
     method(dv, "Device::SetVertexDeclaration", 2, [g, D](Cpu& c) -> uint32_t {
         DeviceState* d = D();
+        if (d && !d->recording && arg(c, 1) && d->format_known && d->declaration == arg(c, 1) && !d->fvf) return kOk;
         Object* decl = arg(c, 1) ? g->find(arg(c, 1), Kind::declaration) : nullptr;
         if (!d || (arg(c, 1) && !decl)) return kInvalidCall;
         d->layer->set_vertex_declaration(decl ? decl->declaration : d9::DeclarationId{});
-        if (!d->recording) { g->bind(d->declaration, decl ? decl->address : 0); d->fvf = 0; }
+        if (d->recording) { BlockOp op; op.what = BlockOp::declaration; op.value = decl ? decl->address : 0; g->record_op(*d, op); }
+        else { g->bind(d->declaration, decl ? decl->address : 0); d->fvf = 0; d->format_known = true; }
         return kOk;
     });
     method(dv, "Device::GetVertexDeclaration", 2, [g, D](Cpu& c) -> uint32_t { if (!D() || !arg(c, 1)) return kInvalidCall; if (D()->declaration) g->add_ref(D()->declaration); put(arg(c, 1), D()->declaration); return kOk; });
     method(dv, "Device::SetFVF", 2, [g, D](Cpu& c) -> uint32_t {
         DeviceState* d = D();
         if (!d) return kInvalidCall;
+        if (!d->recording && d->format_known && !d->declaration && d->fvf == arg(c, 1)) return kOk;
         d->layer->set_fvf(arg(c, 1));
-        if (!d->recording) { d->fvf = arg(c, 1); g->bind(d->declaration, 0); }
+        if (d->recording) { BlockOp op; op.what = BlockOp::fvf; op.value = arg(c, 1); g->record_op(*d, op); }
+        else { d->fvf = arg(c, 1); g->bind(d->declaration, 0); d->format_known = true; }
         return kOk;
     });
     method(dv, "Device::GetFVF", 2, [D](Cpu& c) -> uint32_t { if (!D() || !arg(c, 1)) return kInvalidCall; put(arg(c, 1), D()->fvf); return kOk; });
@@ -1503,10 +1597,12 @@ void D3D9Group::install() {
     };
     auto set_shader = [g, D](Cpu& c, bool pixel) -> uint32_t {
         DeviceState* d = D();
+        if (d && !d->recording && (pixel ? d->ps_known : d->vs_known) && (pixel ? d->pixel_shader : d->vertex_shader) == arg(c, 1)) return kOk;
         Object* s = arg(c, 1) ? g->find(arg(c, 1), pixel ? Kind::pixel_shader : Kind::vertex_shader) : nullptr;
         if (!d || (arg(c, 1) && !s)) return kInvalidCall;
         if (pixel) d->layer->set_pixel_shader(s ? s->shader : d9::ShaderId{}); else d->layer->set_vertex_shader(s ? s->shader : d9::ShaderId{});
-        if (!d->recording) g->bind(pixel ? d->pixel_shader : d->vertex_shader, s ? s->address : 0);
+        if (d->recording) { BlockOp op; op.what = pixel ? BlockOp::pixel_shader : BlockOp::vertex_shader; op.value = s ? s->address : 0; g->record_op(*d, op); }
+        else { g->bind(pixel ? d->pixel_shader : d->vertex_shader, s ? s->address : 0); (pixel ? d->ps_known : d->vs_known) = true; }
         return kOk;
     };
     auto get_shader = [g, D](Cpu& c, bool pixel) -> uint32_t {
@@ -1517,15 +1613,34 @@ void D3D9Group::install() {
         return kOk;
     };
     // (this, start, data, count)
-    auto set_f = [D](Cpu& c, bool pixel) -> uint32_t {
-        if (!D() || !arg(c, 2) || arg(c, 1) + arg(c, 3) > (pixel ? 224u : 256u)) return kInvalidCall;
-        const std::span<const d9::Float4> v(ptr<const d9::Float4>(arg(c, 2)), arg(c, 3));
-        if (pixel) D()->layer->set_pixel_shader_constants_f(arg(c, 1), v); else D()->layer->set_vertex_shader_constants_f(arg(c, 1), v);
+    // A register range is known when every register in it is (see DeviceState); the values are kept here so that a repeated set is not queued and a
+    // get does not have to ask the layer (which, on a worker thread, would wait for it).
+    auto f_known = [](DeviceState& d, bool pixel, uint32_t start, uint32_t count) {
+        for (uint32_t i = start; i < start + count; ++i) if (!(pixel ? d.ps_f_known[i] : d.vs_f_known[i])) return false;
+        return true;
+    };
+    auto set_f = [g, D, f_known](Cpu& c, bool pixel) -> uint32_t {
+        DeviceState* d = D();
+        if (!d || !arg(c, 2) || arg(c, 1) + arg(c, 3) > (pixel ? 224u : 256u)) return kInvalidCall;
+        const uint32_t start = arg(c, 1), count = arg(c, 3);
+        const d9::Float4* in = ptr<const d9::Float4>(arg(c, 2));
+        d9::Float4* mirror = (pixel ? d->ps_f.data() : d->vs_f.data()) + start;
+        if (d->recording) {
+            for (uint32_t i = 0; i < count; ++i) { BlockOp op; op.what = pixel ? BlockOp::ps_f : BlockOp::vs_f; op.index = uint8_t(start + i); op.f = in[i]; g->record_op(*d, op); }
+        } else {
+            if (f_known(*d, pixel, start, count) && std::memcmp(mirror, in, size_t(count) * sizeof(d9::Float4)) == 0) return kOk;
+            std::memcpy(mirror, in, size_t(count) * sizeof(d9::Float4));
+            for (uint32_t i = start; i < start + count; ++i) { if (pixel) d->ps_f_known[i] = true; else d->vs_f_known[i] = true; }
+        }
+        const std::span<const d9::Float4> v(in, count);
+        if (pixel) d->layer->set_pixel_shader_constants_f(start, v); else d->layer->set_vertex_shader_constants_f(start, v);
         return kOk;
     };
-    auto get_f = [D](Cpu& c, bool pixel) -> uint32_t {
-        if (!D() || !arg(c, 2) || arg(c, 1) + arg(c, 3) > (pixel ? 224u : 256u)) return kInvalidCall;
-        return D()->layer->get_shader_constants_f(pixel, arg(c, 1), ptr<d9::Float4>(arg(c, 2)), arg(c, 3)) ? kOk : kInvalidCall;
+    auto get_f = [D, f_known](Cpu& c, bool pixel) -> uint32_t {
+        DeviceState* d = D();
+        if (!d || !arg(c, 2) || arg(c, 1) + arg(c, 3) > (pixel ? 224u : 256u)) return kInvalidCall;
+        if (f_known(*d, pixel, arg(c, 1), arg(c, 3))) { std::memcpy(ptr<void>(arg(c, 2)), (pixel ? d->ps_f.data() : d->vs_f.data()) + arg(c, 1), size_t(arg(c, 3)) * sizeof(d9::Float4)); return kOk; }
+        return d->layer->get_shader_constants_f(pixel, arg(c, 1), ptr<d9::Float4>(arg(c, 2)), arg(c, 3)) ? kOk : kInvalidCall;
     };
     auto set_i = [D](Cpu& c, bool pixel) -> uint32_t {
         if (!D() || !arg(c, 2) || arg(c, 1) + arg(c, 3) > 16) return kInvalidCall;
@@ -1564,10 +1679,13 @@ void D3D9Group::install() {
     method(dv, "Device::GetVertexShaderConstantB", 4, [get_b](Cpu& c) { return get_b(c, false); });
     method(dv, "Device::SetStreamSource", 5, [g, D](Cpu& c) -> uint32_t {   // (this, stream, buffer, offset, stride)
         DeviceState* d = D();
+        const uint32_t stream = arg(c, 1);
+        if (d && stream < 16 && !d->recording && d->stream_known[stream] && d->streams[stream] == arg(c, 2) && d->stream_offset[stream] == arg(c, 3) && d->stream_stride[stream] == arg(c, 4)) return kOk;
         Object* b = arg(c, 2) ? g->find(arg(c, 2), Kind::vertex_buffer) : nullptr;
-        if (!d || arg(c, 1) >= 16 || (arg(c, 2) && !b)) return kInvalidCall;
-        d->layer->set_stream_source(arg(c, 1), b ? b->buffer : d9::BufferId{}, arg(c, 3), arg(c, 4));
-        if (!d->recording) { g->bind(d->streams[arg(c, 1)], b ? b->address : 0); d->stream_offset[arg(c, 1)] = arg(c, 3); d->stream_stride[arg(c, 1)] = arg(c, 4); }
+        if (!d || stream >= 16 || (arg(c, 2) && !b)) return kInvalidCall;
+        d->layer->set_stream_source(stream, b ? b->buffer : d9::BufferId{}, arg(c, 3), arg(c, 4));
+        if (d->recording) { BlockOp op; op.what = BlockOp::stream; op.index = uint8_t(stream); op.value = b ? b->address : 0; op.offset = arg(c, 3); op.stride = arg(c, 4); g->record_op(*d, op); }
+        else { g->bind(d->streams[stream], b ? b->address : 0); d->stream_offset[stream] = arg(c, 3); d->stream_stride[stream] = arg(c, 4); d->stream_known[stream] = true; }
         return kOk;
     });
     method(dv, "Device::GetStreamSource", 5, [g, D](Cpu& c) -> uint32_t {
@@ -1583,10 +1701,12 @@ void D3D9Group::install() {
     method(dv, "Device::GetStreamSourceFreq", 3, [](Cpu& c) -> uint32_t { put(arg(c, 2), 1); return kOk; });
     method(dv, "Device::SetIndices", 2, [g, D](Cpu& c) -> uint32_t {
         DeviceState* d = D();
+        if (d && !d->recording && d->indices_known && d->indices == arg(c, 1)) return kOk;
         Object* b = arg(c, 1) ? g->find(arg(c, 1), Kind::index_buffer) : nullptr;
         if (!d || (arg(c, 1) && !b)) return kInvalidCall;
         d->layer->set_indices(b ? b->buffer : d9::BufferId{});
-        if (!d->recording) g->bind(d->indices, b ? b->address : 0);
+        if (d->recording) { BlockOp op; op.what = BlockOp::indices; op.value = b ? b->address : 0; g->record_op(*d, op); }
+        else { g->bind(d->indices, b ? b->address : 0); d->indices_known = true; }
         return kOk;
     });
     method(dv, "Device::GetIndices", 2, [g, D](Cpu& c) -> uint32_t { if (!D() || !arg(c, 1)) return kInvalidCall; if (D()->indices) g->add_ref(D()->indices); put(arg(c, 1), D()->indices); return kOk; });
@@ -1732,7 +1852,13 @@ void D3D9Group::install() {
     unknown(sb, Kind::state_block);
     method(sb, "StateBlock::GetDevice", 2, get_device);
     method(sb, "StateBlock::Capture", 1, [](Cpu&) -> uint32_t { return kOk; });   // as the dll: the block keeps what was recorded when it was made
-    method(sb, "StateBlock::Apply", 1, [g](Cpu& c) -> uint32_t { Object* b = g->find(arg(c, 0), Kind::state_block); if (!b || !g->layer()) return kInvalidCall; g->layer()->apply(b->block); return kOk; });
+    method(sb, "StateBlock::Apply", 1, [g](Cpu& c) -> uint32_t {
+        Object* b = g->find(arg(c, 0), Kind::state_block);
+        if (!b || !g->layer()) return kInvalidCall;
+        g->layer()->apply(b->block);
+        if (g->dev && !g->dev->recording) g->apply_block_ops(*g->dev, b->block_ops);
+        return kOk;
+    });
     finish(Kind::state_block, sb);
 
     // ---- IDirect3DSwapChain9: Present, GetFrontBufferData, GetBackBuffer, GetRasterStatus, GetDisplayMode, GetDevice, GetPresentParameters
