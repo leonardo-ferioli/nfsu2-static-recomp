@@ -14,6 +14,8 @@
 
 namespace nfsu2raw {
 
-decltype(Win32LayerOptions::d3d9_device) d3d9_device_on_nue_gfx(nue_gfx gfx);
+// worker: the device runs on a worker thread of its own (nue::d3d9::GfxDeviceOptions::worker_thread): this thread only records the game's Direct3D
+// calls; the layer, the bgfx adapter and nue_gfx_present run on the worker, which holds nue_gfx's render thread while the device lives.
+decltype(Win32LayerOptions::d3d9_device) d3d9_device_on_nue_gfx(nue_gfx gfx, bool worker = false);
 
 }  // namespace nfsu2raw

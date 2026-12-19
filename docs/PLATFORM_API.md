@@ -508,7 +508,7 @@ cache and `d3d_shadow.hpp`; the vsync rewrite of the present interval; the light
   To capture (from this worktree's build; `package_launcher.py` needs the game-data folder next to the repository, so `dist\NFSU2-static` is not rebuilt):
 
   ```
-  & "C:\Users\Leonardo\Projects\NFSU2 REINGENIER\raw_recomp\.claude\worktrees\platform-api-5da14e\build32\nfsu2_launcher.exe" --game-dir "C:\Users\Leonardo\Projects\NFSU2 REINGENIER\data game (pc)" --record-d3d9 "C:\Users\Leonardo\Projects\NFSU2 REINGENIER\captures\menu" --record-frames 120 --record-capture-every 20
+  & "<repo>\build32\nfsu2_launcher.exe" --game-dir "<game data folder>" --record-d3d9 "<captures folder>\menu" --record-frames 120 --record-capture-every 20
   ```
 
   One run per scene (folder names `menu`, `loading`, `race`): start the game, go to the scene, press **F9** once (a window of 120 frames is recorded; F9 again opens another
@@ -546,12 +546,12 @@ cache and `d3d_shadow.hpp`; the vsync rewrite of the present interval; the light
 ## Appendix: the numbers
 
 ```
-python tools/platform_inventory.py --trace "C:\Users\Leonardo\Projects\NFSU2 REINGENIER\raw_recomp\dist\NFSU2-static\logs\native_trace.log"
+python tools/platform_inventory.py --trace "<repo>\dist\NFSU2-static\logs\native_trace.log"
 ```
 
 prints the import, COM and per-frame tables for any trace. To widen the inventory before the recorder exists, the user can run a longer session with the
 profile on and send `logs\native_trace.log`:
 
 ```
-$env:NFSU2_PROFILE = "1"; & "C:\Users\Leonardo\Projects\NFSU2 REINGENIER\raw_recomp\dist\NFSU2-static\nfsu2_launcher.exe" --game-dir "C:\Users\Leonardo\Projects\NFSU2 REINGENIER\data game (pc)"
+$env:NFSU2_PROFILE = "1"; & "<repo>\dist\NFSU2-static\nfsu2_launcher.exe" --game-dir "<game data folder>"
 ```

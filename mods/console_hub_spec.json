@@ -25,8 +25,32 @@
    "default": 7931700
   },
   {
-   "name": "hook_console_hub_push_package",
+   "name": "console_hub_loading_boot",
+   "default": 7970752
+  },
+  {
+   "name": "console_hub_loading_world",
+   "default": 8021044
+  },
+  {
+   "name": "hook_console_hub_show_object",
    "default": 0
+  },
+  {
+   "name": "hook_console_hub_console_only_objects",
+   "default": 0
+  },
+  {
+   "name": "hook_console_hub_token_draw",
+   "default": 0
+  },
+  {
+   "name": "hook_console_hub_load_globala",
+   "default": 0
+  },
+  {
+   "name": "console_hub_loads_pending",
+   "default": 8802132
   }
  ],
  "immediates": [],
@@ -156,6 +180,55 @@
    "value": 7931700,
    "var": "console_hub_loading_screen",
    "note": "the loading screen's name"
+  },
+  {
+   "insn": 5766928,
+   "byte": 5766929,
+   "value": 7970752,
+   "var": "console_hub_loading_boot",
+   "note": "loading_boot.fng's name, which the module sets to the console's screen"
+  },
+  {
+   "insn": 6306263,
+   "byte": 6306264,
+   "value": 7970752,
+   "var": "console_hub_loading_boot",
+   "note": "loading_boot.fng's name, which the module sets to the console's screen"
+  },
+  {
+   "insn": 6306280,
+   "byte": 6306281,
+   "value": 7970752,
+   "var": "console_hub_loading_boot",
+   "note": "loading_boot.fng's name, which the module sets to the console's screen"
+  },
+  {
+   "insn": 6306064,
+   "byte": 6306065,
+   "value": 8021044,
+   "var": "console_hub_loading_world",
+   "note": "HUD_World_Loading.fng's name, which the module sets to the console's screen"
+  },
+  {
+   "insn": 6306161,
+   "byte": 6306162,
+   "value": 8021044,
+   "var": "console_hub_loading_world",
+   "note": "HUD_World_Loading.fng's name, which the module sets to the console's screen"
+  },
+  {
+   "insn": 6306293,
+   "byte": 6306294,
+   "value": 8021044,
+   "var": "console_hub_loading_world",
+   "note": "HUD_World_Loading.fng's name, which the module sets to the console's screen"
+  },
+  {
+   "insn": 6306310,
+   "byte": 6306311,
+   "value": 8021044,
+   "var": "console_hub_loading_world",
+   "note": "HUD_World_Loading.fng's name, which the module sets to the console's screen"
   }
  ],
  "nops": [],
@@ -189,11 +262,32 @@
    "pop": 0
   },
   {
-   "name": "console_hub_push_package",
-   "begin": 5594368,
+   "name": "console_hub_show_object",
+   "begin": 5294672,
    "end": null,
    "mode": "function",
-   "pop": 20
+   "pop": 0
+  },
+  {
+   "name": "console_hub_console_only_objects",
+   "begin": 5359712,
+   "end": null,
+   "mode": "function",
+   "pop": 4
+  },
+  {
+   "name": "console_hub_token_draw",
+   "begin": 5358446,
+   "end": null,
+   "mode": "before",
+   "pop": 0
+  },
+  {
+   "name": "console_hub_load_globala",
+   "begin": 5765888,
+   "end": null,
+   "mode": "function",
+   "pop": 0
   }
  ],
  "data": [
@@ -233,9 +327,44 @@
    "byte": 5294480
   },
   {
-   "name": "fn_console_hub_push_package",
-   "address": 5594368,
-   "byte": 5594368
+   "name": "fn_console_hub_show_object",
+   "address": 5294672,
+   "byte": 5294672
+  },
+  {
+   "name": "fn_console_hub_console_only_objects",
+   "address": 5359712,
+   "byte": 5359712
+  },
+  {
+   "name": "fn_console_hub_load_globala",
+   "address": 5765888,
+   "byte": 5765888
+  },
+  {
+   "name": "fn_console_hub_resource_file",
+   "address": 5754608,
+   "byte": 5754608
+  },
+  {
+   "name": "fn_console_hub_resource_load",
+   "address": 5750128,
+   "byte": 5750128
+  },
+  {
+   "name": "fn_console_hub_resource_service",
+   "address": 5762912,
+   "byte": 5762912
+  },
+  {
+   "name": "fn_console_hub_token_icon",
+   "address": 5290768,
+   "byte": 5290768
+  },
+  {
+   "name": "fn_console_hub_add_quad",
+   "address": 5349312,
+   "byte": 5349312
   }
  ],
  "retargets": [],

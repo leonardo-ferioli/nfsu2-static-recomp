@@ -7,6 +7,7 @@
 //   reply.txt  written by the game: "#id <n>" and one answer per command; a snapshot answers when the picture is written.
 //   <layout>.ini  the layouts; snap_<n>.png  the snapshots; scene/  the still for modules/touch_hud/tools/touch_hud_editor.html (command "scene").
 #include <string>
+#include <vector>
 
 #include "nue/gfx.h"
 
@@ -26,5 +27,7 @@ bool hud_lab_game_hud_drawn(bool& known);
 bool hud_lab_any_hud_on_screen(bool& known);
 // The piece `key` drawn lately (Lab::key_drawn); `known` as above.
 bool hud_lab_key_drawn(uint16_t key, bool& known);
+// Lines for the log from the lab (a layout key found on a screen of another width ...), each said once.
+std::vector<std::string> hud_lab_take_notes();
 
 }  // namespace nfsu2::hudlab

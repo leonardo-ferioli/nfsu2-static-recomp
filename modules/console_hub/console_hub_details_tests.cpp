@@ -77,6 +77,21 @@ int main() {
     set_glyph_state(GlyphSet::xbox);
     check(help_glyph_now("JOY_EVENT_FENG_SELECT", 0) == hash("XBOX_A"), "mando de Xbox");
     check(help_glyph_now(nullptr, 0) == 0, "sin nombre");
+    // The PlayStation 2 draws in context 30 + control type (DETAILS_PS2.md): only FENG_PAD_RIGHT_ALTERNATE changes, to the left stick in
+    // context 34 (type 4); the other stick events, and every other type, keep the base icons.
+    set_glyph_state(GlyphSet::playstation);
+    set_detail_state(ConsolePlatform::ps2, 0);
+    check(help_glyph_now("JOY_EVENT_FENG_PAD_RIGHT_ALTERNATE", 0) == hash("PS2_RIGHTANALOG"), "PS2 tipo 0: stick derecho");
+    set_detail_state(ConsolePlatform::ps2, 4);
+    check(help_glyph_now("JOY_EVENT_FENG_PAD_RIGHT_ALTERNATE", 0) == hash("PS2_LEFTANALOG"), "PS2 tipo 4 (contexto 34): stick izquierdo");
+    check(help_glyph_now("JOY_EVENT_FENG_PAD_LEFT_ALTERNATE", 0) == hash("PS2_LEFTANALOG"), "PS2 tipo 4: el resto igual");
+    check(help_glyph_now("JOY_EVENT_FENG_SELECT", 0) == hash("PS2_CROSS"), "PS2 tipo 4: X igual");
+    set_detail_state(ConsolePlatform::ps2, 5);
+    check(help_glyph_now("JOY_EVENT_FENG_PAD_RIGHT_ALTERNATE", 0) == hash("PS2_RIGHTANALOG"), "PS2 tipo 5: stick derecho");
+    set_glyph_state(GlyphSet::xbox);
+    set_detail_state(ConsolePlatform::xbox, 4);
+    check(help_glyph_now("JOY_EVENT_FENG_PAD_RIGHT_ALTERNATE", 0) == hash("XBOX_RIGHTANALOG"), "Xbox tipo 4: sin cambio");
+    set_detail_state(ConsolePlatform::pc, 0);
     set_glyph_state(GlyphSet::pc);
 
     // ---- the loading screen with the pad

@@ -86,6 +86,16 @@ shows `PC_Loading.fng`, its keyboard legend, and names it by one string everywhe
 resources). How the hub does it (tools/mods/console_hub.py, mods_console_hub.cpp):
 
 - with a console profile, every one of those 18 instructions reads the name from a mod variable that points at "Loading_Controller.fng";
+- the screen is the hub's own tagged copy, `Loading_Controller_xbox.fng` / `Loading_Controller_ps2.fng`, in the hub's own bundle
+  `CONSOLEHUB\Loading_xbox.bun` / `Loading_ps2.bun` (tools/console_frontend_port.py, `loading_bundle`), loaded as a module's assets:
+  the module hooks the game's load of GLOBALA.BUN (FUN_0057fb00) and loads its bundle right after, the same way (the crash unpacking GLOBALB once blamed on this was the hub's GlobalB.lzc, tools/jdlz.py; waiting for GLOBALB here instead made the game crash in its audio streams) (open as a resource file
+  FUN_0057cef0, load FUN_0057bd70, serve FUN_0057ef60 while [0x864f54]). So it is there from the boot's load on (loading_boot.fng is in
+  GLOBALA; GLOBALB, where Loading_Controller.fng is, comes later) and the game's bundles keep theirs. Its textures are tagged copies
+  (`U2_Menu_Box_xbox.tga` ..., key = hash of the tagged name) in the bundle's `Global\ConsolePads.tpk`, with the pad drawings; the
+  launcher names both (`loading_controller_screen`, `hub_bundle_path`) and loads the bundle only when the hub folder has it;
+- the PC's other two loading screens, the boot's `loading_boot.fng` (3 PUSHes) and the one over the world `HUD_World_Loading.fng`
+  (4 PUSHes, FUN_006038f0 picks it or PC_Loading), name it too (two more mod variables): the user's consoles show the controller
+  screen for every load;
 - each frame, when that screen has just come up, the module fills it as the console does, through the PC's own twins of the console
   helpers: is a package up (0x52cf60), find an object / a text object of a package by name (0x5379c0 / 0x537a10), hide / show (0x50ca00 /
   0x50ca50), set a text's language key (0x50c900), set an object's texture (0x50c990). The drawing and the callouts follow the pad in hand
@@ -141,8 +151,25 @@ A per-screen table (screen, label, event, PS2 icon, Xbox icon, PC) is built from
 (`assets console/BOTONES_POR_PANTALLA.md`, 269 pairs over 111 screens; the label of a pair is found by position and is a guess where a
 screen's labels are placeholders the code fills).
 
-On the PC the bars are there with their tokens, and the tokens draw no icon; the PC adds its own bar (`UI_PC_HELP_BAR.fng`, six generic
+On the PC the bars are there with their tokens, and the tokens draw no icon: besides its input records having no icons, its text drawing
+(`FUN_0051c1xx`) skips a `$token$` (`FUN_0050bac0`) where the consoles' drawing (Xbox `FUN_00139eae`) looks its icon up (`FUN_001183e0`,
+PC `FUN_0050bb10`), draws it as a quad (`FUN_00128f80`: the icon's size at the pen, centred on the font height when the font's +0x28 is
+not 0, the icon's texture in the quad's +0x90 in place of the font's) and moves the pen by its width. The PC kept the quad's +0x90 and
+its renderer honours it (`FUN_0051a5d0`), so the module draws the icon there as the consoles do (hook before 0x51c36e; the quad is
+`FUN_00519fc0`, called by the PC's glyph quad `FUN_0051bfc0`). The PC measures icons only in a layout used by a few widgets
+(`FUN_00520070`). Also the PC adds its own bar (`UI_PC_HELP_BAR.fng`, six generic
 buttons for the mouse whose texts its code sets). Whether the PC also hides the console bars' labels is not read yet.
+
+With a console profile the module lets the PC's bar open and keeps its 39 objects hidden (hide each frame it is up; the show function,
+FUN_0050ca50, refuses them). Refusing the bar's push instead (`FUN_00555d00`, the package's name its second argument) crashed the game
+about ten seconds in, in `FUN_00542990` (a screen's show/hide walk of its widget list) on a widget list that was never made: the PC's
+screens keep calling into the bar's screen, so the bar has to exist.
+
+The consoles' bars (the main menu's player name, cash and `$JOY_EVENT_FENG_HELP$` Help, group 0x84ccbbca; the other screens' bars
+alike) are the same objects in the PC's packages, flagged 0x40 (ObjD `OP` flags, object +0x1c). The PC hides every object so flagged when a
+package loads: the visitor `FUN_0051c860` (vtable 0x79ab8c), run over the package's objects from 0x54e55d. With a console profile the
+module answers that visitor without hiding, so those objects stay as the console has them. (The 4 s wait of `FUN_004c5580` and its byte
+0x836495 belong to the splash screens, MW/UG_LS_Splash: their Press Start group, also 0x2ddf58c by name; not the main menu.)
 
 The input records are 32 bytes: `+0x00` u8[8] contexts (0xFF = any, 0 ends the list), `+0x08` JOY_EVENT id, `+0x0C` handler, `+0x10`
 physical input, `+0x14` flags, `+0x18` the icon, `+0x1C`. The lookup takes the first record of the event whose contexts hold 0xFF or the
@@ -165,6 +192,11 @@ the same in all three (`{id, char*}` pairs; Xbox 0x3a40f8, PlayStation 2 0x51860
 | FENG_PAD_UP, _DOWN / _LEFT, _RIGHT | XBOX_DPAD_UP_DOWN / XBOX_DPAD_LEFT_RIGHT | PS2_DPADU, D, L, R |
 | FENG_PAD_UP/DOWN/LEFT_ALTERNATE, _RIGHT_ALTERNATE | XBOX_LEFTANALOG, XBOX_RIGHTANALOG | PS2_LEFTANALOG, PS2_RIGHTANALOG |
 | FENG_CANCEL_ALTERNATE | XBOX_BACK | -- |
+
+The PlayStation 2 looks the records up in the context of the pad in hand: with a DualShock 2, 30 + the Control Type (0-8). The table's
+PlayStation 2 icons are context 30's, and `HELP_GLYPH_CONTROL` rows hold the Control Types whose context finds another record. In the PAL
+disc there is one: in context 34 (Control Type 4, "Configuration 5") FENG_PAD_RIGHT_ALTERNATE is PS2_LEFTANALOG, as the disc's records
+show for contexts 30-38. `help_glyph_now` follows the control type in force, so the stick icon changes with it.
 
 The user's captures agree: "Ⓐ Select Car / Ⓨ Help" is FENG_SELECT / FENG_HELP on the Xbox, "✕ Install / □ Test N2O Purge / ○ Help" is
 FENG_SELECT / FENG_BUTTON1 / FENG_HELP on the PlayStation 2.

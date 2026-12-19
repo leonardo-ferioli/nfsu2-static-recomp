@@ -21,6 +21,9 @@ struct AudioSettings {
     bool binaural_headphones = false;     // audio_spatial=binaural
     // Tests inject a deterministic sink here; empty = the WASAPI sink.
     std::function<std::unique_ptr<AudioSink>()> sink_factory;
+    // Called before every DirectSound call of the guest (on the guest's thread): a host may hold the game's audio thread there, e.g. while the app is in the
+    // background on Android (the output stops, and the game rebuilds its audio when the play cursor stands still). Empty = nothing.
+    std::function<void()> before_call;
 };
 
 using LogFn = std::function<void(const std::string&)>;

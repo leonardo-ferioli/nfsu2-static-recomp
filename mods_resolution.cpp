@@ -161,7 +161,14 @@ void loaded_value_hook(Cpu&) {
         else std::tie(want_w, want_h) = desktop_resolution();
         for (size_t i = 0; i < g_list.size(); ++i)
             if (g_list[i].width == want_w && g_list[i].height == want_h) { index = int(i); break; }
-        if (index == -1) index = 0;
+        if (index == -1) {   // not in the list: the biggest size that fits in the wanted one (the list is sorted by width, then height), else the first
+            index = 0;
+            uint64_t best = 0;
+            for (size_t i = 0; i < g_list.size(); ++i) {
+                const uint64_t area = uint64_t(g_list[i].width) * uint64_t(g_list[i].height);
+                if (g_list[i].width <= want_w && g_list[i].height <= want_h && area > best) { best = area; index = int(i); }
+            }
+        }
     }
     selected() = index;
     apply_display_mode();
@@ -198,14 +205,21 @@ void install_resolution(const WidescreenSettings& settings) {
     g_settings = settings;
     g_list = resolutions_list();
     if (settings.extra_resolutions) add_common_resolutions(g_list);
-    // A size asked for explicitly (command line, configuration) is always offered, even if neither the monitor nor the presets have it.
-    if (settings.width > 0 && settings.height > 0) {
+    // A size asked for explicitly (command line, configuration) is always offered, even if neither the monitor nor the presets have it; so is the desktop's own
+    // size, the one chosen when nothing is saved: a display that lists no modes (Android: the built-in list stands in, and a phone's 2400x1080 is not in it) must
+    // not leave the game at the first entry of the list (160x120).
+    const auto offer = [](int width, int height) {
+        if (width <= 0 || height <= 0) return;
         bool known = false;
-        for (const auto& r : g_list) known = known || (r.width == settings.width && r.height == settings.height);
-        if (!known) {
-            g_list.push_back({settings.width, settings.height, 60, true});
-            std::sort(g_list.begin(), g_list.end(), [](const Resolution& a, const Resolution& b) { return a.width != b.width ? a.width < b.width : a.height < b.height; });
-        }
+        for (const auto& r : g_list) known = known || (r.width == width && r.height == height);
+        if (known) return;
+        g_list.push_back({width, height, 60, true});
+        std::sort(g_list.begin(), g_list.end(), [](const Resolution& a, const Resolution& b) { return a.width != b.width ? a.width < b.width : a.height < b.height; });
+    };
+    offer(settings.width, settings.height);
+    {
+        const auto [desktop_w, desktop_h] = desktop_resolution();
+        offer(desktop_w, desktop_h);
     }
     // Every size is rendered at its own size and scaled to the screen (the monitor's own modes included), so all behave the same.
     if (settings.scale_all_resolutions)

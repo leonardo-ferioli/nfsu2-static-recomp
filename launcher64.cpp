@@ -15,6 +15,8 @@
 #include "guest_arena.hpp"
 #include "image_blocks.hpp"
 #include "launcher_ini.hpp"
+#include "launcher_upscale.hpp"
+#include "nue/d3d9_layer.hpp"   // LayerOptions::msaa_override
 #include "launcher_log.hpp"
 #include "save_location.hpp"
 #include "win32_facade.hpp"
@@ -44,6 +46,7 @@
 #include "nue/texture.h"
 #include "nue/entry.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -56,6 +59,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -64,6 +68,8 @@
 #include <io.h>
 #include <shlobj.h>
 #include <knownfolders.h>
+#elif defined(__ANDROID__)
+#include <unistd.h>
 #endif
 
 // The guest image blocks held in the program (image_data.cpp, made by tools/embed_image.py).
@@ -77,6 +83,12 @@ using namespace nfsu2raw;
 using namespace nfsu2raw::launcher_ini;
 namespace fs = std::filesystem;
 namespace pa = nfsu2::platform::audio;
+
+#if defined(NFSU2_PGO_GENERATE)
+// An instrumented build (CMake NFSU2_FAST64_PGO=generate): the profile runtime's entry points.
+extern "C" void __llvm_profile_set_filename(const char*);
+extern "C" int __llvm_profile_write_file(void);
+#endif
 
 namespace {
 constexpr const char* version_text = "NFS Underground 2 - NUE launcher 0.1 (64-bit)";
@@ -117,8 +129,11 @@ const char* usage_text =
     "  --vsync              fuerza la sincronizacion vertical (sin desgarro de imagen); sin ella se sigue la opcion VSync del juego ([launcher] vsync)\n"
     "  --power performance|sustained|off  pide al sistema rendimiento (por defecto), rendimiento estable (sesiones largas) o nada ([launcher] power)\n"
     "  --frame-wait sleep|spin            la espera de fin de fotograma duerme (por defecto) o gira como el juego original ([launcher] frame_wait)\n"
+    "  --d3d9-worker on|off               la traduccion Direct3D 9 -> bgfx en un hilo propio (por defecto on en Android) ([launcher] d3d9_worker)\n"
     "  --layout auto|system|app  carpetas: system = las habituales del sistema (Windows y Linux x86_64 por defecto: carpeta del juego de siempre, sin conversion); app = <datos de la app>/<juego>/saves|mods|packs + Documentos/NUE Recomp/<juego> con conversion en el primer arranque (Android, iOS, macOS y Linux ARM por defecto)\n"
     "  --obb-dir DIR        carpeta con main.<version>.<paquete>.obb y patch.*.obb (tools/make_obb.py); en Android se busca sola en Android/obb/<paquete>\n"
+    "  --upscaler CLAVE     auto | off | sgsr1 | fsr1 | bilinear ... (auto: en moviles el mejor espacial disponible; [upscale] upscaler= en launcher.ini)\n"
+    "  --render MODO        auto | fhd | hd | native | ANCHOxALTO: resolucion interna con la forma de la pantalla, escalada a la pantalla ([upscale] render=)\n"
     "  --app-data-dir DIR   carpeta de datos de la app (contiene saves/, mods/ y packs/); por defecto la del sistema: %LOCALAPPDATA%\\NUE Recomp\\<juego>, ~/.local/share/NUE Recomp/<juego>...\n"
     "  --source-dir DIR     copia de los archivos del juego de PC (por defecto Documentos/NUE Recomp/<juego>); nunca se modifica ni se borra\n"
     "  --convert-assets auto|on|off   convierte esa copia a paquetes .nuepack para la GPU en el primer arranque: auto (por defecto: solo si la GPU no muestrea BC), on, off\n"
@@ -151,9 +166,17 @@ struct Config {
     // [launcher] frame_wait default sleep: with NUE core 5957c91 the precise sleep wakes on time on Windows. Measured headless to the menu: 59.8 fps,
     // slowest frame 18 ms, 25% of a core, against the game's loop: 59.8 fps, slowest 31 ms, 112% of a core.
     bool frame_wait_sleep = true;
+    // [launcher] d3d9_worker / --d3d9-worker: the Direct3D 9 -> bgfx translation on a worker thread of its own (NUE GfxDeviceOptions::worker_thread);
+    // the game thread only records the calls. On by default on Android (verified there), off elsewhere until measured on those hosts.
+#if defined(__ANDROID__)
+    bool d3d9_worker = true;
+#else
+    bool d3d9_worker = false;
+#endif
     WidescreenSettings widescreen;
     DetailSettings detail;
     nfsu2::touchhud::TouchHudSettings touch;                          // [touch], --hud, --touch-assets, --hud-lab* (the touch HUD module)
+    nfsu2::launcher::UpscaleConfig upscale;                          // [upscale], --upscaler, --render (launcher_upscale.hpp)
     nfsu2::consolehub::ConsoleHubSettings console_hub;                // [console_hub], --console-hub (the console hub module)
     std::vector<std::string> notes;   // [launcher] keys of the 32-bit launcher that this one does not use (written to the log)
 };
@@ -208,7 +231,8 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
         if (value != "nue" && value != "std") throw std::runtime_error(origin + ": file_backend must be nue or std");
         config.nue_files = value == "nue";
     }
-    else if (key == "vsync") config.vsync = parse_bool(value, false);   // as the 32-bit launcher's: on forces it, off follows the game
+    else if (key == "vsync") config.vsync = parse_bool(value, false);
+    else if (key == "d3d9_worker") config.d3d9_worker = parse_bool(value, config.d3d9_worker);   // as the 32-bit launcher's: on forces it, off follows the game
     else if (key == "frame_wait") {
         const std::string v = lower(value_before_comment(value));
         if (v != "sleep" && v != "spin") throw std::runtime_error(origin + ": frame_wait is sleep or spin");
@@ -237,6 +261,11 @@ void load_ini(const fs::path& file, Config& config, bool explicit_file) {
         if (line.section == "detail") { apply_detail_setting(config.detail, line.key, line.value, line.origin); return; }
         if (line.section == "speed") { config.notes.push_back(line.origin + ": [speed] is a section of the 32-bit launcher; not used here"); return; }
         if (line.section == "touch") { nfsu2::touchhud::apply_touch_setting(config.touch, line.key, line.value, line.origin); return; }
+        if (line.section == "upscale") {
+            std::string complaint;
+            if (!nfsu2::launcher::apply_upscale_setting(config.upscale, line.key, value_before_comment(line.value), complaint)) config.notes.push_back(line.origin + ": " + complaint);
+            return;
+        }
         if (line.section == "console_hub") {
             std::string complaint;
             if (!nfsu2::consolehub::apply_setting(config.console_hub, line.key, value_before_comment(line.value), complaint)) config.notes.push_back(line.origin + ": " + complaint);
@@ -257,7 +286,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
     config.detail.cars = true;
     fs::path ini_override;
     std::map<std::string, std::string> overrides;
-    std::vector<std::pair<std::string, std::string>> widescreen_overrides, detail_overrides, touch_overrides;
+    std::vector<std::pair<std::string, std::string>> widescreen_overrides, detail_overrides, touch_overrides, upscale_overrides;
     std::string console_hub_profile;
     bool windowed_requested = false, given_size = false;
     for (int i = 1; i < argc; ++i) {
@@ -274,6 +303,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--vsync") overrides["vsync"] = "on";
         else if (arg == "--power") overrides["power"] = value();
         else if (arg == "--frame-wait") overrides["frame_wait"] = value();
+        else if (arg == "--d3d9-worker") overrides["d3d9_worker"] = value();
         else if (arg == "--config") ini_override = utf8_path(value());
         else if (arg == "--game-dir") overrides["game_dir"] = value();
         else if (arg == "--log-dir") overrides["log_dir"] = value();
@@ -307,6 +337,8 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--hud-lab-dir") config.touch.lab_dir = value();
         else if (arg == "--hud-lab-layout") config.touch.lab_layout = value();
         else if (arg == "--console-hub") console_hub_profile = value();
+        else if (arg == "--upscaler") upscale_overrides.emplace_back("upscaler", value());
+        else if (arg == "--render") upscale_overrides.emplace_back("render", value());
         // Short forms that force a console's front end: --xbox, --playstation (or --ps2), and --pc for the PC's own.
         else if (arg == "--xbox") console_hub_profile = "xbox";
         else if (arg == "--playstation" || arg == "--ps2") console_hub_profile = "ps2";
@@ -328,6 +360,10 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
     for (const auto& [key, value] : widescreen_overrides) apply_widescreen_setting(config.widescreen, "widescreen", key, value, "command line");
     for (const auto& [key, value] : detail_overrides) apply_detail_setting(config.detail, key, value, "command line");
     for (const auto& [key, value] : touch_overrides) nfsu2::touchhud::apply_touch_setting(config.touch, key, value, "command line");
+    for (const auto& [key, value] : upscale_overrides) {
+        std::string complaint;
+        if (!nfsu2::launcher::apply_upscale_setting(config.upscale, key, value, complaint)) throw std::runtime_error("--" + key + ": " + complaint);
+    }
     if (!console_hub_profile.empty()) {   // --console-hub pc|ps2|xbox: on, with that front end
         std::string complaint;
         if (!nfsu2::consolehub::apply_setting(config.console_hub, "profile", console_hub_profile, complaint)) throw std::runtime_error("--console-hub: " + complaint);
@@ -368,6 +404,16 @@ void output_to_file(const fs::path& file) {
     std::setvbuf(stdout, nullptr, _IOLBF, 4096);
     std::setvbuf(stderr, nullptr, _IONBF, 0);
 }
+#elif defined(__ANDROID__)
+// An app's stdout and stderr go nowhere on Android: the layers' messages (Direct3D 9, the audio banks, NFSU2_FRAME_TRACE) are kept in console.log, next to
+// the launcher's log, where adb pull reaches them.
+bool attach_console() { return false; }
+void output_to_file(const fs::path& file) {
+    if (!std::freopen(file.c_str(), "w", stdout)) return;
+    dup2(fileno(stdout), fileno(stderr));
+    std::setvbuf(stdout, nullptr, _IOLBF, 4096);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
+}
 #else
 bool attach_console() { return true; }   // the terminal or the system log has them
 void output_to_file(const fs::path&) {}
@@ -384,6 +430,7 @@ struct AppLayout {
     std::vector<fs::path> pack_roots;        // highest priority first: --pack-dir, packs/patch, patch OBB, packs/main, main OBB (a folder, or an .obb file)
     std::map<std::string, std::vector<std::string>> archive_folders;   // an expansion file root (a file) -> the first-level folders it holds (GLOBAL, CARS...)
     bool main_obb = false;                   // a main expansion file is mounted: it is the precompiled package, convert_packs=auto converts nothing
+    fs::path obb_folder;                     // where the expansion files were looked for (Android/obb/<package> or --obb-dir)
 };
 AppLayout g_layout;
 
@@ -445,6 +492,9 @@ void resolve_layout(const Config& config) {
     g_layout.folders = fo::resolve(in, &error);
     if (!g_layout.folders.valid()) { logger.info("app folders: " + error); read_archive_folders(); return; }
     g_layout.enabled = true;
+    // Android plays from the expansion file made on a PC and nothing else: no copy of the PC game in Documents is looked for (it would need all files access) unless
+    // --source-dir names one.
+    if (fo::current_host() == fo::Host::android && config.source_dir.empty()) g_layout.folders.documents.clear();
     const fs::path bad = fo::create(g_layout.folders);
     if (!bad.empty()) logger.info("app folders: cannot make " + bad.string());
     logger.info(std::string("app folders (") + fo::origin_name(g_layout.folders.app_data_origin) + "): " + g_layout.folders.app_data.string() + " (saves, mods, packs/main, packs/patch)");
@@ -452,6 +502,8 @@ void resolve_layout(const Config& config) {
     // OBB expansion files (Android: Android/obb/<package>; anywhere with --obb-dir): patch before main, each after the loose folder of its kind
     fs::path obb_folder = config.obb_dir;
     if (obb_folder.empty() && layout == fo::Layout::app && fo::current_host() == fo::Host::android) obb_folder = fo::obb_folder(in.nue_user_root);
+    g_layout.obb_folder = obb_folder;
+    logger.info("expansion files looked for in: " + (obb_folder.empty() ? std::string("(no folder known: pass --obb-dir)") : obb_folder.string()) + " and " + g_layout.folders.packs.string());
     std::vector<fs::path> patch_obb, main_obb;
     std::error_code ec;
     for (const fs::path& folder : {obb_folder, g_layout.folders.packs}) {   // Android/obb/<package> (or --obb-dir), and the app's own packs/
@@ -593,6 +645,35 @@ bool prepare_saves(const saves::Location& at, const fs::path& game, const AppSav
     return true;
 }
 
+// The game thread's performance hint (NUE nue_perf_hint: Android's ADPF hint session, bookkeeping elsewhere). Without it a phone's governor sees a
+// thread that is busy most of the time and still runs it below the big cores' top clock (simpleperf: 2.2 of 2.5 GHz on average, moving between cores).
+// Every Present reports the frame's work: the time since the last Present minus what the end-of-frame wait slept (mods_pacing.hpp), against a
+// 60 fps target. It changes only how fast the thread runs, never what it computes.
+struct FrameHint {
+    nue_perf_hint hint = nullptr;
+    std::chrono::steady_clock::time_point last{};
+    nue::d3d9::PresentHook next = nullptr;   // the upscaler's hook, run after the report
+    void* next_user = nullptr;
+    static inline std::atomic<int64_t> slept_ns{0};   // the frame wait's sleeps since the last Present (the game thread only)
+    static void wait(int64_t ns) {
+        const auto t = std::chrono::steady_clock::now();
+        nue_sleep_ns(ns, NUE_SLEEP_PRECISE);
+        slept_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t).count(), std::memory_order_relaxed);
+    }
+    static bool present(const nue::d3d9::PresentSource& s, void* user) {
+        auto* h = static_cast<FrameHint*>(user);
+        const auto now = std::chrono::steady_clock::now();
+        const int64_t slept = slept_ns.exchange(0, std::memory_order_relaxed);
+        if (h->hint && h->last.time_since_epoch().count()) {
+            const int64_t work = std::chrono::duration_cast<std::chrono::nanoseconds>(now - h->last).count() - slept;
+            if (work > 0 && work < 1000000000) nue_perf_hint_report(h->hint, work);   // a load or a pause in the background is not a frame
+        }
+        h->last = now;
+        return h->next ? h->next(s, h->next_user) : false;
+    }
+    ~FrameHint() { if (hint) nue_perf_hint_destroy(hint); }
+};
+
 // A failure: in the log and, through its echo, on the console. (A message box needs a NUE dialog API: until then a start from the desktop leaves the
 // reason in the log.)
 void report_failure(const std::string& text) { logger.error(text); }
@@ -608,7 +689,7 @@ std::string describe(const Config& config) {
          << ", widescreen " << (w.enabled ? "on" : "off") << ", fps limit " << w.fps_limit << ", window mode " << w.windowed_mode
          << ", FEScale " << w.fe_scale << ", trace " << (config.trace ? "on" : "off")
          << ", motion blur " << treatment(config.detail.motion_blur) << ", depth of field " << treatment(config.detail.depth_of_field) << ", fog " << treatment(config.detail.fog)
-         << ", vsync " << (config.vsync ? "on" : "game") << ", power " << config.power << ", frame wait " << (config.frame_wait_sleep ? "sleep" : "spin") << ", hud " << config.touch.hud
+         << ", vsync " << (config.vsync ? "on" : "game") << ", power " << config.power << ", frame wait " << (config.frame_wait_sleep ? "sleep" : "spin") << ", d3d9 worker " << (config.d3d9_worker ? "on" : "off") << ", hud " << config.touch.hud
          << ", full map " << (config.detail.full_map ? "on" : "off")
          << ", game files through " << (config.nue_files ? "NUE's file system" : "std::filesystem");
     if (!config.pack_dir.empty()) text << ", packages " << config.pack_dir.string() << " (" << (effective_pack_first(config) ? "package first" : "loose file first") << ", cache " << config.pack_cache_mb << " MB)";
@@ -629,6 +710,7 @@ std::unique_ptr<nfsu2::platform::Storage> make_game_files(const Config& config) 
     if (!o.package_roots.empty()) {
         o.policy = effective_pack_first(config) ? nb::PackPolicy::pack_first : nb::PackPolicy::loose_first;
         o.cache_bytes = uint64_t(config.pack_cache_mb) << 20;
+        o.log = [](const std::string& text) { logger.info(text); };   // big rebuilds and mappings: time and the process' memory (a phone's limit)
         std::string error;
         auto packs = nb::make_pack_storage(std::move(storage), o, &error);
         if (!packs) throw std::runtime_error("the package folders cannot be used: " + error);
@@ -652,6 +734,11 @@ std::unique_ptr<nfsu2::platform::Storage> make_game_files(const Config& config) 
 void convert_assets(const Config& config, nue_gfx gfx, const fs::path& game) {
     namespace nb = nfsu2::platform::nue_backend;
     if (config.convert_packs == "off" || !g_layout.folders.valid()) return;
+    if (config.convert_packs == "auto" && nfsu2::platform::folders::current_host() == nfsu2::platform::folders::Host::android) {
+        // The phone never converts: its packages come made from the PC, in the expansion file.
+        logger.info("package conversion: off on Android (the expansion file made on a PC is the game; convert_packs=on converts anyway)");
+        return;
+    }
     if (config.convert_packs == "auto" && g_layout.main_obb) {
         // The expansion file is the package made on a PC: the loose files next to it are the ones it does not hold (sound, movies, ...), nothing to convert.
         logger.info("package conversion: a main expansion file (.obb) is mounted, it is the precompiled package; nothing converted (convert_packs=on converts anyway)");
@@ -736,6 +823,13 @@ int run(int argc, char** argv) {
     logger.info(describe(config));
 
     resolve_layout(config);
+    if (nfsu2::platform::folders::current_host() == nfsu2::platform::folders::Host::android && config.game_dir.empty() && config.pack_dir.empty() && !g_layout.main_obb) {
+        // The phone's game is the expansion file and nothing else (android/README.md): without it there is nothing to play.
+        report_failure("Falta el archivo del juego (main.<version>.org.nue.nfsu2.obb). Copielo del PC a:\n  " +
+                       (g_layout.obb_folder.empty() ? std::string("/sdcard/Android/obb/org.nue.nfsu2/") : g_layout.obb_folder.string()) +
+                       "\n(tools/prepare_android_data.py lo prepara; android/README.md dice como copiarlo).");
+        return Exit::game_files;
+    }
     std::vector<std::string> tried;
     const fs::path game = resolve_game_dir(config, program_dir, tried);
     if (game.empty()) {
@@ -855,6 +949,30 @@ int run(int argc, char** argv) {
     NUE_STRUCT_INIT(&native);
     nue_gfx_get_native(gfx, &native);
     logger.info("NUE window and nue_gfx ready (renderer " + std::to_string(int(native.renderer)) + ")");
+    // Upscaling (launcher_upscale.hpp): the game renders below the screen's size, with its aspect ratio, and the upscaler fills the window.
+    nfsu2::launcher::Upscaling upscaling;
+    {
+        namespace nl = nfsu2::launcher;
+        std::string note;
+        upscaling.gfx = gfx;
+        upscaling.provider = nl::choose_upscaler(gfx, config.upscale.upscaler, note);
+        upscaling.sharpness = config.upscale.sharpness;
+        upscaling.log = [](const std::string& text) { logger.info(text); };
+        int32_t screen_w = 0, screen_h = 0;
+        nue_window_get_pixel_size(gd.window, &screen_w, &screen_h);
+        uint64_t memory_total = 0, memory_available = 0;
+        nue_system_get_memory(&memory_total, &memory_available);
+        const bool upscaling_on = upscaling.provider != NUE_UPSCALER_NONE;
+        const nl::RenderPlan plan = nl::plan_render(config.upscale, upscaling_on, screen_w, screen_h, memory_total);
+        std::string text = "upscaling: " + note + "; msaa " + config.upscale.msaa + " (" + std::to_string(nl::msaa_override(config.upscale)) + "); render " + plan.reason;
+        if (plan.width > 0 && !config.widescreen.force_resolution) {
+            config.widescreen.width = plan.width;
+            config.widescreen.height = plan.height;
+            config.widescreen.force_resolution = true;   // for this run; the player's saved resolution stays (keep_saved_resolution)
+            text += " -> " + std::to_string(plan.width) + "x" + std::to_string(plan.height);
+        } else if (plan.width > 0) text += " (not applied: a resolution is forced by launcher.ini or the command line)";
+        logger.info(text + " on a " + std::to_string(screen_w) + "x" + std::to_string(screen_h) + " screen");
+    }
     try { convert_assets(config, gfx, game); } catch (const std::exception& e) { logger.info(std::string("package conversion: ") + e.what()); }   // never stops the game: it reads the loose files
 
     const auto say = [](const std::string& text) { logger.info(text); };
@@ -866,7 +984,15 @@ int run(int argc, char** argv) {
         auto options = parse_win32_layer("all", error);
         options.window = &touch_hud->game_window(*services.window);   // the platform's window; the mouse pointer stays hidden while the HUD is touch
         options.display = services.display.get();
-        options.d3d9_device = d3d9_device_on_nue_gfx(gfx);
+        FrameHint frame_hint;   // the game thread's performance hint: created below on this thread (the guest's main thread), reported at each Present
+        if (upscaling.provider != NUE_UPSCALER_NONE) { frame_hint.next = &nfsu2::launcher::Upscaling::present; frame_hint.next_user = &upscaling; }
+        options.d3d9_device = [base = d3d9_device_on_nue_gfx(gfx, config.d3d9_worker), &frame_hint, &config](uint32_t hwnd, uint32_t width, uint32_t height, const nue::d3d9::LayerOptions& layer_options, std::string& error) {
+            nue::d3d9::LayerOptions options_for_run = layer_options;
+            if (const uint32_t msaa = nfsu2::launcher::msaa_override(config.upscale)) options_for_run.msaa_override = msaa;   // [upscale] msaa (auto: none on phones)
+            auto device = base(hwnd, width, height, options_for_run, error);
+            if (device) device->set_present_hook(&FrameHint::present, &frame_hint);   // reports the frame, then the upscaler's hook (if any) draws
+            return device;
+        };
         if (config.nue_files) options.storage_factory = [&config] { return make_game_files(config); };
         // The game's timeBeginPeriod/timeEndPeriod reach the system's timer through NUE. With power on, the launcher's own 1 ms request stays the floor:
         // a finer period from the game replaces it, and the game releasing its own falls back to it, never to the system's default.
@@ -892,6 +1018,16 @@ int run(int argc, char** argv) {
         pa::AudioSettings audio;
         audio.enabled = true;
         audio.sink_factory = pa::make_host_sink_factory(pa::HostSink::nue, chosen, note, say);
+        // While the app is in the background the game's audio threads wait in their next DirectSound call (the main thread keeps pumping, so the app's
+        // state comes back): on Android the output stops in the background, the play cursor stands still and the game rebuilds its audio (it crashed in its
+        // mixer 48 s after leaving the app).
+        audio.before_call = [main_thread = std::this_thread::get_id()] {
+            if (std::this_thread::get_id() == main_thread || nue_app_get_state() != NUE_APP_STATE_BACKGROUND) return;
+            static std::atomic<int> held{0};
+            if (held.fetch_add(1) == 0) logger.info("audio: the game's audio thread waits while the app is in the background");
+            while (nue_app_get_state() == NUE_APP_STATE_BACKGROUND) nue_sleep_ns(20'000'000, NUE_SLEEP_PRECISE);
+            if (held.fetch_sub(1) == 1) logger.info("audio: the app is back, the game's audio goes on");
+        };
         say(std::string("audio output: ") + pa::host_sink_name(chosen) + (note.empty() ? "" : " (" + note + ")"));
         const pa::GuestHandles handles{[&](uint32_t h) { facade.set_event(h); }, [&](uint32_t h) { return facade.is_window(h); }};
         std::string why;
@@ -904,7 +1040,7 @@ int run(int argc, char** argv) {
         say(install_detail(config.detail));
         // The end-of-frame wait (mods_pacing.hpp): NUE's precise sleep (an OS sleep for most of it, then a short spin) instead of the game's loop on
         // QueryPerformanceCounter, which keeps a core busy for the whole wait.
-        say(install_frame_wait(config.frame_wait_sleep ? +[](int64_t ns) { nue_sleep_ns(ns, NUE_SLEEP_PRECISE); } : nullptr));
+        say(install_frame_wait(config.frame_wait_sleep ? &FrameHint::wait : nullptr));   // FrameHint::wait: the sleep, counted out of the frame's work
         // The console hub module: the details the console's code picks (DETAILS.md), answered for the profile in force. The pads are followed
         // while the game runs (console_hub_live.hpp): the texts' button icons are the connected pad's ([console_hub] glyphs=auto; the profile's
         // own with none) and the control scheme its console's, so plugging another pad in changes them at once.
@@ -916,7 +1052,15 @@ int run(int argc, char** argv) {
             nfsu2raw::ConsoleHubAnswers answers{ch::engage_dpad_now, ch::help_glyph_now};
             if (config.console_hub.profile != ch::ConsolePlatform::pc) {
                 answers.hide_pc_help_bar = true;
-                answers.loading_screen = ch::kLoadingControllerScreen;
+                answers.loading_screen = ch::loading_controller_screen(config.console_hub.profile);
+                // The hub's own bundle with that screen, loaded after GLOBALA, when the hub folder has it.
+                if (!console_front_end.folder.empty()
+                    && fs::exists(console_front_end.folder / ch::kHubBundleFolder / ch::hub_bundle_file(config.console_hub.profile))) {
+                    answers.extra_bundle = ch::hub_bundle_path(config.console_hub.profile);
+                } else {
+                    say(std::string("console hub: no ") + ch::kHubBundleFolder + "\\" + ch::hub_bundle_file(config.console_hub.profile)
+                        + " in the hub folder: the controller loading screen will not show");
+                }
                 answers.fill_loading_screen = [](int language, nfsu2raw::LoadingScreenFill& out) {
                     // Away from the free roam the consoles mark four callouts "Not Used"; which mode the PC is in is not read yet, so the
                     // callouts keep their free-roam meaning.
@@ -935,7 +1079,35 @@ int run(int argc, char** argv) {
 
         const fs::path trace = config.trace ? config.log_dir / "native_trace.log" : fs::path();
         say("Platform64: " + facade.installed_report());
+        if (config.power != "off") {
+            const nue_result hinted = nue_perf_hint_create(nullptr, 0, 16666667, &frame_hint.hint);   // this thread runs the guest's main thread
+            say(std::string("performance hint for the game thread (60 fps target): ") + (NUE_SUCCEEDED(hinted) ? "on" : std::string("not available (") + nue_get_last_error_message() + ")"));
+        }
         say("starting the translated entry point");
+#if defined(__ANDROID__)
+        // Once a minute: the process' mappings and resident memory. A phone has a hard limit of mappings per process (vm.max_map_count, not readable by
+        // an app); the game stopped after about 15 minutes when a new thread could not map its stack.
+#if defined(NFSU2_PGO_GENERATE)
+        static const std::string profile_file = (config.log_dir / "nfsu2.profraw").string();
+        __llvm_profile_set_filename(profile_file.c_str());
+        say("profile-guided build: the profile is written to " + profile_file + " once a minute");
+#endif
+        std::thread([] {
+            for (;;) {
+                std::this_thread::sleep_for(std::chrono::seconds(60));
+#if defined(NFSU2_PGO_GENERATE)
+                __llvm_profile_write_file();
+#endif
+                size_t maps = 0;
+                if (std::ifstream f("/proc/self/maps"); f) for (std::string line; std::getline(f, line);) ++maps;
+                std::string rss = "?";
+                if (std::ifstream f("/proc/self/status"); f)
+                    for (std::string line; std::getline(f, line);)
+                        if (line.rfind("VmRSS:", 0) == 0) { rss = line.substr(6); rss.erase(0, rss.find_first_not_of(" \t")); }
+                logger.info("process: " + std::to_string(maps) + " mappings, resident " + rss);
+            }
+        }).detach();
+#endif
         try {
             p.run(config.max_instructions ? config.max_instructions : ~0ull, trace);
             say("the translated program returned normally");
@@ -959,6 +1131,7 @@ int run(int argc, char** argv) {
     nfsu2::platform::set_services({services.display.get(), services.window.get()});   // the window the module wrapped goes with it
     touch_hud.reset();   // before the platform's services: it listens to their input
     nfsu2::platform::set_services({});
+    if (upscaling.up) { logger.info("upscale: " + std::to_string(upscaling.frames) + " frames upscaled"); nue_upscale_destroy(upscaling.up); upscaling.up = nullptr; }   // before its nue_gfx
     nue_gfx_destroy(gfx);
     services = {};
     return status;

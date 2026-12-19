@@ -174,10 +174,14 @@ struct DeviceState {
 GuestPlatform* g_log_platform = nullptr;
 void layer_log(const char* message) { if (g_log_platform) g_log_platform->log_line(std::string("d3d9 layer: ") + message); }
 
-// A per-thread address: on Windows x64 the thread's own TEB (one load through GS), elsewhere a thread-local byte.
+// A per-thread address: on Windows x64 the thread's own TEB (one load through GS), on arm64 Linux/Android the thread pointer (TPIDR_EL0, one
+// register read: a thread_local in libmain.so, which Android loads with dlopen, is a call to the TLS descriptor resolver on every Direct3D call),
+// elsewhere a thread-local byte.
 inline const void* thread_tag() {
 #if defined(_WIN64) && (defined(__x86_64__) || defined(_M_X64))
     return reinterpret_cast<const void*>(__readgsqword(0x30));   // NT_TIB.Self
+#elif defined(__aarch64__) && !defined(_WIN32) && !defined(__APPLE__)
+    return __builtin_thread_pointer();
 #else
     static thread_local char tag;
     return &tag;
@@ -226,6 +230,12 @@ struct D3D9Group {
     std::atomic<bool> serialise{true};
     const void* device_thread = nullptr;   // the thread that made the device (read only while serialise is false)
     std::unordered_map<uint32_t, std::unique_ptr<Object>> objects;   // by the guest address of the COM object
+    // find()'s cache in front of `objects`: the game makes tens of thousands of Direct3D calls a frame and each looks its object up (AddRef/Release alone
+    // were 2.4% of the game thread on a phone: a modulo by the bucket count and a pointer chase). Direct-mapped by the address (objects are 16-byte
+    // allocations); an entry is dropped when its object leaves `objects` (forget()).
+    struct FindSlot { uint32_t address = 0; Object* object = nullptr; };
+    std::array<FindSlot, 1024> find_cache{};
+    void forget(uint32_t address) { FindSlot& s = find_cache[(address >> 4) & 1023]; if (s.address == address) s = {}; }
     uint32_t vtables[size_t(Kind::count)] = {};
     std::unique_ptr<DeviceState> dev;
     std::map<std::string, int> unsupported_seen;
@@ -283,7 +293,14 @@ struct D3D9Group {
 
     // ---- objects
     d9::Device* layer() { return dev ? dev->layer : nullptr; }
-    Object* find(uint32_t address) { auto it = objects.find(address); return it == objects.end() ? nullptr : it->second.get(); }
+    Object* find(uint32_t address) {
+        FindSlot& s = find_cache[(address >> 4) & 1023];
+        if (s.address == address && address) return s.object;
+        auto it = objects.find(address);
+        if (it == objects.end()) return nullptr;
+        s = {address, it->second.get()};
+        return s.object;
+    }
     Object* find(uint32_t address, Kind k) { Object* o = find(address); return o && o->kind == k ? o : nullptr; }
     Object* texture_of(uint32_t address) { Object* o = find(address); return o && (o->kind == Kind::texture || o->kind == Kind::cube_texture) ? o : nullptr; }
     Object& make(Kind k) {
@@ -293,6 +310,7 @@ struct D3D9Group {
         o->device = dev ? dev->address : 0;
         *ptr<uint32_t>(o->address) = vtables[size_t(k)];
         Object& r = *o;
+        forget(o->address);
         objects[o->address] = std::move(o);
         return r;
     }
@@ -320,6 +338,7 @@ struct D3D9Group {
         auto it = objects.find(address);
         if (it == objects.end()) return;
         std::unique_ptr<Object> o = std::move(it->second);
+        forget(address);
         objects.erase(it);
         d9::Device* L = layer();
         switch (o->kind) {
@@ -330,6 +349,7 @@ struct D3D9Group {
                 if (st == objects.end()) continue;
                 if (L && st->second->surface) L->destroy(st->second->surface);
                 guest_free(s);
+                forget(s);
                 objects.erase(st);
             }
             for (auto& [key, lock] : o->texture_locks) guest_free(lock.bounce);
@@ -1742,10 +1762,12 @@ void D3D9Group::install() {
 }
 
 #if NFSU2_HAVE_NUE
-decltype(Win32LayerOptions::d3d9_device) d3d9_device_on_nue_gfx(nue_gfx gfx) {
-    return [gfx](uint32_t, uint32_t, uint32_t, const d9::LayerOptions& options, std::string& error) -> std::unique_ptr<d9::GfxDevice> {
+decltype(Win32LayerOptions::d3d9_device) d3d9_device_on_nue_gfx(nue_gfx gfx, bool worker) {
+    return [gfx, worker](uint32_t, uint32_t, uint32_t, const d9::LayerOptions& options, std::string& error) -> std::unique_ptr<d9::GfxDevice> {
         if (!gfx) { error = "no nue_gfx context"; return nullptr; }
-        return d9::create_gfx_device(gfx, options, error);   // MANAGED context made on this thread; the back buffer size comes with the game's Reset
+        d9::GfxDeviceOptions device_options;
+        device_options.worker_thread = worker;
+        return d9::create_gfx_device(gfx, options, device_options, error);   // MANAGED context made on this thread; the back buffer size comes with the game's Reset
     };
 }
 #endif

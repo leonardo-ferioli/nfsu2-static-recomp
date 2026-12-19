@@ -125,7 +125,7 @@ MIN_LENGTH = 3
 def compress(data: bytes, chain: int = 24) -> bytes:
     """A JDLZ stream with back-references, smaller than the data for anything but noise, in the layout the game reads (and decompress
     above): the kind and shape bytes of each run of eight tokens go where the reader refills them, right after the token that spent the
-    last bit, and never after the last token.
+    last bit, and after the last token too when it spent the last bit of its byte (the game reads it).
 
     The game unpacks a bundle in place: the packed stream sits at the end of the buffer the unpacked data fills from the front. A stream
     bigger than its data (compress_stored) makes the output overrun the input, so a bundle the game loads must be packed with this.
@@ -203,8 +203,41 @@ def compress(data: bytes, chain: int = 24) -> bytes:
             body.append(0)
     body[kind_at] = kind_bits
     body[shape_at] = shape_bits
+    # The game's reader (FUN_00573700) does not stop at the data's size: it counts the stream's bytes down to 0 and, after every token,
+    # the last one too, reads the next kind byte when the eight are spent and the next shape byte when its eight are. So a stream whose
+    # last token ends a run of eight must carry those bytes, or the count goes past 0 and the reader writes on past the buffer.
+    if kind_count == 8:
+        body.append(0)
+    if shape_count == 8 and is_reference:
+        body.append(0)
     total = HEADER + len(body)
     return MAGIC + VERSION + struct.pack("<II", size, total) + bytes(body)
+
+
+def game_reads_cleanly(data: bytes, offset: int = 0) -> bool:
+    """Whether the game's reader (FUN_00573700) ends this stream exactly at its end: it counts the bytes down from the header's total less
+    the header and the first two flag bytes, and after each token reads a new kind / shape byte when the eight bits are spent; it stops
+    when the count is 0. A count that steps past 0 never stops (the game writes past its buffer)."""
+    if not is_jdlz(data, offset):
+        return False
+    total = struct.unpack_from("<I", data, offset + 12)[0]
+    left, position = total - HEADER - 2, offset + HEADER + 2
+    kind, shape = data[offset + HEADER] | 0x100, data[offset + HEADER + 1] | 0x100
+    while left > 0:
+        if kind & 1:
+            position, left, shape = position + 2, left - 2, shape >> 1
+        else:
+            position, left = position + 1, left - 1
+        kind >>= 1
+        if kind == 1:
+            if position >= offset + total:
+                return False
+            kind, position, left = data[position] | 0x100, position + 1, left - 1
+        if shape == 1:
+            if position >= offset + total:
+                return False
+            shape, position, left = data[position] | 0x100, position + 1, left - 1
+    return left == 0 and position == offset + total
 
 
 def unpack_if_needed(data: bytes) -> bytes:

@@ -3,8 +3,11 @@ package org.nue.nfsu2;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.res.AssetManager;
+import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.View;
 
 import org.nue.engine.NueActivity;
 
@@ -29,7 +32,9 @@ import java.util.List;
  *       native code can read them as ordinary files and the HUD lab can write its layouts there. A new APK replaces them (the folder it replaces is
  *       kept as {@code touch.bak}).</li>
  * </ul>
- * The game's own data is not in the APK: it is copied into the app's private folder {@code <internal files>/game} (or read from an OBB), see android/README.md.
+ * The game's own data is not in the APK: it is one expansion file made on a PC ({@code tools/prepare_android_data.py}), the whole game (textures already in
+ * ASTC, every other file as it is), copied to {@code Android/obb/org.nue.nfsu2/}. The launcher reads only that: no Documents folder, no permission, nothing
+ * converted on the phone; it is told where the folder is ({@code --obb-dir}, {@link #getObbDir()}). See android/README.md.
  *
  * <p>The launcher's command line comes from {@code <files>/launcher_args.txt} (words separated by spaces) or, for one start, from an intent extra:
  * {@code adb shell am start -n org.nue.nfsu2/.PortActivity --es args "--hud classic"}. Without {@code --config} the file {@code <files>/launcher.ini}
@@ -57,6 +62,33 @@ public class PortActivity extends NueActivity {
             Log.e(TAG, "preparing the files folder failed", e);
         }
         super.onCreate(savedInstanceState);
+        // The window's size changes with the rotation and the cutout: the edges excluded from the system's gestures follow it.
+        getWindow().getDecorView().addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> excludeEdgeGestures());
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) excludeEdgeGestures();
+    }
+
+    /**
+     * A thumb on the steering pad or the pedals near a side edge must not become Android's back gesture (on a phone the game went to the background
+     * in a race: "input channel stole pointer stream", then the task was gone). The lower part of the left and right edges is excluded from the
+     * system's gestures; Android honours at most 200 dp per edge, and the home gesture of the bottom edge cannot be excluded (immersive mode asks a
+     * second swipe for it).
+     */
+    private void excludeEdgeGestures() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        final View view = getWindow().getDecorView();
+        final int w = view.getWidth(), h = view.getHeight();
+        if (w <= 0 || h <= 0) return;
+        final float density = getResources().getDisplayMetrics().density;
+        final int edge = Math.round(48 * density), tall = Math.min(h, Math.round(200 * density));
+        List<Rect> rects = new ArrayList<>();
+        rects.add(new Rect(0, h - tall, edge, h));
+        rects.add(new Rect(w - edge, h - tall, w, h));
+        view.setSystemGestureExclusionRects(rects);
     }
 
     @Override
@@ -75,6 +107,14 @@ public class PortActivity extends NueActivity {
                 } catch (IOException e) {
                     Log.w(TAG, "launcher_args.txt not read", e);
                 }
+            }
+        }
+        if (!args.contains("--obb-dir")) {
+            // Android/obb/<package>: given by the system, not derived from NUE's user root (which may be the app's private folder)
+            File obb = getObbDir();
+            if (obb != null) {
+                args.add("--obb-dir");
+                args.add(obb.getAbsolutePath());
             }
         }
         if (!args.contains("--config")) {

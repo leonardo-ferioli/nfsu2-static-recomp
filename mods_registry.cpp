@@ -258,6 +258,11 @@ void add_defaults(const std::string& language) {
         {"g_CarLodLevel", "1"}, {"g_OverBrightEnable", "1"}, {"g_BleachByPassEnable", "1"}, {"g_TintingEnable", "1"}, {"g_FSAALevel", "7"}, {"g_HorizonFogEnable", "1"},
         {"g_RainEnable", "1"}, {"g_TextureFiltering", "2"}, {"g_RacingResolution", "4"}, {"g_PerformanceLevel", "5"}, {"g_VSyncOn", "0"}};
     for (const auto& [name, value] : list) g_defaults.emplace(name, value);
+#if defined(__ANDROID__)
+    // A phone's GPU: the PC default (FSAA level 7, 8x multisampling at the screen's own 2400x1080) left the front end at 5 fps on a Mali-G615 and took
+    // ~170 MB of render targets. The game's options menu can still turn it on.
+    g_defaults["g_FSAALevel"] = "0";
+#endif
     g_defaults["Language"] = language;
 }
 

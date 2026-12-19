@@ -120,9 +120,12 @@ struct DblP {
     // Precision control 24: round to a 24-bit significand, nearest-even, keeping the (extended) exponent range of the x87. Inside the range of
     // normal floats that is the conversion to float and back (two instructions); outside it (below 1.2e-38 or above 3.4e38, where a float would
     // denormalise or overflow and the real FPU does not) the significand is rounded on the bits.
+    // The test is on the float itself (no constants to load, one compare): a result with a biased exponent of 2..254 is a normal float of at
+    // least 2^-125, so r was in the float's normal range and the conversion rounded it to 24 bits exactly as the x87 does. Below that (zero,
+    // the float's subnormals, its lowest binade) and at overflow the bits are rounded; both give the same value wherever both apply.
     static T round24(T r) {
-        const T a = std::fabs(r);
-        if (__builtin_expect(a >= 1.2e-38 && a <= 3.4e38, 1)) return double(float(r));
+        const float f = float(r);
+        if (__builtin_expect(u32(((std::bit_cast<u32>(f) >> 23) & 0xff) - 2u) < 253u, 1)) return double(f);
         u64 u = std::bit_cast<u64>(r);
         if (((u >> 52) & 0x7ff) == 0x7ff) return r;                       // infinity, NaN
         u += 0x0fffffffull + ((u >> 29) & 1);                                // add half an ulp (ties to even), carry into the exponent is right
@@ -193,6 +196,35 @@ using Policy = SoftP;
 using Policy = DblP;
 #endif
 
+// ---- the stack an instruction works on --------------------------------------------------------------------------------------
+// MemStack: the eight slots and TOP in Cpu::regs. CacheStack (double policy): a run of x87 instructions of one translated function
+// (generate_fast.py x87_run_plan) works on eight doubles v[] rotated by the TOP read when the run began; d is the depth relative to it and m
+// the slots changed. Every index is a constant once the run's instructions are inlined, so the compiler keeps the stack in registers. XB()
+// starts a run, XE() writes the changed slots and TOP back.
+template<class P> struct MemStack {
+    using T = typename P::T;
+    u8* R;
+    NFSU2_AI T get(unsigned i) const { return P::rd(slot(R, i)); }
+    NFSU2_AI void put(unsigned i, T v) const { P::wr(slot(R, i), v); }
+#ifdef NFSU2_X87_CHECK_STACK
+    NFSU2_AI void push(T v) const { if (R[O_DEPTH] >= 8) w2(R + O_SW, r2(R + O_SW) | 0x40); else ++R[O_DEPTH]; set_top(R, top(R) - 1); put(0, v); }
+    NFSU2_AI void pop() const { if (R[O_DEPTH] == 0) w2(R + O_SW, r2(R + O_SW) | 0x40); else --R[O_DEPTH]; set_top(R, top(R) + 1); }
+#else
+    NFSU2_AI void push(T v) const { set_top(R, top(R) - 1); put(0, v); }
+    NFSU2_AI void pop() const { set_top(R, top(R) + 1); }
+#endif
+};
+struct CacheStack {
+    u8* R;
+    double* v;
+    int& d;
+    unsigned& m;
+    NFSU2_AI double get(unsigned i) const { return v[(unsigned(d) + i) & 7]; }
+    NFSU2_AI void put(unsigned i, double x) const { const unsigned k = (unsigned(d) + i) & 7; v[k] = x; m |= 1u << k; }
+    NFSU2_AI void push(double x) const { --d; put(0, x); }
+    NFSU2_AI void pop() const { ++d; }
+};
+
 // ---- instruction semantics ------------------------------------------------------------------------------------------------
 template<class P> struct Fpu {
     using T = typename P::T;
@@ -238,25 +270,29 @@ template<class P> struct Fpu {
         w2(m, control_word(R)); w2(m + 4, status_word(R)); w2(m + 8, r2(R + O_TW));
     }
     static void env_load(u8* R, const u8* m) { w2(R + O_CW, r2(m)); set_status_word(R, r2(m + 4)); w2(R + O_TW, r2(m + 8)); }
-    template<u32 CODE> static void transcend(u8* R) {
-        if constexpr (CODE == 0xf0) put(R, 0, P::fromd(std::expm1(P::dbl(get(R, 0)) * 0.69314718055994530942)));   // F2XM1: 2^x - 1
-        else if constexpr (CODE == 0xf1) { const double r = P::dbl(get(R, 1)) * std::log2(P::dbl(get(R, 0))); pop(R); put(R, 0, P::fromd(r)); }       // FYL2X
-        else if constexpr (CODE == 0xf9) { const double r = P::dbl(get(R, 1)) * std::log2(P::dbl(get(R, 0)) + 1.0); pop(R); put(R, 0, P::fromd(r)); }   // FYL2XP1
-        else if constexpr (CODE == 0xf2) { const double v = std::tan(P::dbl(get(R, 0))); put(R, 0, P::fromd(v)); push(R, P::one()); R[O_C0 + 2] = 0; }   // FPTAN
-        else if constexpr (CODE == 0xf3) { const double r = std::atan2(P::dbl(get(R, 1)), P::dbl(get(R, 0))); pop(R); put(R, 0, P::fromd(r)); }         // FPATAN
-        else if constexpr (CODE == 0xfe) { put(R, 0, P::fromd(std::sin(P::dbl(get(R, 0))))); R[O_C0 + 2] = 0; }
-        else if constexpr (CODE == 0xff) { put(R, 0, P::fromd(std::cos(P::dbl(get(R, 0))))); R[O_C0 + 2] = 0; }
-        else if constexpr (CODE == 0xfb) { const double v = P::dbl(get(R, 0)); put(R, 0, P::fromd(std::sin(v))); push(R, P::fromd(std::cos(v))); R[O_C0 + 2] = 0; }
+    template<u32 CODE, class S> NFSU2_AI static void transcend(S& s) {
+        u8* const R = s.R; (void)R;
+        if constexpr (CODE == 0xf0) s.put(0, P::fromd(std::expm1(P::dbl(s.get(0)) * 0.69314718055994530942)));   // F2XM1: 2^x - 1
+        else if constexpr (CODE == 0xf1) { const double r = P::dbl(s.get(1)) * std::log2(P::dbl(s.get(0))); s.pop(); s.put(0, P::fromd(r)); }       // FYL2X
+        else if constexpr (CODE == 0xf9) { const double r = P::dbl(s.get(1)) * std::log2(P::dbl(s.get(0)) + 1.0); s.pop(); s.put(0, P::fromd(r)); }   // FYL2XP1
+        else if constexpr (CODE == 0xf2) { const double v = std::tan(P::dbl(s.get(0))); s.put(0, P::fromd(v)); s.push(P::one()); R[O_C0 + 2] = 0; }   // FPTAN
+        else if constexpr (CODE == 0xf3) { const double r = std::atan2(P::dbl(s.get(1)), P::dbl(s.get(0))); s.pop(); s.put(0, P::fromd(r)); }         // FPATAN
+        else if constexpr (CODE == 0xfe) { s.put(0, P::fromd(std::sin(P::dbl(s.get(0))))); R[O_C0 + 2] = 0; }
+        else if constexpr (CODE == 0xff) { s.put(0, P::fromd(std::cos(P::dbl(s.get(0))))); R[O_C0 + 2] = 0; }
+        else if constexpr (CODE == 0xfb) { const double v = P::dbl(s.get(0)); s.put(0, P::fromd(std::sin(v))); s.push(P::fromd(std::cos(v))); R[O_C0 + 2] = 0; }
         else static_assert(CODE == 0, "unsupported D9 register form");
     }
-    static void prem(u8* R, bool ieee) {   // FPREM (truncating quotient) / FPREM1 (nearest): complete reduction, C2 = 0
+    template<class S> NFSU2_AI static void prem(S& s, bool ieee) {
+        u8* const R = s.R;   // FPREM (truncating quotient) / FPREM1 (nearest): complete reduction, C2 = 0
         unsigned q;
-        const T r = P::fprem(get(R, 0), get(R, 1), ieee, q);
-        put(R, 0, r);
+        const T r = P::fprem(s.get(0), s.get(1), ieee, q);
+        s.put(0, r);
         set_cc(R, (q >> 2) & 1, q & 1, 0, (q >> 1) & 1);
     }
     // returns AX for FNSTSW AX, 0 otherwise
-    template<u32 OP, u32 MODRM> static u32 run(u8* R, void* ea) {
+    template<u32 OP, u32 MODRM> static u32 run(u8* R, void* ea) { MemStack<P> s{R}; return run_on<OP, MODRM>(s, ea); }
+    template<u32 OP, u32 MODRM, class S> NFSU2_AI static u32 run_on(S& s, void* ea) {
+        u8* const R = s.R;
         constexpr u32 reg = (MODRM >> 3) & 7, rm = MODRM & 7;
         constexpr bool mem = (MODRM >> 6) != 3;
         const Ctl c = ctl(R);
@@ -268,88 +304,88 @@ template<class P> struct Fpu {
                 else if constexpr (OP == 0xdc) b = P::from64(r8(ea));
                 else if constexpr (OP == 0xda) b = load_int(ea, 32);
                 else b = load_int(ea, 16);
-                const T a = get(R, 0);
-                if constexpr (reg == 2 || reg == 3) { compare(R, a, b); if constexpr (reg == 3) pop(R); }
-                else put(R, 0, arith(reg, a, b, c));
+                const T a = s.get(0);
+                if constexpr (reg == 2 || reg == 3) { compare(R, a, b); if constexpr (reg == 3) s.pop(); }
+                else s.put(0, arith(reg, a, b, c));
             } else if constexpr (OP == 0xd8) {
-                const T a = get(R, 0), b = get(R, rm);
-                if constexpr (reg == 2 || reg == 3) { compare(R, a, b); if constexpr (reg == 3) pop(R); }
-                else put(R, 0, arith(reg, a, b, c));
+                const T a = s.get(0), b = s.get(rm);
+                if constexpr (reg == 2 || reg == 3) { compare(R, a, b); if constexpr (reg == 3) s.pop(); }
+                else s.put(0, arith(reg, a, b, c));
             } else if constexpr (OP == 0xdc) {
                 static_assert(reg != 2 && reg != 3, "FCOM2/FCOMP3 aliases are not used");
-                put(R, rm, arith(reg >= 4 ? reg ^ 1 : reg, get(R, rm), get(R, 0), c));
+                s.put(rm, arith(reg >= 4 ? reg ^ 1 : reg, s.get(rm), s.get(0), c));
             } else if constexpr (OP == 0xde) {
-                if constexpr (reg == 3) { static_assert(MODRM == 0xd9, "FCOMPP"); compare(R, get(R, 0), get(R, 1)); pop(R); pop(R); }
-                else { put(R, rm, arith(reg >= 4 ? reg ^ 1 : reg, get(R, rm), get(R, 0), c)); pop(R); }
+                if constexpr (reg == 3) { static_assert(MODRM == 0xd9, "FCOMPP"); compare(R, s.get(0), s.get(1)); s.pop(); s.pop(); }
+                else { s.put(rm, arith(reg >= 4 ? reg ^ 1 : reg, s.get(rm), s.get(0), c)); s.pop(); }
             } else {   // DA register forms: FUCOMPP (FCMOVcc are not used by the game)
                 static_assert(MODRM == 0xe9, "unsupported DA register form");
-                compare(R, get(R, 0), get(R, 1)); pop(R); pop(R);
+                compare(R, s.get(0), s.get(1)); s.pop(); s.pop();
             }
         } else if constexpr (OP == 0xd9) {
             if constexpr (mem) {
-                if constexpr (reg == 0) push(R, P::from32(r4(ea)));
-                else if constexpr (reg == 2 || reg == 3) { w4(ea, P::to32(get(R, 0), c)); if constexpr (reg == 3) pop(R); }
+                if constexpr (reg == 0) s.push(P::from32(r4(ea)));
+                else if constexpr (reg == 2 || reg == 3) { w4(ea, P::to32(s.get(0), c)); if constexpr (reg == 3) s.pop(); }
                 else if constexpr (reg == 4) env_load(R, static_cast<const u8*>(ea));
                 else if constexpr (reg == 5) w2(R + O_CW, r2(ea));
                 else if constexpr (reg == 6) env_store(R, static_cast<u8*>(ea));
                 else w2(ea, control_word(R));
-            } else if constexpr (MODRM < 0xc8) push(R, get(R, rm));                              // FLD ST(i)
-            else if constexpr (MODRM < 0xd0) { const T a = get(R, 0), b = get(R, rm); put(R, 0, b); put(R, rm, a); }   // FXCH
+            } else if constexpr (MODRM < 0xc8) s.push(s.get(rm));                              // FLD ST(i)
+            else if constexpr (MODRM < 0xd0) { const T a = s.get(0), b = s.get(rm); s.put(0, b); s.put(rm, a); }   // FXCH
             else if constexpr (MODRM == 0xd0) {}                                                 // FNOP
-            else if constexpr (MODRM == 0xe0) put(R, 0, P::neg(get(R, 0)));
-            else if constexpr (MODRM == 0xe1) put(R, 0, P::abs(get(R, 0)));
-            else if constexpr (MODRM == 0xe4) compare(R, get(R, 0), P::zero());                  // FTST
+            else if constexpr (MODRM == 0xe0) s.put(0, P::neg(s.get(0)));
+            else if constexpr (MODRM == 0xe1) s.put(0, P::abs(s.get(0)));
+            else if constexpr (MODRM == 0xe4) compare(R, s.get(0), P::zero());                  // FTST
             else if constexpr (MODRM == 0xe5) {                                                  // FXAM
-                bool neg; const unsigned k = P::klass(get(R, 0), neg);
+                bool neg; const unsigned k = P::klass(s.get(0), neg);
                 const unsigned code[5][3] = {{0, 1, 0}, {1, 0, 0}, {0, 1, 1}, {0, 0, 1}, {1, 1, 0}};   // C3 C2 C0: normal, zero, infinity, NaN, denormal
                 set_cc(R, code[k][2], neg, code[k][1], code[k][0]);
             }
-            else if constexpr (MODRM == 0xe8) push(R, P::one());
-            else if constexpr (MODRM == 0xe9) push(R, P::l2t(c.rc));
-            else if constexpr (MODRM == 0xea) push(R, P::l2e(c.rc));
-            else if constexpr (MODRM == 0xeb) push(R, P::pi(c.rc));
-            else if constexpr (MODRM == 0xec) push(R, P::lg2(c.rc));
-            else if constexpr (MODRM == 0xed) push(R, P::ln2(c.rc));
-            else if constexpr (MODRM == 0xee) push(R, P::zero());
+            else if constexpr (MODRM == 0xe8) s.push(P::one());
+            else if constexpr (MODRM == 0xe9) s.push(P::l2t(c.rc));
+            else if constexpr (MODRM == 0xea) s.push(P::l2e(c.rc));
+            else if constexpr (MODRM == 0xeb) s.push(P::pi(c.rc));
+            else if constexpr (MODRM == 0xec) s.push(P::lg2(c.rc));
+            else if constexpr (MODRM == 0xed) s.push(P::ln2(c.rc));
+            else if constexpr (MODRM == 0xee) s.push(P::zero());
             else if constexpr (MODRM == 0xf6) set_top(R, top(R) - 1);                            // FDECSTP
             else if constexpr (MODRM == 0xf7) set_top(R, top(R) + 1);                            // FINCSTP
-            else if constexpr (MODRM == 0xf8) prem(R, false);
-            else if constexpr (MODRM == 0xf5) prem(R, true);
-            else if constexpr (MODRM == 0xfa) put(R, 0, P::sqrt(get(R, 0), c));
-            else if constexpr (MODRM == 0xfc) put(R, 0, P::rnd(get(R, 0), c));
-            else if constexpr (MODRM == 0xfd) put(R, 0, P::scale(get(R, 0), get(R, 1), c));      // FSCALE
-            else transcend<MODRM>(R);
+            else if constexpr (MODRM == 0xf8) prem(s, false);
+            else if constexpr (MODRM == 0xf5) prem(s, true);
+            else if constexpr (MODRM == 0xfa) s.put(0, P::sqrt(s.get(0), c));
+            else if constexpr (MODRM == 0xfc) s.put(0, P::rnd(s.get(0), c));
+            else if constexpr (MODRM == 0xfd) s.put(0, P::scale(s.get(0), s.get(1), c));      // FSCALE
+            else transcend<MODRM>(s);
         } else if constexpr (OP == 0xdb) {
             if constexpr (mem) {
-                if constexpr (reg == 0) push(R, load_int(ea, 32));
-                else if constexpr (reg == 1 || reg == 2 || reg == 3) { store_int(ea, get(R, 0), 32, R); if constexpr (reg != 2) pop(R); }
-                else if constexpr (reg == 5) push(R, P::from80(static_cast<const u8*>(ea)));
-                else { static_assert(reg == 7, "unsupported DB form"); P::to80(static_cast<u8*>(ea), get(R, 0)); pop(R); }
+                if constexpr (reg == 0) s.push(load_int(ea, 32));
+                else if constexpr (reg == 1 || reg == 2 || reg == 3) { store_int(ea, s.get(0), 32, R); if constexpr (reg != 2) s.pop(); }
+                else if constexpr (reg == 5) s.push(P::from80(static_cast<const u8*>(ea)));
+                else { static_assert(reg == 7, "unsupported DB form"); P::to80(static_cast<u8*>(ea), s.get(0)); s.pop(); }
             } else if constexpr (MODRM == 0xe2) {}                                               // FNCLEX
             else { static_assert(MODRM == 0xe3, "unsupported DB register form");                 // FNINIT
                 w2(R + O_CW, 0x37f); set_status_word(R, 0); w2(R + O_TW, 0xffff); }
         } else if constexpr (OP == 0xdd) {
             if constexpr (mem) {
-                if constexpr (reg == 0) push(R, P::from64(r8(ea)));
-                else if constexpr (reg == 1 || reg == 2 || reg == 3) { if constexpr (reg == 1) store_int(ea, get(R, 0), 64, R); else w8(ea, P::to64(get(R, 0), c)); if constexpr (reg != 2) pop(R); }
+                if constexpr (reg == 0) s.push(P::from64(r8(ea)));
+                else if constexpr (reg == 1 || reg == 2 || reg == 3) { if constexpr (reg == 1) store_int(ea, s.get(0), 64, R); else w8(ea, P::to64(s.get(0), c)); if constexpr (reg != 2) s.pop(); }
                 else if constexpr (reg == 4) {   // FRSTOR
                     const u8* m = static_cast<const u8*>(ea); env_load(R, m);
                     for (unsigned i = 0; i < 8; ++i) P::wr(slot(R, i), P::from80(m + 28 + 10 * i));
                 } else if constexpr (reg == 6) {   // FNSAVE
                     u8* m = static_cast<u8*>(ea); env_store(R, m);
-                    for (unsigned i = 0; i < 8; ++i) P::to80(m + 28 + 10 * i, get(R, i));
+                    for (unsigned i = 0; i < 8; ++i) P::to80(m + 28 + 10 * i, s.get(i));
                     w2(R + O_CW, 0x37f); set_status_word(R, 0); w2(R + O_TW, 0xffff);
                 } else { static_assert(reg == 7, "unsupported DD form"); w2(ea, status_word(R)); }   // FNSTSW m16
             } else if constexpr (MODRM < 0xd0) {}                                                // FFREE: tags are not modelled
-            else if constexpr (MODRM < 0xe0) { put(R, rm, get(R, 0)); if constexpr (MODRM >= 0xd8) pop(R); }   // FST / FSTP ST(i)
-            else { compare(R, get(R, 0), get(R, rm)); if constexpr (MODRM >= 0xe8) pop(R); }    // FUCOM / FUCOMP
+            else if constexpr (MODRM < 0xe0) { s.put(rm, s.get(0)); if constexpr (MODRM >= 0xd8) s.pop(); }   // FST / FSTP ST(i)
+            else { compare(R, s.get(0), s.get(rm)); if constexpr (MODRM >= 0xe8) s.pop(); }    // FUCOM / FUCOMP
         } else {
             static_assert(OP == 0xdf, "not an x87 opcode");
             if constexpr (mem) {
-                if constexpr (reg == 0) push(R, load_int(ea, 16));
-                else if constexpr (reg == 1 || reg == 2 || reg == 3) { store_int(ea, get(R, 0), 16, R); if constexpr (reg != 2) pop(R); }
-                else if constexpr (reg == 5) push(R, load_int(ea, 64));
-                else { static_assert(reg == 7, "unsupported DF form"); store_int(ea, get(R, 0), 64, R); pop(R); }
+                if constexpr (reg == 0) s.push(load_int(ea, 16));
+                else if constexpr (reg == 1 || reg == 2 || reg == 3) { store_int(ea, s.get(0), 16, R); if constexpr (reg != 2) s.pop(); }
+                else if constexpr (reg == 5) s.push(load_int(ea, 64));
+                else { static_assert(reg == 7, "unsupported DF form"); store_int(ea, s.get(0), 64, R); s.pop(); }
             } else { static_assert(MODRM == 0xe0, "unsupported DF register form"); return status_word(R); }   // FNSTSW AX
         }
         return 0;
@@ -462,4 +498,21 @@ template<u32 OP, u32 MODRM> inline u32 insn(u8* R, void* ea) {
 #else
 template<u32 OP, u32 MODRM> inline u32 insn(u8* R, void* ea) { return Fpu<Policy>::run<OP, MODRM>(R, ea); }
 #endif
+// One instruction of a run on the cached stack (CacheStack): only the double policy, never with the shadow or the depth check (the generator
+// emits runs only then).
+template<u32 OP, u32 MODRM> NFSU2_AI void cinsn(u8* R, double* v, int& d, unsigned& m, void* ea) {
+    CacheStack s{R, v, d, m};
+    Fpu<DblP>::run_on<OP, MODRM>(s, ea);
 }
+}
+// The function-level state of the runs and their two ends (generated code: `R` is the function's register file).
+#define X87_RUN_VARS alignas(16) double XV[8]; int XDp; unsigned XDm, XT;
+#define X87_SLOT_(k) (R + ::nfsu2raw::x87v::O_ST + 16 * ((XT + (k)) & 7))
+#define XB() do { XT = ::nfsu2raw::x87v::top(R); XDp = 0; XDm = 0; \
+    XV[0] = ::nfsu2raw::x87v::DblP::rd(X87_SLOT_(0)); XV[1] = ::nfsu2raw::x87v::DblP::rd(X87_SLOT_(1)); \
+    XV[2] = ::nfsu2raw::x87v::DblP::rd(X87_SLOT_(2)); XV[3] = ::nfsu2raw::x87v::DblP::rd(X87_SLOT_(3)); \
+    XV[4] = ::nfsu2raw::x87v::DblP::rd(X87_SLOT_(4)); XV[5] = ::nfsu2raw::x87v::DblP::rd(X87_SLOT_(5)); \
+    XV[6] = ::nfsu2raw::x87v::DblP::rd(X87_SLOT_(6)); XV[7] = ::nfsu2raw::x87v::DblP::rd(X87_SLOT_(7)); } while (0)
+#define X87_WB_(k) if (XDm & (1u << (k))) ::nfsu2raw::x87v::DblP::wr(X87_SLOT_(k), XV[k]);
+#define XE() do { X87_WB_(0) X87_WB_(1) X87_WB_(2) X87_WB_(3) X87_WB_(4) X87_WB_(5) X87_WB_(6) X87_WB_(7) \
+    ::nfsu2raw::x87v::set_top(R, XT + unsigned(XDp)); } while (0)

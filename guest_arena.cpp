@@ -2,6 +2,7 @@
 // release, commit, decommit, clear an environment variable), for Windows (VirtualAlloc) and POSIX (mmap PROT_NONE + mprotect: Linux, Android, macOS,
 // iOS). The canonical implementation is nue::legacy::ArenaMemory in the NUE engine; this file is the port's self-contained copy.
 #include "guest_arena.hpp"
+#include "atomic_ref_compat.hpp"
 
 #ifndef NFSU2_GUEST_IDENTITY
 #include <atomic>
@@ -21,6 +22,9 @@
 #else
 #include <sys/mman.h>
 #include <unistd.h>
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
 #endif
 
 namespace nfsu2::guest {
@@ -83,16 +87,65 @@ uint8_t* reserve_aligned(uint64_t size, uint64_t alignment) {
     if (aligned > start) munmap(probe, aligned - start);                                   // keep exactly [aligned, aligned + size)
     const uintptr_t tail = aligned + size, end = start + size + alignment;
     if (end > tail) munmap(reinterpret_cast<void*>(tail), end - tail);
+#if defined(__ANDROID__)
+    // Android: the whole arena is read-write from the start, one mapping that never splits (MAP_NORESERVE: no memory is taken until a page is touched;
+    // a decommit gives it back with MADV_DONTNEED). Committing run by run split the PROT_NONE reservation around every committed island: the game
+    // commits part of each 64 KiB allocation, the process went past 60000 mappings in 6 minutes and stopped at the kernel's limit (vm.max_map_count).
+    // The guest's page table still says which pages are committed; touching an uncommitted page no longer faults.
+    if (mprotect(reinterpret_cast<void*>(aligned), size, PROT_READ | PROT_WRITE) != 0) { munmap(reinterpret_cast<void*>(aligned), size); return nullptr; }
+#endif
     return reinterpret_cast<uint8_t*>(aligned);
 }
 void os_release(uint8_t* base, uint64_t size) { munmap(base, size); }
 bool os_commit(uint8_t* at, uint64_t bytes) {
+#if defined(__ANDROID__)
+    (void)at; (void)bytes;
+    return true;   // the arena is read-write already (reserve_aligned)
+#endif
     const uint64_t page = host_page();
     const uintptr_t begin = reinterpret_cast<uintptr_t>(at) & ~(page - 1), end = (reinterpret_cast<uintptr_t>(at) + bytes + page - 1) & ~(page - 1);
-    return mprotect(reinterpret_cast<void*>(begin), end - begin, PROT_READ | PROT_WRITE) == 0;
+    if (mprotect(reinterpret_cast<void*>(begin), end - begin, PROT_READ | PROT_WRITE) == 0) return true;
+    // A commit the host refused (no memory, or too many mappings: Linux's vm.max_map_count): the guest sees VirtualAlloc fail. Logged, because a game
+    // that does not check it writes to the page anyway and stops on a protection fault far from here.
+    const int e = errno;
+    std::fprintf(stderr, "guest arena: committing %llu bytes at guest 0x%llx failed: errno %d (%s)\n", static_cast<unsigned long long>(bytes),
+                 static_cast<unsigned long long>(at - g_arena_base), e, std::strerror(e));
+    return false;
+}
+// A fault inside the arena (POSIX): before the process stops, the guest address and the state of its page in the guest's table go to stderr (console.log),
+// then the previous handler (NUE's crash report, the system's) takes the fault.
+struct sigaction g_previous_segv;
+const uint16_t* g_fault_pages = nullptr;
+size_t g_fault_page_count = 0;
+void arena_fault(int signal, siginfo_t* info, void* context) {
+    const uint8_t* address = static_cast<const uint8_t*>(info->si_addr);
+    if (g_arena_base && address >= g_arena_base && address < g_arena_base + g_arena_size) {
+        const uint64_t guest = static_cast<uint64_t>(address - g_arena_base), page = guest / 4096;
+        const unsigned state = g_fault_pages && page < g_fault_page_count ? g_fault_pages[page] : 0xFFFFu;
+        char text[200];
+        const int n = std::snprintf(text, sizeof text, "guest arena: protection fault at guest 0x%llx (page state 0x%x: %s)\n", static_cast<unsigned long long>(guest), state,
+                                    state == 0 ? "never committed or decommitted" : state == 0xFFFFu ? "unknown" : "committed in the guest's table");
+        if (n > 0) { ssize_t w = write(2, text, static_cast<size_t>(n)); (void)w; }
+    }
+    sigaction(SIGSEGV, &g_previous_segv, nullptr);   // the fault happens again on return and reaches the previous handler
+    (void)signal; (void)context;
+}
+void install_arena_fault_report(const std::vector<uint16_t>& pages) {
+    g_fault_pages = pages.data();
+    g_fault_page_count = pages.size();
+    struct sigaction sa;
+    std::memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = arena_fault;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, &g_previous_segv);
 }
 // `pages` is the guest page table after the decommit and `first` the guest page `at` starts at: host pages with no committed guest page left are
 // returned to the system; the rest of the range is cleared so that it reads as zeros when it is committed again, as on Windows.
+// The returned pages stay read-write (MADV_DONTNEED frees them and they read as zeros): making them PROT_NONE again split the arena into one mapping per
+// freed run, and after about 15 minutes of play the process reached the kernel's limit of mappings (vm.max_map_count) on a phone: a new thread could
+// not protect its stack ("shadow stack read-write mprotect failed: Out of memory") and a commit could fail. The guest's own page table still says
+// which pages are committed.
 bool os_decommit(uint8_t* at, uint64_t bytes, const std::vector<uint16_t>& pages, uint64_t first) {
     std::memset(at, 0, static_cast<size_t>(bytes));
     const uint64_t page = host_page(), per_host = std::max<uint64_t>(1, page / kPage);
@@ -103,7 +156,6 @@ bool os_decommit(uint8_t* at, uint64_t bytes, const std::vector<uint16_t>& pages
         if (in_use) continue;
         void* host = const_cast<uint8_t*>(base + guest * kPage);
         madvise(host, page, MADV_DONTNEED);
-        mprotect(host, page, PROT_NONE);
     }
     return true;
 }
@@ -115,6 +167,9 @@ public:
     Arena(uint8_t* base, const ArenaConfig& config) : base_(base), config_(config), pages_(config.arena_size / kPage, 0) {
         free_[config.alloc_begin] = config.alloc_end - config.alloc_begin;
         g_current = this;
+#if !defined(_WIN32)
+        install_arena_fault_report(pages_);
+#endif
     }
     ~Arena() override {
         if (g_current == this) g_current = nullptr;
@@ -222,8 +277,8 @@ private:
                base == kPageExecuteRead || base == kPageExecuteReadWrite || base == kPageExecuteWriteCopy;
     }
     // The page table is read without the lock by host(): writes are atomic stores (made under the lock), reads atomic loads.
-    void set_page(uint64_t page, uint32_t value) { std::atomic_ref<uint16_t>(pages_[page]).store(static_cast<uint16_t>(value), std::memory_order_release); }
-    uint16_t page_value(uint64_t page) const { return std::atomic_ref<uint16_t>(const_cast<uint16_t&>(pages_[page])).load(std::memory_order_acquire); }
+    void set_page(uint64_t page, uint32_t value) { ::nfsu2::atomic_ref<uint16_t>(pages_[page]).store(static_cast<uint16_t>(value), std::memory_order_release); }
+    uint16_t page_value(uint64_t page) const { return ::nfsu2::atomic_ref<uint16_t>(const_cast<uint16_t&>(pages_[page])).load(std::memory_order_acquire); }
     // Every page of the range committed (safe with or without the lock).
     bool mapped_locked(uint32_t address, uint32_t bytes) const {
         if (static_cast<uint64_t>(address) + bytes > config_.arena_size) return false;

@@ -339,6 +339,7 @@ struct TouchHud::Impl {
     // Drag: its needle panel (cea0) came with the race; the controls stay until the race is left or paused (the needle, once it moves, is
     // drawn under other keys).
     std::atomic<bool> drag_hud_seen{false};
+    std::atomic<int> hidden_reason{-1};   // why the controls were hidden last (logged when it changes): 0 shown, 1 not touch mode, 2 not in a race, 3 lab scene, 4 the game's HUD not drawn
     fs::path assets_dir;                       // the touch assets folder ([touch] hud_layout's layout is there too)
     PadSink pad_sink;
     PadOutput last_output;
@@ -486,11 +487,17 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
         m.say("touch HUD: built-in layout (no " + layout_file.string() + ")");
     }
     m.overlay = std::make_unique<hud::TouchOverlay>(assets, elements, [&m] {
+        const auto because = [&m](int reason) {
+            static const char* const why[] = {"shown", "the HUD mode is not touch", "not in a race or free roam (fe_in_race)", "the HUD lab's scene", "the game's HUD is not drawn yet"};
+            if (m.hidden_reason.exchange(reason) != reason) m.say(std::string("touch HUD: controls ") + (reason ? std::string("hidden: ") + why[reason] : std::string(why[0])));
+            return reason == 0;
+        };
         if (hud::current_hud_mode() != hud::HudMode::touch || !nfsu2raw::mods::fe_in_race()) {
             m.drag_hud_seen = false;                       // paused, or out of the race: a restarted race waits for its needle again
-            return false;
+            return because(hud::current_hud_mode() != hud::HudMode::touch ? 1 : 2);
         }
-        if (hudlab::hud_lab_scene_busy()) return false;   // the lab's "scene" frames show the game alone
+        for (const std::string& note : hudlab::hud_lab_take_notes()) m.say("HUD lab: " + note);
+        if (hudlab::hud_lab_scene_busy()) return because(3);   // the lab's "scene" frames show the game alone
         // The race intro, the talking before a race: the game hides its own HUD, and the player cannot drive yet. While the lab runs it sees
         // the game's HUD pieces, so the controls show only with them. (Without the lab nothing tells; the controls show with the race.)
         // Two modes (the user's choice): drag waits for its needle panel cea0 (it comes with the race, after the intro); everything else is
@@ -501,8 +508,8 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
         else if (hudlab::hud_lab_key_drawn(0xcea0, known)) m.drag_hud_seen = true;
         const bool drawn = race == RaceHud::drag ? m.drag_hud_seen.load()   // `known` set just above
                                                  : hudlab::hud_lab_game_hud_drawn(known);
-        if (known && !drawn) return false;
-        return true;
+        if (known && !drawn) return because(4);
+        return because(0);
     }, m.say);
     m.overlay->watch_layout(layout_file);   // edits to touch_layout.ini and to the art show at once
     // Two modes: touch_layout_drag.ini in drag races (when the file exists), touch_layout.ini in everything else (race_hud.hpp).
