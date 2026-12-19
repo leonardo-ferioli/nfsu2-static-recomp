@@ -92,6 +92,9 @@ GLYPH_QUAD = "83 EC 1C 8B 54 24 20 0F B7 42 04 56 8B 71 08"
 # file's load (FUN_0057bd70, thiscall, 2 arguments); then while [pending] CALL serve (FUN_0057ef60). The hub's own bundle loads after it,
 # the same way (mods_console_hub.cpp, load_globala).
 LOAD_GLOBALA = "6A 00 6A 00 6A 00 6A 01 68 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 14 6A 00 6A 00 8B C8 E8 ?? ?? ?? ?? A1 ?? ?? ?? ?? 85 C0 74 15"
+# FUN_005ce170: a texture's upload (thiscall, the texture's info: +0x24 its key, +0x40 the first level's size, +0x44/+0x46 width and
+# height, +0x4e its levels, +0x70 its pixels). Diagnostics only: the module logs the uploads around the hub's textures.
+TEXTURE_UPLOAD = "83 EC 24 53 55 56 8B F1 8B 1E 8B 43 18 8D 6B 18"
 CONSOLE_ONLY_HIDER = "8B 54 24 04 F6 42 1C 40 74 22 52 E8"
 
 
@@ -186,6 +189,7 @@ def build():
     if rdata_string(pushed(globala + 8)) != b"GLOBAL\\GLOBALA.BUN\0":
         raise ValueError(f"{globala:#x} does not load GLOBAL\\GLOBALA.BUN")
     s.function_hook("console_hub_load_globala", globala, 0)
+    s.hook("console_hub_texture_upload", P.get(TEXTURE_UPLOAD, count=1), mode="before")
     s.named_address("fn_console_hub_resource_file", call_target(globala + 13))
     s.named_address("fn_console_hub_resource_load", call_target(globala + 27))
     s.named_address("fn_console_hub_resource_service", call_target(globala + 48))

@@ -49,6 +49,10 @@
    "default": 0
   },
   {
+   "name": "hook_console_hub_texture_upload",
+   "default": 0
+  },
+  {
    "name": "console_hub_loads_pending",
    "default": 8802132
   }
@@ -287,6 +291,13 @@
    "begin": 5765888,
    "end": null,
    "mode": "function",
+   "pop": 0
+  },
+  {
+   "name": "console_hub_texture_upload",
+   "begin": 6087024,
+   "end": null,
+   "mode": "before",
    "pop": 0
   }
  ],

@@ -78,6 +78,7 @@ void token_draw(Cpu& c) {
 // until none is pending, FUN_0057ef60 while [0x864f54]), then the hub's own bundle the same way, as the game waits for GLOBALA: the
 // hub's assets load as a module's, in a file of their own, and the game's bundles stay as they are. (Waiting here for GLOBALB, which
 // the game does not wait for, served loads early and the game crashed in its audio streams at the first loading screen.)
+bool g_bundle_in = false;                           // the hub's bundle is loaded (for the upload diagnostics)
 uint32_t g_extra_bundle = 0;                        // the hub's bundle's path, as a guest string
 uint32_t g_loads_pending = 0;                       // the count of pending loads (0x864f54), from the spec
 
@@ -95,7 +96,22 @@ void load_globala(Cpu& c) {
     }
     call_function("fn_console_hub_resource_load", file, 0, {0, 0});
     serve_loads();
-    std::fprintf(stderr, "console hub: the hub's bundle is loaded\n");
+    std::fprintf(stderr, "console hub: the hub's bundle is loaded (file object %#010x)\n", unsigned(file));
+    std::fflush(stderr);
+    g_bundle_in = true;
+}
+
+// Diagnostics: each texture upload (FUN_005ce170, ecx its info) to the log, the first 400 and every one after the hub's bundle loaded,
+// with its key, pixels, first level's size, size and levels: where a bad one is, the log says which.
+int g_uploads_logged = 0;
+void texture_upload(Cpu& c) {
+    const uint32_t info = reg(c, ECX);
+    if (!info || (g_uploads_logged >= 400 && !g_bundle_in) || g_uploads_logged >= 2000) return;
+    ++g_uploads_logged;
+    std::fprintf(stderr, "console hub: upload %#010x pixels %#010x level0 %u %dx%d levels %u%s\n", unsigned(u32_at(info + 0x24)),
+                 unsigned(u32_at(info + 0x70)), unsigned(u32_at(info + 0x40)), int(*nfsu2::guest::ptr<int16_t>(info + 0x44)),
+                 int(*nfsu2::guest::ptr<int16_t>(info + 0x46)), unsigned(u8_at(info + 0x4e)), g_bundle_in ? " (after the hub's bundle)" : "");
+    std::fflush(stderr);
 }
 
 // Each frame: when the console's loading screen has just come up, fill it as the console code does. The PC build pushes, checks and pops
@@ -214,6 +230,7 @@ std::string install_console_hub_details(const ConsoleHubAnswers& answers) {
         g_extra_bundle = guest_text(bundle);
         g_loads_pending = get_var("console_hub_loads_pending");
         install_hook("console_hub_load_globala", load_globala);
+        install_hook("console_hub_texture_upload", texture_upload);
         done += std::string(done.empty() ? "" : "; ") + "the hub's bundle " + bundle + " loads after GLOBALA";
     }
     if (answers.loading_screen && answers.fill_loading_screen) {
