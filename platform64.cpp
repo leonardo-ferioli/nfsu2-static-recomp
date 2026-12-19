@@ -154,7 +154,9 @@ Platform64::NativeHook Platform64::import_override(const char* name) const{
 uint32_t Platform64::add_method_token(unsigned argument_count,NativeHook hook){
     std::lock_guard lock(mutex_);
     if(methods_.size()>=method_token_slots)throw Fault("out of method tokens");
-    methods_.push_back(std::make_unique<Handler>(Handler{argument_count,std::move(hook)}));
+    if(methods_.capacity()<method_token_slots)methods_.reserve(method_token_slots);
+    method_store_.push_back(Handler{argument_count,std::move(hook)});
+    methods_.push_back(&method_store_.back());
     return method_token_base+uint32_t(methods_.size()-1)*16;
 }
 uint32_t Platform64::token_for(const char* name){
@@ -196,7 +198,7 @@ Platform64::Handler* Platform64::find_handler(uint32_t token,bool& known,std::st
         const size_t index=(token-method_token_base)>>4;
         known=true;
         if(label)*label="method#"+std::to_string(index);
-        return index<methods_.size()?methods_[index].get():nullptr;
+        return index<methods_.size()?methods_[index]:nullptr;
     }
     return nullptr;
 }
@@ -222,7 +224,7 @@ bool Platform64::dispatch(Cpu& c){
         Handler* handler=nullptr;
         if(token>=method_token_base && token<method_token_base+method_token_slots*16){
             const size_t index=(token-method_token_base)>>4;
-            if(index<methods_.size())handler=methods_[index].get();
+            if(index<methods_.size())handler=methods_[index];
         }else if(token>=import_token_base && token<import_token_end){
             const size_t index=(token-import_token_base)>>4;
             if(index<std::size(imports))handler=slots_[index].get();

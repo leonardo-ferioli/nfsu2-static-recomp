@@ -10,6 +10,7 @@
 #include "guest_arena.hpp"
 #include "image_blocks.hpp"
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <filesystem>
 #include <fstream>
@@ -103,7 +104,10 @@ private:
     std::vector<std::unique_ptr<Handler>> slots_;                // by import index
     std::unordered_map<std::string, std::unique_ptr<Handler>> by_name_;   // every override, imported or not
     std::vector<std::string> dynamic_names_;                     // token_for(): tokens 0xf0010000 + 16 * index
-    std::vector<std::unique_ptr<Handler>> methods_;
+    // The Direct3D methods' handlers side by side (a deque never moves them): tens of thousands of calls a frame read them, and one heap block each
+    // was a cache miss on most calls (a phone). methods_ is reserved for every token up front, so the call path never sees it reallocate.
+    std::deque<Handler> method_store_;
+    std::vector<Handler*> methods_;
     std::map<std::string, bool> traced_;
     // Where the image blocks come from: the exported files, or the program's own data.
     std::function<std::vector<uint8_t>(uint32_t base, uint32_t size, const char* file)> image_source_;
