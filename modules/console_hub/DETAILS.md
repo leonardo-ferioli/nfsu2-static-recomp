@@ -88,7 +88,7 @@ resources). How the hub does it (tools/mods/console_hub.py, mods_console_hub.cpp
 - with a console profile, every one of those 18 instructions reads the name from a mod variable that points at "Loading_Controller.fng";
 - the screen is the hub's own tagged copy, `Loading_Controller_xbox.fng` / `Loading_Controller_ps2.fng`, in the hub's own bundle
   `CONSOLEHUB\Loading_xbox.bun` / `Loading_ps2.bun` (tools/console_frontend_port.py, `loading_bundle`), loaded as a module's assets:
-  the module hooks the game's load of GLOBALA.BUN (FUN_0057fb00) and loads its bundle right after, the same way (the crash unpacking GLOBALB once blamed on this was the hub's GlobalB.lzc, tools/jdlz.py; waiting for GLOBALB here instead made the game crash in its audio streams) (open as a resource file
+  the module hooks the game's load of GLOBALA.BUN (FUN_0057fb00) and right after reads its bundle into memory of its own and hands it to the game's chunk loader (FUN_00577b10, data and size). Opened as a resource file of the game it took memory from the game's pools, which the game lays out by replaying recorded allocations (Global\\GlobalMemoryFile.bin, FrontEndMemoryFile.bin): the game then crashed reading GLOBALB's texture pixels, or in its audio streams at the first loading screen (open as a resource file
   FUN_0057cef0, load FUN_0057bd70, serve FUN_0057ef60 while [0x864f54]). So it is there from the boot's load on (loading_boot.fng is in
   GLOBALA; GLOBALB, where Loading_Controller.fng is, comes later) and the game's bundles keep theirs. Its textures are tagged copies
   (`U2_Menu_Box_xbox.tga` ..., key = hash of the tagged name) in the bundle's `Global\ConsolePads.tpk`, with the pad drawings; the

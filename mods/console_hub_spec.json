@@ -353,6 +353,11 @@
    "byte": 5765888
   },
   {
+   "name": "fn_console_hub_load_chunks",
+   "address": 5733136,
+   "byte": 5733136
+  },
+  {
    "name": "fn_console_hub_resource_file",
    "address": 5754608,
    "byte": 5754608

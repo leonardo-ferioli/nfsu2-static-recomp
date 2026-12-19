@@ -95,6 +95,9 @@ LOAD_GLOBALA = "6A 00 6A 00 6A 00 6A 01 68 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 14 6
 # FUN_005ce170: a texture's upload (thiscall, the texture's info: +0x24 its key, +0x40 the first level's size, +0x44/+0x46 width and
 # height, +0x4e its levels, +0x70 its pixels). Diagnostics only: the module logs the uploads around the hub's textures.
 TEXTURE_UPLOAD = "83 EC 24 53 55 56 8B F1 8B 1E 8B 43 18 8D 6B 18"
+# FUN_00577b10: load the chunks of a bundle in memory (cdecl: data, size): what a loaded resource file's bundle goes through. The hub's
+# bundle is handed to it straight from memory of the module's own, so it takes nothing from the game's pools.
+LOAD_CHUNKS = "81 EC 00 01 00 00 57 E8 ?? ?? ?? ?? 8B 94 24 08 01 00 00 8B 84 24 0C 01 00 00"
 CONSOLE_ONLY_HIDER = "8B 54 24 04 F6 42 1C 40 74 22 52 E8"
 
 
@@ -189,6 +192,7 @@ def build():
     if rdata_string(pushed(globala + 8)) != b"GLOBAL\\GLOBALA.BUN\0":
         raise ValueError(f"{globala:#x} does not load GLOBAL\\GLOBALA.BUN")
     s.function_hook("console_hub_load_globala", globala, 0)
+    s.named_address("fn_console_hub_load_chunks", P.get(LOAD_CHUNKS, count=1))
     s.hook("console_hub_texture_upload", P.get(TEXTURE_UPLOAD, count=1), mode="before")
     s.named_address("fn_console_hub_resource_file", call_target(globala + 13))
     s.named_address("fn_console_hub_resource_load", call_target(globala + 27))
