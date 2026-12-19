@@ -5,6 +5,16 @@
 // store, because a store through a byte pointer may alias any object, the global included. The base does not change while
 // translated code runs (it is set when the arena is created and cleared when it is destroyed).
 #include "fast.hpp"
+#ifndef _WIN32
+// The globals that translated code reads in every block: hidden, so that a block reaches them with adrp+ldr and not through the GOT (a
+// dependent load more in the entry of every function; arm64 PIC code takes a default-visibility variable's address from the GOT even with
+// -Bsymbolic). They are defined in the same shared object (speed.cpp, guest_arena.cpp: libmain.so links the translated code statically).
+namespace nfsu2::guest { extern uint8_t* g_arena_base __attribute__((visibility("hidden"))); }
+namespace nfsu2raw {
+extern bool (*g_native_hook)(Cpu&) __attribute__((visibility("hidden")));
+extern uint8_t g_speed_predict __attribute__((visibility("hidden")));
+}
+#endif
 #ifndef NFSU2_GUEST_IDENTITY
 #define NFSU2_ARENA_LOCAL [[maybe_unused]] ::nfsu2raw::u8* const AB_ = ::nfsu2::guest::g_arena_base; __builtin_assume_separate_storage(AB_, &c);
 #define gp(a) static_cast<void*>(AB_ + static_cast<::nfsu2raw::u32>(a))

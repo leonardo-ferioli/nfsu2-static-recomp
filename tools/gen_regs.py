@@ -38,6 +38,40 @@ HOT_ORDER = [4, 0, 1, 6, 7, 2, 3, 5]   # ESP EAX ECX ESI EDI EDX EBX EBP: by sta
 PREDICT_MAX = 4
 
 
+# Predicted BRANCHIND targets as a perfect-hash table instead of a switch (64-bit hosts only; the 32-bit output stays as it was): from
+# HASH_MIN predicted blocks on. perfect_hash() finds the multiplier at generation time, deterministically.
+HASH_HOSTS = ("x86_64", "aarch64")
+HASH_MIN = 6
+
+
+def perfect_hash(keys, tries=20000):
+    """(multiplier, shift, size): slot = (key * multiplier mod 2**32) >> shift is distinct for every key, with size = 2**(32 - shift)
+    slots; the smallest size the search finds within `tries` multipliers per size (from the next power of two above the key count up
+    to four times that), None if there is none."""
+    import random
+    n = len(keys)
+    bits = max(3, (n - 1).bit_length())
+    rng = random.Random(0x5EED0000 + n)
+    for b in range(bits, bits + 3):
+        for _ in range(tries):
+            mult = rng.getrandbits(32) | 1
+            if len({(k * mult & 0xFFFFFFFF) >> (32 - b) for k in keys}) == n:
+                return mult, 32 - b, 1 << b
+    return None
+
+
+def pred_table_defs(tables):
+    """The static tables of the hashed predictions of a page (declared after the block prototypes): {guest address, block function}
+    per slot, key 0 for an empty slot (a guest address is never 0 on this path: the caller checked it is in the image)."""
+    out = ["using PredFn=decltype(&ent_missing);", "struct PredEnt{u32 key;PredFn fn;};"] if tables else []
+    for name, cases, mult, shift, size in tables:
+        slots = [None] * size
+        for t in cases:
+            slots[(t * mult & 0xFFFFFFFF) >> shift] = t
+        out.append(f"static const PredEnt {name}[{size}]={{" + ",".join(f"{{0x{t:x}u,blk_{t:x}}}" if t else "{0u,nullptr}" for t in slots) + "};")
+    return out
+
+
 def set_target(spec):
     """'x64' (all eight registers, preserve_none) or 'x86:K' (the K hottest registers; regcall puts c and the first K in registers)."""
     global PASSED, ORDER
@@ -256,6 +290,7 @@ def make(GF):
             self.prog, self.start, self.written, self.dyn_mask = program, start, written, dyn_mask
             self.cur = None
             self.referenced = set()
+            self.pred_tables = []     # (name, targets, multiplier, shift, size) of the hashed BRANCHIND predictions (perfect_hash)
 
         # ---- register file split: G (general registers), F (flags), R (everything else) ----------------------------
         def reg(self, off, size):
@@ -312,7 +347,25 @@ def make(GF):
                 cases = self.prog.table_targets(ins)
                 if cases:
                     self.referenced.update(cases)
-                    pred = "switch(t__){" + "".join(f"case 0x{t:x}u:[[clang::musttail]] return blk_{t:x}(ARGS);" for t in cases) + "default:break;}"
+                    ph = perfect_hash(cases) if GF.HOST in HASH_HOSTS and len(cases) >= HASH_MIN else None
+                    if ph:
+                        # On a 64-bit host a switch over this many sparse addresses is a binary search of several compares, each
+                        # one a data-dependent branch (jump tables of interpreter-like code). One multiply, one load, one compare
+                        # and one indirect tail call to the same block instead; a target that is not in the table still falls
+                        # through to the dispatch.
+                        mult, shift, size = ph
+                        name_t = f"kP{self.start:x}_{len(self.pred_tables)}"
+                        self.pred_tables.append((name_t, cases, mult, shift, size))
+                        # A hit leaves like a static transfer to one of the table's blocks, so it stores only the flags those blocks
+                        # observe (the union of their live-in); a miss stores what any unknown target may observe (TAIL_PRED). The
+                        # computation of the other flags is then needed only on the miss path, which the compiler can move there.
+                        live = 0
+                        for t in cases:
+                            live |= self.prog.live_in.get(t, flaglive.ALL_FLAGS)
+                        return (f"if(__builtin_expect(g_speed_predict&&bud>0,1)){{const PredEnt&e_={name_t}[u32(t_*0x{mult:x}u)>>{shift}];"
+                                f"if(e_.key==t_){{{self.flush_flags(live)}c.pc=t_;[[clang::musttail]] return e_.fn(ARGS);}}}}TAIL_PRED(t_,);")
+                    else:
+                        pred = "switch(t__){" + "".join(f"case 0x{t:x}u:[[clang::musttail]] return blk_{t:x}(ARGS);" for t in cases) + "default:break;}"
             return f"TAIL_PRED(t_,{pred});"
 
         def exit_code(self, target):
@@ -363,7 +416,7 @@ def emit_page_regs(GF, RegEmitter, prog, page, insns, live_out):
         current.append(ins)
     if current:
         functions.append(current)
-    pieces, referenced = [], set()
+    pieces, referenced, pred_tables = [], set(), []
     for fn in functions:
         start = fn[0].addr
         addrs = {i.addr for i in fn}
@@ -374,6 +427,7 @@ def emit_page_regs(GF, RegEmitter, prog, page, insns, live_out):
         em.x87_runs = GF.x87_run_plan(fn, em.block_info, addrs, em.on_page)
         body = "".join(em.instruction(i) for i in fn)
         referenced |= em.referenced
+        pred_tables += em.pred_tables
         pieces.append(emit_function(GF, prog, start, fn, written, dyn, body))
     head = [(GF.x87_defines() + '#include "fast_regs.hpp"' + ('\n#include "fast_arena.hpp"' if GF.HOST != "x86_32" else "")).strip(), "namespace nfsu2raw {","#define EXIT(T) do{nx=u32(T);goto XIT;}while(0)"]
     head.append("PN u32 ent_dispatch(%s);" % declare_args())
@@ -385,6 +439,7 @@ def emit_page_regs(GF, RegEmitter, prog, page, insns, live_out):
     for a in own:
         if a not in referenced:
             head.append("PN u32 blk_%x(%s);" % (a, declare_args()))
+    head += pred_table_defs(pred_tables)
     lo, hi = min(GF.ALL_PAGES), max(GF.ALL_PAGES)
     ent = ["PN u32 ent_%x(%s){switch(c.pc){" % (page, declare_args())]
     for a in own:

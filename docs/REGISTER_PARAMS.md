@@ -73,3 +73,17 @@ and `cmake --build build32`. All `ctest` differential tests that apply (`fast_dy
 
 Not covered: `nfsu2_fast_trace` (difftrace) is not implemented for this shape (generate with `--reg-params off` for it); `--reg-params x64` generates code but the platform
 layer (`native32.cpp`) is 32-bit only, so only the benchmark harness in `tools/spike/` runs it.
+
+## 64-bit hosts: hashed jump-table predictions and hidden globals (2026-12-18)
+
+* A BRANCHIND through a jump table of the image (`jmp [table + idx*4]`) used to try its table's blocks with `switch(t__)`. On arm64 and x86-64 a
+  switch over sparse addresses is a binary search of several data-dependent branches (jump tables of interpreter-like code: the cluster
+  0x660000-0x66a000). From 6 predicted blocks on (`gen_regs.HASH_MIN`, `HASH_HOSTS` = x86_64 and aarch64; the 32-bit output is unchanged) the page
+  now has a `static const PredEnt kP<function>_<n>[]` per site, a perfect hash found at generation time (`perfect_hash`: `(addr * M) >> shift`, load
+  factor between 1/4 and 1), and the site does one multiply, one load, one compare and one indirect tail call to the same block. A miss falls through
+  to the dispatch as before. A hit leaves like a static transfer to one of the table's blocks, so it stores only the flags that those blocks observe
+  (the union of their live-in), not what an unknown target may observe.
+* `fast_arena.hpp` redeclares `g_arena_base`, `g_speed_predict` and `g_native_hook` as hidden (not on Windows): a block reaches them with adrp+ldr
+  instead of a GOT load (one dependent load less at the entry of every function on arm64).
+* Check of the generated tables: every key sits at its slot, size = 2^(32-shift), 249 sites in the 64-bit pages. Programs built from the same
+  sources must be regenerated (`generate_fast.py --host aarch64 ...`); a PGO profile of the previous code is out of date for the changed functions.
