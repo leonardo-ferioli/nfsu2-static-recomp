@@ -438,6 +438,8 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
     if(Python3_Interpreter_FOUND)
         file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/logs")
         add_test(NAME fast64_boot COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_fast64_boot.py" $<TARGET_FILE:speed_raw> $<TARGET_FILE:speed_fast64> "${CMAKE_CURRENT_SOURCE_DIR}/export" "${GAME_DIR}")
+        # The in-place __ftol of the virtual-x87 pages against the function (tools/test_ftol_inline.py: generates one page, compiles ftol_inline_tests.cpp around it).
+        add_test(NAME ftol_inline COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_ftol_inline.py")
     endif()
 endif()
 

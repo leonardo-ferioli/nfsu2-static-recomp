@@ -1065,6 +1065,8 @@ def main():
                         help="return to the dispatch loop on every page transfer")
     parser.add_argument("--no-inline-dispatch", dest="inline_dispatch", action="store_false",
                         help="aarch64: dynamic transfers call ent_dispatch for the recent-transfer cache lookup instead of doing it in place (one indirect branch per site)")
+    parser.add_argument("--no-inline-ftol", dest="inline_ftol", action="store_false",
+                        help="virtual x87 on a 64-bit host: keep the CALLs to the CRT's __ftol (0x75dd28) instead of replacing them with the same steps in place")
     parser.add_argument("--no-x87-runs", dest="x87_runs", action="store_false",
                         help="virtual x87 (double): every instruction on the stack in Cpu::regs instead of runs of them on a cached stack in locals")
     parser.add_argument("--no-x87-passthrough", dest="x87_passthrough", action="store_false",
@@ -1165,6 +1167,7 @@ def main():
         regs = gen_regs
         gen_regs.set_target(args.reg_params)
         gen_regs.INLINE_DISPATCH = args.inline_dispatch and HOST == "aarch64"
+        gen_regs.INLINE_FTOL = args.inline_ftol and HOST != "x86_32" and X87_MODE == "double" and not X87_CHECK and not X87_SHADOW and TEXT[gen_regs.FTOL - TEXT_BASE:][:len(gen_regs.FTOL_BYTES)] == gen_regs.FTOL_BYTES
         if args.predict is not None:
             gen_regs.PREDICT_MAX = args.predict
         TAIL_CALLS = True

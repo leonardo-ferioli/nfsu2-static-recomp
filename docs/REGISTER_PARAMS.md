@@ -92,3 +92,10 @@ layer (`native32.cpp`) is 32-bit only, so only the benchmark harness in `tools/s
   (`gen_regs.INLINE_DISPATCH`, after the predicted blocks), so every RETURN/CALLIND/BRANCHIND site has its own indirect branch instead of all of them
   sharing the one `br` in `ent_dispatch`, which is predicted from the global history alone; a miss still calls `ent_dispatch`. About 32,000 sites,
   roughly 40 bytes each. `generate_fast.py --no-inline-dispatch` gives the previous shape for comparing on the phone.
+
+* Virtual x87 on a 64-bit host (aarch64 by default): the 87 `CALL 0x75dd28` (the CRT's `__ftol`) are replaced by the function's steps in place
+  (`gen_regs.ftol_inline`; checked against the bytes of the function; `--no-inline-ftol` to keep the calls). The effects are the function's: the
+  stack words below ESP (the pushed EBP, the control word and the converted value), EAX, EDX, ESP, the x87 stack and control word, the five flags
+  of `OR AH,0xc`, the 15 instructions of budget. No call, no RETURN with its indirect branch. `tools/test_ftol_inline.py` (ctest `ftol_inline`)
+  runs the generated block against the function written instruction by instruction on random registers, memory, flags, x87 stacks and control
+  words: 40,000 trials, no difference.

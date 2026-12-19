@@ -47,6 +47,20 @@ HASH_MIN = 6
 # ent_dispatch is left for the misses. Set by generate_fast.py (--no-inline-dispatch).
 INLINE_DISPATCH = False
 
+# The CRT's __ftol (0x75dd28; truncating float -> int64 with FSTCW/FLDCW around the FISTP) is called from 87 places and costs a call, a predicted-by-chance
+# RETURN and fifteen translated instructions each time. With the virtual x87 (--x87 double) a CALL to it is replaced by the same steps in place, and
+# control continues at the return site. Every effect of the function stays: the stack words below ESP, EAX, EDX, ESP, the x87 stack and control word, the
+# flags of OR AH,0xc, the instruction count. Only if the bytes at the entry are exactly the ones below.
+FTOL = 0x75dd28
+FTOL_BYTES = bytes.fromhex("558bec83c4f49bd97dfe9b668b45fe80cc0c668945fcd96dfcdf7df4d96dfe8b45f48b55f8c9c3")
+FTOL_FLAGS = (0x200, 0x202, 0x206, 0x207, 0x20b)   # CF PF ZF SF OF: what OR AH,0xc writes
+INLINE_FTOL = False                                 # set by generate_fast.py (--no-inline-ftol)
+
+
+def ftol_call(ins):
+    """True for a direct CALL to __ftol that is replaced by the inline sequence."""
+    return INLINE_FTOL and ins.asm == "CALL 0x0075dd28"
+
 
 def perfect_hash(keys, tries=20000):
     """(multiplier, shift, size): slot = (key * multiplier mod 2**32) >> shift is distinct for every key, with size = 2**(32 - shift)
@@ -279,6 +293,9 @@ class Program:
 def written_flags(insns):
     mask = 0
     for ins in insns:
+        if ftol_call(ins):
+            for off in FTOL_FLAGS:
+                mask |= flaglive.fmask(off, 1)
         for op in ins.ops:
             d = op[1]
             if d and d[0] == "register":
@@ -338,6 +355,30 @@ def make(GF):
                 else:
                     bit += 1
             return "".join(out)
+
+        def branch(self, node, idx, count, ins):
+            if ftol_call(ins):
+                return self.ftol_inline(ins)
+            return super().branch(node, idx, count, ins)
+
+        def ftol_inline(self, ins):
+            """__ftol of 0x75dd28 in place of the CALL (the return address is already pushed). Same instruction sequence as the function, with its x87
+            operations (FSTCW, FLDCW, FISTP, FLDCW) on the virtual x87; the registers go through the guest register file as the translation of the
+            function would do."""
+            esp, ebp, eax, edx = (self.reg(off, 4) for off in (16, 20, 0, 8))
+            cf, pf, zf, sf, of = (self.reg(off, 1) for off in FTOL_FLAGS)
+            return ("{u32 sp_=r4(%s);u32 b_=sp_-4u;bud-=15;" % esp
+                    + "s4(b_,r4(%s));" % ebp                                                # PUSH EBP
+                    + "x87v::insn<0xd9,0x38>(R,gp(b_-2u));"                                 # FSTCW [EBP-2]
+                    + "const u16 cw_=u16(m2(b_-2u));const u8 ah_=u8((cw_>>8)|0x0cu);"       # MOV AX,[EBP-2]; OR AH,0xc
+                    + "s2(b_-4u,u16(cw_|0x0c00u));"                    # MOV [EBP-4],AX
+                    + "x87v::insn<0xd9,0x28>(R,gp(b_-4u));"                                 # FLDCW [EBP-4]
+                    + "x87v::insn<0xdf,0x38>(R,gp(b_-12u));"                                # FISTP qword [EBP-12]
+                    + "x87v::insn<0xd9,0x28>(R,gp(b_-2u));"                                 # FLDCW [EBP-2]
+                    + "w4(%s,u32(m4(b_-12u)));w4(%s,u32(m4(b_-8u)));" % (eax, edx)          # MOV EAX,[EBP-12]; MOV EDX,[EBP-8]
+                    + "w4(%s,sp_+4u);" % esp                                                # LEAVE; RET (EBP is the value PUSHed)
+                    + "w1(%s,0);w1(%s,0);w1(%s,u8((__builtin_popcount(ah_)&1)==0));w1(%s,u8(ah_==0));w1(%s,u8(ah_>>7));" % (cf, of, pf, zf, sf)
+                    + self.jump_static(ins.addr + ins.length, ins.addr) + "}")
 
         def dynamic_transfer(self, name, ins):
             """TAIL_PRED(target, predicted blocks): see emit_function. A RETURN tries the return sites of the callers of its
