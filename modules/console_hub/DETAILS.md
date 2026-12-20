@@ -121,9 +121,9 @@ requires the bundle loaded, the console's loading screen up with its drawing and
 
 ### Open: an occasional crash in the game's audio with a hub's FrontB (2026-12-20)
 
-With a hub folder in front of the game's, the headless boot (above) ends by itself in roughly one run in ten to thirty (5 of 112 runs with
-the hub's data; 0 of 60 with the PC's own files), within its first 40 seconds, always on the game's main thread and always in its audio
-code. Two forms: `FUN_00739130` (from the sound update `FUN_00483b40` -> `FUN_00482350`) reading `[0x8b7bb0] + 0x38` with that global
+With a hub folder in front of the game's, the headless boot (above) ends by itself in roughly one run in eleven (13 of about 140 runs
+with the hub's FrontB; 0 of 68 with the PC's), within its first 40 seconds, on the game's main thread wherever it was looked at, and always
+in its audio code. Two forms: `FUN_00739130` (from the sound update `FUN_00483b40` -> `FUN_00482350`) reading `[0x8b7bb0] + 0x38` with that global
 null, and `FUN_00465600` (a "STRM" stream's step) with `[its argument + 0xc]` holding 0xAAAAAAAA, the fill of the game's allocator.
 Narrowed down so far: it needs the hub's `FRONTEND\FrontB.lzc` only (1 of 20 with nothing else, 0 of 20 with only its GLOBALB); it happens
 with none of the module's hooks installed, and without the hub's own bundle; slowing the main thread does not bring it out. The screen up
