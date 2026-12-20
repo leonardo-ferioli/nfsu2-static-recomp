@@ -33,6 +33,10 @@ struct Cpu {
     std::vector<Region> memory;
     uint32_t pc=0;
     uint32_t chain=0;   // page-to-page tail calls since the dispatch loop last had control (fast backend)
+    // Fast backend on the 64-bit hosts (tools/gen_regs.py ENTRY_CHECK): the arithmetic flags (bit = register file offset - 0x200) that the last
+    // dynamic transfer to reach the dispatch kept in the register file. A block that reads a flag before writing it is entered from the dispatch
+    // only if that flag is here (flag_entry_violation otherwise).
+    uint32_t flag_ok=~uint32_t(0);
     uint64_t instructions=0;
     // Platform64::execute(): its stop address and whether one is running this processor (the speed layer's native-call hook reads them on every
     // call; held here instead of in thread_local variables, which in a shared library that is dlopen'ed cost a TLS descriptor call each).
@@ -68,6 +72,7 @@ inline uint32_t mxcsr_store(){return host::mxcsr_get();}
 inline void mxcsr_load(uint32_t value){host::mxcsr_set(value);}
 constexpr uint32_t reg_fpu_control=0x10a0,reg_mxcsr=0x1094;
 [[noreturn]] void missing_instruction(uint32_t address);
+[[noreturn]] void flag_entry_violation(uint32_t address,uint32_t kept);
 
 enum class Op { COPY,INT_ZEXT,INT_SEXT,INT_ADD,INT_SUB,INT_MULT,INT_DIV,INT_REM,
  INT_SDIV,INT_SREM,INT_AND,INT_OR,INT_XOR,INT_NEGATE,INT_2COMP,INT_LEFT,INT_RIGHT,

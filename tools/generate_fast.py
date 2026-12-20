@@ -977,23 +977,23 @@ def write_if_changed(path, text):
                 time.sleep(0.25 * (attempt + 1))
 
 
-def write_hash_dispatch(f, regs, blocks):
+def write_hash_dispatch(f, regs, blocks, flag_entries):
     """ent_dispatch of the aarch64 host: a hash table from guest address to block function, grouped by page. The switch on the page and then on the
     address that the other hosts use becomes, on arm64, a binary search of eight to ten compares per dynamic transfer (sparse cases get no jump
     table there): 9% of the game thread on a phone (simpleperf, ent_<page> and ent_dispatch). A global table spread the hot targets over 6 MB and
     missed the cache; here each page has its own open-addressing region (a power of two of at least twice its blocks, linear probing, key 0 = empty)
     and an entry is 8 bytes, the guest address and the block function as an offset from the entry (`.word blk - .`, resolved by the linker: libmain.so
     is linked -Bsymbolic, so the functions are not preemptible). A transfer to an address that is not a block entry still ends in ent_missing."""
-    if regs.ORDER[0] != "c" or regs.ORDER[-1] != "bud" or any(isinstance(t, str) for t in regs.ORDER[1:-1]):
-        raise ValueError("the dispatch table spells the block functions' mangled names for (Cpu&, u32..., s32)")
-    suffix = "ERNS_3CpuE" + "j" * (len(regs.ORDER) - 2) + "i"
+    if regs.ORDER[0] != "c":
+        raise ValueError("the dispatch table spells the block functions' mangled names for (Cpu&, [u8*,] u32..., s32)")
+    suffix = "E" + "".join({"c": "RNS_3CpuE", "ab": "Ph", "bud": "i"}[t] if isinstance(t, str) else "j" for t in regs.ORDER)
     by_page = {}
     for a in blocks:
         if a == 0:
             raise ValueError("a block at guest address 0 would be the empty key of the dispatch table")
         by_page.setdefault(a >> 12, []).append(a)
     lo, hi = min(by_page), max(by_page)
-    pages, lines, base, longest = [], [], 0, 0
+    pages, lines, base, longest, flag_rows = [], [], 0, 0, []
     for page in range(lo, hi + 1):
         own = by_page.get(page, [])
         bits = 3
@@ -1009,7 +1009,11 @@ def write_hash_dispatch(f, regs, blocks):
                 probes += 1
             slots[h] = a
             longest = max(longest, probes)
-        pages.append(f"{{{base}u,{size - 1}u,{32 - bits}u}}")
+        checked = sorted(a for a in own if a in flag_entries)
+        if len(checked) > 255 or len(flag_rows) >= 1 << 24:
+            raise ValueError("too many flag-reading block entries for the dispatch page record")
+        pages.append(f"{{{base}u,{size - 1}u,{32 - bits}u,{(len(flag_rows) << 8) | len(checked)}u}}")
+        flag_rows += [f"{{0x{a:x}u,0x{flag_entries[a]:x}u}}" for a in checked]
         empty = 0
         for a in slots:
             if not a:
@@ -1029,7 +1033,10 @@ def write_hash_dispatch(f, regs, blocks):
         head = '.section .rodata.nfsu2_dispatch,"a"\n' + (".p2align 6\n.globl nfsu2_dispatch_table\n.hidden nfsu2_dispatch_table\nnfsu2_dispatch_table:\n" if i == 0 else "")
         f.write('asm(R"NFSU2(\n' + head + "\n".join(lines[i:i + chunk]) + '\n.text\n)NFSU2");\n')
     f.write('extern "C" const s32 nfsu2_dispatch_table[];\n')
-    f.write(f"struct DispatchPage{{u32 base;u32 mask;u32 shift;}};\nalignas(64) static const DispatchPage kDispatchPages[{hi - lo + 1}]={{" + ",".join(pages) + "};\n")
+    # flags: the page's block entries that read a flag before writing it (gen_regs.ENTRY_CHECK), first row << 8 | count in kFlagEntries; 0 in almost
+    # every page. Such an entry is checked against Cpu::flag_ok on every dispatch and is never put in the cache.
+    f.write(f"struct DispatchPage{{u32 base;u32 mask;u32 shift;u32 flags;}};\nalignas(64) static const DispatchPage kDispatchPages[{hi - lo + 1}]={{" + ",".join(pages) + "};\n")
+    f.write(f"struct FlagEntry{{u32 pc;u32 need;}};\nstatic const FlagEntry kFlagEntries[{len(flag_rows) + 1}]={{" + ",".join(flag_rows + ["{0u,0u}"]) + "};\n")
     f.write("using BlockFn=decltype(&ent_missing);\n")
     # In front of the table, 1024 recent transfers in 8 KB (the hot targets of a frame stay in the L1 cache; the table itself missed it on most
     # lookups): an entry is one 64-bit word, the guest address and the block function as an offset from ent_missing, written and read whole so
@@ -1043,6 +1050,8 @@ def write_hash_dispatch(f, regs, blocks):
             f"if(__builtin_expect(pi<{hi - lo + 1}u,1)){{const DispatchPage pg=kDispatchPages[pi];u32 h=u32((pc&0xfffu)*0x9E3779B1u)>>pg.shift;\n"
             f"for(;;){{const s32* e=nfsu2_dispatch_table+2*(pg.base+h);const u32 k=u32(e[0]);"
             f"if(__builtin_expect(k==pc,1)){{const BlockFn fn=reinterpret_cast<BlockFn>(reinterpret_cast<uintptr_t>(e+1)+intptr_t(e[1]));"
+            f"if(__builtin_expect(pg.flags&0xffu,0)){{const FlagEntry* q=kFlagEntries+(pg.flags>>8);for(u32 n_=pg.flags&0xffu;n_;--n_,++q)if(q->pc==pc){{"
+            f"if(q->need&~c.flag_ok)[[clang::musttail]] return ent_flag_entry({regs.arg_names()});[[clang::musttail]] return fn({regs.arg_names()});}}}}"
             f"__atomic_store_n(slot,(u64(pc)<<32)|u32(reinterpret_cast<uintptr_t>(fn)-anchor),__ATOMIC_RELAXED);"
             f"[[clang::musttail]] return fn({regs.arg_names()});}}"
             f"if(!k)break;h=(h+1)&pg.mask;}}}}\n"
@@ -1057,6 +1066,15 @@ def main():
     parser.add_argument("--track-pc", action="store_true", help="store the guest PC before every instruction so faults report it exactly")
     parser.add_argument("--mods", action="append", help="mod patch specification (default: mods/*_spec.json)")
     parser.add_argument("--no-mods", dest="use_mods", action="store_false", help="generate the unmodified game")
+    parser.add_argument("--no-arena-arg", dest="arena_arg", action="store_false",
+                        help="register-parameter shape on a 64-bit host: every block reads the base of guest memory from the global instead of receiving it as an argument")
+    parser.add_argument("--heat", default=None, metavar="FILE",
+                        help="register-parameter shape on a 64-bit host: block heat from a profile, to order the predicted return sites "
+                             "(default tools/block_heat.json; 'none' for the order of the call sites)")
+    parser.add_argument("--entry-flags", choices=("all", "checked"),
+                        help="register-parameter shape: what a dynamic transfer keeps of the arithmetic flags. all: every one (the 32-bit output, always); "
+                             "checked (default on the 64-bit hosts): the ones read afterwards by the call/return structure, with the block entries that read "
+                             "a flag checked at run time (tools/gen_regs.py ENTRY_CHECK)")
     parser.add_argument("--reg-params", nargs="?", const="x64", metavar="TARGET",
                         help="code shape: guest registers as function arguments. Default x86:3 (the three hottest, regcall; the shape of the product). "
                              "x64 (all eight, clang preserve_none) is for the benchmark harness; 'off' gives one function per 4 KiB page (reference "
@@ -1165,11 +1183,17 @@ def main():
             raise ValueError("--reg-params needs the flag liveness analysis")
         import gen_regs
         regs = gen_regs
-        gen_regs.set_target(args.reg_params)
+        gen_regs.set_target(args.reg_params, args.arena_arg and HOST != "x86_32")
         gen_regs.INLINE_DISPATCH = args.inline_dispatch and HOST == "aarch64"
         gen_regs.INLINE_FTOL = args.inline_ftol and HOST != "x86_32" and X87_MODE == "double" and not X87_CHECK and not X87_SHADOW and TEXT[gen_regs.FTOL - TEXT_BASE:][:len(gen_regs.FTOL_BYTES)] == gen_regs.FTOL_BYTES
+        if args.entry_flags == "checked" and HOST == "x86_32":
+            raise ValueError("--entry-flags checked is for the 64-bit hosts")
+        gen_regs.ENTRY_CHECK = flaglive.FOLD = (args.entry_flags or ("all" if HOST == "x86_32" else "checked")) == "checked"
         if args.predict is not None:
             gen_regs.PREDICT_MAX = args.predict
+        if HOST != "x86_32" and args.heat != "none":
+            heat_file = Path(args.heat) if args.heat else ROOT / "tools/block_heat.json"
+            gen_regs.HEAT = {int(a, 16): n for a, n in json.loads(heat_file.read_text())["blocks"].items()}
         TAIL_CALLS = True
         program = gen_regs.Program()
         program.tight = (args.leaders or ("tight" if (HOST != "x86_32" or X87_MODE in ("double", "soft80")) else "conservative")) == "tight"
@@ -1194,15 +1218,33 @@ def main():
                 info[raw["a"]] = flaglive.analyze(raw)
                 if regs:
                     program.note(raw)
-        live_out, rounds = flaglive.solve(info)
-        print(f"Flag liveness solved over {len(info)} instructions in {rounds} rounds", flush=True)
         if regs:
             tables = json.loads((ROOT / "tools/static_jump_tables.json").read_text())
             program.add_external(ROOT, specs, MODS or {})
+        if regs and regs.ENTRY_CHECK:
+            shape = {"call_target": program.call_target, "callind": program.callind, "branchind": program.branchind, "sharp": regs.SHARP_FLAGS,
+                     "tables": {int(t["instruction"], 16): [int(d, 16) for d in t["destinations"]] for t in tables},
+                     "dynamic": program.dynamic_entries(manifest, tables, export),
+                     "retargets": {a: new for a, (_old, new, _slot) in MOD_RETARGETS.items()},
+                     "skips": {**{a: end for a, (_id, end, mode, _pop) in MOD_HOOKS.items() if mode == "replace" and end is not None},
+                               **{a: a + program.lengths[a] for a in MOD_NOPS if a in program.lengths}}}
+            live_out, _live_in, rounds, indirect = flaglive.solve_entries(info, shape)
+            if indirect & regs.SHARP_FLAGS:
+                # Every function the image names would then be entered with that flag live (through to its RETURN) and be a checked entry, which the
+                # indirect calls that keep nothing could not enter: stops at run time for a program that is right. Not the case of this program.
+                raise ValueError(f"the return site of an indirect call reads an arithmetic flag (mask {indirect & regs.SHARP_FLAGS:#x}): generate with --entry-flags all")
+        else:
+            live_out, rounds = flaglive.solve(info)
+        print(f"Flag liveness solved over {len(info)} instructions in {rounds} rounds", flush=True)
+        if regs:
             program.finish(manifest, tables, info, live_out, ALL_PAGES, export)
             program.live_out, program.hook_addrs = live_out, set(MOD_HOOKS)
             reg_emitter = regs.make(sys.modules[__name__])
             print(f"Register-parameter lowering: {len(program.leaders)} leaders, {len(program.blocks)} block functions", flush=True)
+            if regs.ENTRY_CHECK:
+                kept = [bin(live_out[a] & regs.SHARP_FLAGS).count("1") for a in info if a in program.returns or a in program.callind or a in program.branchind]
+                print(f"Flags at dynamic transfers: {len(kept)} transfers keep {sum(kept)} arithmetic flags ({sum(1 for k in kept if not k)} keep none); "
+                      f"{len(program.flag_entries)} block entries are checked", flush=True)
     stats = {"ops": 0, "kept": 0}
 
     def flush():
@@ -1243,8 +1285,10 @@ def main():
             # The default of every dispatch switch is a tail call too: a plain call there (missing_instruction is cdecl) made each
             # switch save and restore XMM4-7 (regcall callee-saved) on every dynamic transfer.
             f.write(f"__attribute__((noinline)) PN u32 ent_missing({regs.declare_args()}){{missing_instruction(c.pc);}}\n")
+            if regs.ENTRY_CHECK:
+                f.write(f"__attribute__((noinline)) PN u32 ent_flag_entry({regs.declare_args()}){{flag_entry_violation(c.pc,c.flag_ok);}}\n")
             if HOST == "aarch64":
-                write_hash_dispatch(f, regs, sorted(a for a in program.blocks if (a >> 12) in pages))
+                write_hash_dispatch(f, regs, sorted(a for a in program.blocks if (a >> 12) in pages), program.flag_entries)
             else:
                 f.write(f"PN u32 ent_dispatch({regs.declare_args()}){{switch(c.pc>>12){{\n")
                 for p in sorted(pages):
@@ -1254,7 +1298,7 @@ def main():
             # hook declines (or after a call that returns outside the image) this returns to the dispatch loop like XIT does.
             lo, hi = min(pages), max(pages)
             store = "".join(f"w4(R+{4 * t},a{t});" for t in regs.ORDER if not isinstance(t, str))
-            load = ",".join("c" if t == "c" else "bud" if t == "bud" else f"r4(R+{4 * t})" for t in regs.ORDER)
+            load = ",".join(t if isinstance(t, str) else f"r4(R+{4 * t})" for t in regs.ORDER)
             f.write(f"PN u32 ent_native({regs.declare_args()}){{u8* const R=c.regs.data();{store}c.instructions+=REG_BUDGET-bud;\n"
                     f"if(!g_native_hook(c))return c.pc;\n"
                     f"const u32 t=c.pc;if(__builtin_expect(u32((t>>12)-0x{lo:x}u)<=0x{hi - lo:x}u,1)){{c.instructions-=REG_BUDGET-bud;"

@@ -56,6 +56,22 @@ FTOL_BYTES = bytes.fromhex("558bec83c4f49bd97dfe9b668b45fe80cc0c668945fcd96dfcdf
 FTOL_FLAGS = (0x200, 0x202, 0x206, 0x207, 0x20b)   # CF PF ZF SF OF: what OR AH,0xc writes
 INLINE_FTOL = False                                 # set by generate_fast.py (--no-inline-ftol)
 
+# Flags at dynamic transfers (generate_fast.py --entry-flags checked, the 64-bit hosts): a RETURN, CALLIND or BRANCHIND stores only the arithmetic
+# flags that the call/return structure says are read afterwards (flaglive.solve_entries), not all of them. The assumption that this rests on (a
+# dynamic transfer does not land on a block that reads a flag the transfer did not keep) is checked where it could fail: such blocks (Program.
+# flag_entries, under one in a hundred) are entered from the dispatch only after comparing what they read with Cpu::flag_ok, which the
+# transfer left; they are never in the transfer cache and a prediction names one only if the transfer keeps its flags.
+ENTRY_CHECK = False
+# Predicted return sites by measured heat (generate_fast.py --heat, the 64-bit hosts; tools/block_heat.json: share of the game thread's samples per
+# block on a phone). The candidates of a RETURN were tried in the order of the call sites' addresses, four at most: weighted by the same profile
+# the first one was right for a third of the returns and all four for 61%, and a function with a hundred callers paid four compares for nothing.
+# Ordered by the heat of the return-site blocks the first is right for 73% and four for 92%. With the transfer cache at the site (INLINE_DISPATCH)
+# a candidate is only worth its compare if it takes a fair share of what is left (HEAT_SHARE), and a RETURN the profile has not seen with more
+# candidates than predictions tries none. Predictions only ever cost time, not correctness.
+HEAT = {}
+HEAT_SHARE = 0.25
+SHARP_FLAGS = sum(flaglive.fmask(off, 1) for off in (0x200, 0x202, 0x206, 0x207, 0x20b))   # CF PF ZF SF OF
+
 
 def ftol_call(ins):
     """True for a direct CALL to __ftol that is replaced by the inline sequence."""
@@ -90,9 +106,17 @@ def pred_table_defs(tables):
     return out
 
 
-def set_target(spec):
+# Arena hosts (generate_fast.py --no-arena-arg to turn off): the base of guest memory is one more argument, "ab", passed on from block to block in a
+# register like the guest registers. Read from the global instead (fast_arena.hpp NFSU2_ARENA_LOCAL) it is an adrp and a load at the entry of every
+# block function, because nothing lives across the tail calls but the arguments.
+ARENA_ARG = False
+ARG_DECL = {"c": "Cpu& __restrict c", "bud": "s32 bud", "ab": "u8* ab"}
+
+
+def set_target(spec, arena_arg=False):
     """'x64' (all eight registers, preserve_none) or 'x86:K' (the K hottest registers; regcall puts c and the first K in registers)."""
-    global PASSED, ORDER
+    global PASSED, ORDER, ARENA_ARG
+    ARENA_ARG = arena_arg
     if spec == "x64":
         PASSED, ORDER = list(range(8)), [0, 1, 2, 3, 4, 5, 6, 7, "c", "bud"]
     elif spec.startswith("x86:"):
@@ -101,11 +125,13 @@ def set_target(spec):
         ORDER = ["c"] + HOT_ORDER[:k] + ["bud"]
     else:
         raise ValueError(f"unknown register-parameter target {spec}")
+    if arena_arg:
+        ORDER.insert(ORDER.index("c") + 1, "ab")
     return spec
 
 
 def arg_decl():
-    return ",".join({"c": "Cpu& __restrict c", "bud": "s32 bud"}.get(t, f"u32 a{t}") if isinstance(t, str) else f"u32 a{t}" for t in ORDER)
+    return ",".join(ARG_DECL[t] if isinstance(t, str) else f"u32 a{t}" for t in ORDER)
 
 
 def arg_names():
@@ -133,6 +159,10 @@ class Program:
         self.returns = set()       # RETURN instructions
         self.ret_candidates = {}   # RETURN instruction -> likely return sites (speed layer: predicted returns)
         self.tight = False         # --leaders tight: the constants of x87 instructions that equal their own address are not code pointers
+        self.call_target = {}      # direct CALL instruction -> target
+        self.callind = set()       # instructions with a CALLIND
+        self.branchind = set()     # instructions with a BRANCHIND
+        self.flag_entries = {}     # block entry -> arithmetic flags it reads before writing them (ENTRY_CHECK)
 
     def note(self, raw):
         a, n = raw["a"], raw["n"]
@@ -143,6 +173,11 @@ class Program:
         for op in ops:
             if op[0] == "CALL" and op[2][0] == "ram":
                 self.calls.append((a, a + n, int(op[2][1], 16)))
+                self.call_target[a] = int(op[2][1], 16)
+            elif op[0] == "CALLIND":
+                self.callind.add(a)
+            elif op[0] == "BRANCHIND":
+                self.branchind.add(a)
             elif op[0] == "BRANCH" and op[2][0] == "ram":
                 self.jumps.append((a, int(op[2][1], 16)))
             elif op[0] == "RETURN":
@@ -204,9 +239,10 @@ class Program:
                         ext.add(v)
         self.external = ext
 
-    def finish(self, manifest, jump_tables, info, live_out, pages, export_dir):
-        have = set(self.addrs)
-        leaders = set(self.static_targets) | self.return_sites | self.terminal_next | self.address_taken | self.external
+    def dynamic_entries(self, manifest, jump_tables, export_dir):
+        """The leaders that a dynamic transfer may name: code addresses written as constants (pushed return addresses among them), named from
+        outside the translation, stored in the image, function entries, jump-table destinations."""
+        leaders = set(self.address_taken) | self.external
         # a skipped (nopped) instruction continues at the next one
         leaders |= {a + self.lengths[a] for a in self.nop_insns if a in self.lengths}
         # Every aligned 32-bit word of the program image that points into the code (vtables, callback tables, SEH and
@@ -220,6 +256,11 @@ class Program:
         leaders |= {f["entry"] for f in manifest["functions"] if not f.get("external")}
         for table in jump_tables:
             leaders |= {int(d, 16) for d in table["destinations"]}
+        return leaders
+
+    def finish(self, manifest, jump_tables, info, live_out, pages, export_dir):
+        have = set(self.addrs)
+        leaders = set(self.static_targets) | self.return_sites | self.terminal_next | self.dynamic_entries(manifest, jump_tables, export_dir)
         prev = None
         for a in sorted(have):
             if prev is None or prev + self.lengths[prev] != a or (prev >> 12) != (a >> 12):
@@ -231,7 +272,34 @@ class Program:
         missing = sorted(a for a in self.mod_points if (a >> 12) in pages and a in have and a not in self.blocks)
         if missing:
             raise ValueError("mod patch points without a block entry: " + ", ".join(hex(a) for a in missing))
+        if ENTRY_CHECK:
+            self.flag_entries = {a: self.live_in[a] & SHARP_FLAGS for a in self.blocks if self.live_in[a] & SHARP_FLAGS}
         self.predict_returns(manifest)
+        self.block_list = sorted(self.blocks)
+
+    def predicted_returns(self, ret):
+        """The return sites a RETURN tries before the dispatch, most likely first."""
+        cands = self.ret_candidates.get(ret, [])
+        if not HEAT or not cands:
+            return cands[:PREDICT_MAX]
+        ranked = sorted(range(len(cands)), key=lambda i: (-HEAT.get(cands[i], 0), i))
+        if not INLINE_DISPATCH:
+            return [cands[i] for i in ranked[:PREDICT_MAX]]
+        at = bisect.bisect_right(self.block_list, ret) - 1
+        if at < 0 or not HEAT.get(self.block_list[at], 0):       # a RETURN the profile has not seen
+            return cands if len(cands) <= PREDICT_MAX else []
+        left, out = sum(HEAT.get(s, 0) for s in cands), []
+        for i in ranked[:PREDICT_MAX]:
+            h = HEAT.get(cands[i], 0)
+            if h <= 0 or h < HEAT_SHARE * left:
+                break
+            out.append(cands[i])
+            left -= h
+        return out
+
+    def flag_need(self, target):
+        """The arithmetic flags a block reads before it writes them (ENTRY_CHECK): what a transfer into it must have kept."""
+        return self.live_in.get(target, flaglive.ALL_FLAGS) & SHARP_FLAGS
 
     def table_targets(self, ins, limit=256):
         """Blocks named by a jump table that an indirect JMP reads (JMP [base+reg*4]): the code addresses stored from each image
@@ -384,12 +452,18 @@ def make(GF):
             """TAIL_PRED(target, predicted blocks): see emit_function. A RETURN tries the return sites of the callers of its
             function; an indirect JMP through a jump table of the image switches on the table's blocks."""
             pred = ""
+            # ENTRY_CHECK: the transfer stores the flags that are live after it (not the function's whole set), leaves their mask for the entry
+            # check on the paths that reach the dispatch, and predicts only blocks whose flags it keeps.
+            kept = self.prog.live_out[ins.addr] & SHARP_FLAGS if ENTRY_CHECK else 0
+            allowed = (lambda t: not self.prog.flag_need(t) & ~kept) if ENTRY_CHECK else (lambda t: True)
+            flush = self.flush_flags(self.prog.live_out[ins.addr]) if ENTRY_CHECK else ""
+            tail = f",0x{kept:x}u" if ENTRY_CHECK else ""
             if name == "RETURN" and PREDICT_MAX:
-                for t in self.prog.ret_candidates.get(ins.addr, [])[:PREDICT_MAX]:
+                for t in [t for t in self.prog.predicted_returns(ins.addr) if allowed(t)]:
                     self.referenced.add(t)
                     pred += f"if(t__==0x{t:x}u)[[clang::musttail]] return blk_{t:x}(ARGS);"
             elif name == "BRANCHIND" and PREDICT_MAX:
-                cases = self.prog.table_targets(ins)
+                cases = [t for t in self.prog.table_targets(ins) if allowed(t)]
                 if cases:
                     self.referenced.update(cases)
                     ph = perfect_hash(cases) if GF.HOST in HASH_HOSTS and len(cases) >= HASH_MIN else None
@@ -407,14 +481,18 @@ def make(GF):
                         live = 0
                         for t in cases:
                             live |= self.prog.live_in.get(t, flaglive.ALL_FLAGS)
-                        return (f"if(__builtin_expect(g_speed_predict&&bud>0,1)){{const PredEnt&e_={name_t}[u32(t_*0x{mult:x}u)>>{shift}];"
-                                f"if(e_.key==t_){{{self.flush_flags(live)}c.pc=t_;[[clang::musttail]] return e_.fn(ARGS);}}}}TAIL_PRED(t_,);")
+                        return (f"{flush}if(__builtin_expect(g_speed_predict&&bud>0,1)){{const PredEnt&e_={name_t}[u32(t_*0x{mult:x}u)>>{shift}];"
+                                f"if(e_.key==t_){{{'' if ENTRY_CHECK else self.flush_flags(live)}c.pc=t_;[[clang::musttail]] return e_.fn(ARGS);}}}}TAIL_PRED(t_,{tail});")
                     else:
                         pred = "switch(t__){" + "".join(f"case 0x{t:x}u:[[clang::musttail]] return blk_{t:x}(ARGS);" for t in cases) + "default:break;}"
-            return f"TAIL_PRED(t_,{pred});"
+            return f"{flush}TAIL_PRED(t_,{pred}{tail});"
+
+        def exit_mark(self, target):
+            """ENTRY_CHECK: a static transfer that returns to the dispatch loop (budget) has kept exactly what its target reads."""
+            return f"c.flag_ok=0x{self.prog.flag_need(target):x}u;" if ENTRY_CHECK else ""
 
         def exit_code(self, target):
-            return self.flush_flags(self.prog.live_in.get(target, flaglive.ALL_FLAGS)) + f"EXIT(0x{target:x}u);"
+            return self.flush_flags(self.prog.live_in.get(target, flaglive.ALL_FLAGS)) + self.exit_mark(target) + f"EXIT(0x{target:x}u);"
 
         def jump_static(self, target, from_addr):
             if target == self.start:
@@ -425,7 +503,7 @@ def make(GF):
             if target in self.prog.blocks:
                 self.referenced.add(target)
                 flush = self.flush_flags(self.prog.live_in.get(target, flaglive.ALL_FLAGS))
-                check = f"if(__builtin_expect(bud<=0,0)){{EXIT(0x{target:x}u);}}" if self.cur is not None and target <= self.cur.addr else ""
+                check = f"if(__builtin_expect(bud<=0,0)){{{self.exit_mark(target)}EXIT(0x{target:x}u);}}" if self.cur is not None and target <= self.cur.addr else ""
                 return "{" + flush + check + f"[[clang::musttail]] return blk_{target:x}(ARGS);" + "}"
             return "{" + self.exit_code(target) + "}"
 
@@ -478,6 +556,8 @@ def emit_page_regs(GF, RegEmitter, prog, page, insns, live_out):
     head.append("PN u32 ent_dispatch(%s);" % declare_args())
     head.append("PN u32 ent_native(%s);" % declare_args())
     head.append("PN u32 ent_missing(%s);" % declare_args())   # the switch default, a tail call (see dispatch.cpp)
+    if ENTRY_CHECK:
+        head.append("PN u32 ent_flag_entry(%s);" % declare_args())   # a block entered without the flags it reads (dispatch.cpp)
     if INLINE_DISPATCH:
         head.append('PN u32 ent_missing(%s) __attribute__((visibility("hidden")));   // its address is the anchor of the cache entries: adrp+add, not a GOT load' % declare_args())
         head.append("using DispFn=decltype(&ent_missing);")
@@ -492,17 +572,19 @@ def emit_page_regs(GF, RegEmitter, prog, page, insns, live_out):
     lo, hi = min(GF.ALL_PAGES), max(GF.ALL_PAGES)
     ent = ["PN u32 ent_%x(%s){switch(c.pc){" % (page, declare_args())]
     for a in own:
-        ent.append(f"case 0x{a:x}:[[clang::musttail]] return blk_{a:x}({arg_names()});")
+        need = prog.flag_entries.get(a)
+        guard = f"if(__builtin_expect(0x{need:x}u&~c.flag_ok,0))[[clang::musttail]] return ent_flag_entry({arg_names()});" if need else ""
+        ent.append(f"case 0x{a:x}:{guard}[[clang::musttail]] return blk_{a:x}({arg_names()});")
     ent.append(f"default:[[clang::musttail]] return ent_missing({arg_names()});}}}}")
     wrapper = (f"u32 page_{page:x}(Cpu& c){{u8* R=c.regs.data();return ent_{page:x}("
-               + ",".join("c" if t == "c" else "REG_BUDGET" if t == "bud" else f"r4(R+{4 * t})" for t in ORDER) + ");}")
+               + ",".join({"c": "c", "bud": "REG_BUDGET", "ab": "::nfsu2::guest::g_arena_base"}[t] if isinstance(t, str) else f"r4(R+{4 * t})" for t in ORDER) + ");}")
     return "\n".join(head) + "\n" + "".join(pieces) + "\n".join(ent) + "\n" + wrapper + "\n#undef EXIT\n}\n"
 
 
 def emit_function(GF, prog, start, fn, written, dyn, body):
     out = [f"PN u32 blk_{start:x}({declare_args()}){{"]
     # Arena hosts: the base of guest memory is read once per function (fast_arena.hpp).
-    out.append(("NFSU2_ARENA_LOCAL " if GF.HOST != "x86_32" else "") + "u8* const R=c.regs.data();u32 nx=0,fpc=0;const char* fm=nullptr;"
+    out.append(("NFSU2_ARENA_ARG(ab) " if ARENA_ARG else "NFSU2_ARENA_LOCAL " if GF.HOST != "x86_32" else "") + "u8* const R=c.regs.data();u32 nx=0,fpc=0;const char* fm=nullptr;"
                + ("X87_RUN_VARS" if "XB();" in body else ""))
     out.append("alignas(4) u8 G[32];alignas(16) u8 F[32];")
     out.append("".join(f"w4(G+{4 * k},a{k});" for k in PASSED) + f"__builtin_memcpy(F,R+{F_LO},{F_HI - F_LO});")
@@ -543,11 +625,21 @@ def emit_function(GF, prog, start, fn, written, dyn, body):
     if INLINE_DISPATCH:
         inline = ("{const u64 h_=__atomic_load_n(&g_dispatch_cache[u32(t__*0x9E3779B1u)>>22],__ATOMIC_RELAXED);"
                   "if(__builtin_expect(u32(h_>>32)==t__,1)){[[clang::musttail]] return DispFn(reinterpret_cast<uintptr_t>(&ent_missing)+intptr_t(s32(u32(h_))))(ARGS);}}")
-    out.append(f"#define TAIL_PRED(T,P) do{{u32 t__=u32(T);{dflush}c.pc=t__;"
-               f"if(__builtin_expect(bud>0&&{inimg},1)){{if(g_speed_predict){{P}}{inline}[[clang::musttail]] return ent_dispatch(ARGS);}}"
-               f"if(bud>0&&g_native_hook){{[[clang::musttail]] return ent_native(ARGS);}}"
-               f"nx=t__;goto XIT;}}while(0)")
-    out.append("#define TAIL_DYNAMIC(T) TAIL_PRED(T,)")
+    if ENTRY_CHECK:
+        # K: the arithmetic flags the transfer kept (its own stores come before the macro). Written only where the dispatch can be reached: a
+        # predicted block and a cache hit are never blocks that read a flag the transfer did not keep. A transfer the emitter does not describe
+        # (a mod hook's return or redirection) keeps none.
+        out.append(f"#define TAIL_PRED(T,P,K) do{{u32 t__=u32(T);c.pc=t__;"
+                   f"if(__builtin_expect(bud>0&&{inimg},1)){{if(g_speed_predict){{P}}{inline}c.flag_ok=(K);[[clang::musttail]] return ent_dispatch(ARGS);}}"
+                   f"c.flag_ok=(K);if(bud>0&&g_native_hook){{[[clang::musttail]] return ent_native(ARGS);}}"
+                   f"nx=t__;goto XIT;}}while(0)")
+        out.append("#define TAIL_DYNAMIC(T) TAIL_PRED(T,,0u)")
+    else:
+        out.append(f"#define TAIL_PRED(T,P) do{{u32 t__=u32(T);{dflush}c.pc=t__;"
+                   f"if(__builtin_expect(bud>0&&{inimg},1)){{if(g_speed_predict){{P}}{inline}[[clang::musttail]] return ent_dispatch(ARGS);}}"
+                   f"if(bud>0&&g_native_hook){{[[clang::musttail]] return ent_native(ARGS);}}"
+                   f"nx=t__;goto XIT;}}while(0)")
+        out.append("#define TAIL_DYNAMIC(T) TAIL_PRED(T,)")
     out.append("#define NFSU2_FAULT(msg,pc) do{fm=(msg);fpc=(pc);goto FLT;}while(0)")
     out.append(body)
     out.append(f"XIT:{store_g}c.instructions+=REG_BUDGET-bud;return nx;")

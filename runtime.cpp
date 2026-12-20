@@ -108,6 +108,11 @@ void Cpu::map(uint32_t base,size_t size) {
 [[noreturn]] void missing_instruction(uint32_t a){
     char msg[90];std::snprintf(msg,sizeof(msg),"no statically translated instruction at 0x%08x",a);throw Fault(msg);
 }
+[[noreturn]] void flag_entry_violation(uint32_t a,uint32_t kept){
+    // tools/gen_regs.py ENTRY_CHECK: the liveness of the arithmetic flags assumed that no dynamic transfer lands here without the flags this block
+    // reads. Stopping is the alternative to running on with stale flags (regenerate with --entry-flags all, and report the two numbers).
+    char msg[150];std::snprintf(msg,sizeof(msg),"dynamic transfer to 0x%08x, a block that reads flags the transfer did not keep (kept mask 0x%x)",a,kept);throw Fault(msg);
+}
 #ifdef NFSU2_DIFF_TRACE
 thread_local DiffTrace* diff_trace=nullptr;
 static uint64_t env_range(bool high){

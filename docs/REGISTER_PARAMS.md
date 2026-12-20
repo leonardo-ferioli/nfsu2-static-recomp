@@ -99,3 +99,77 @@ layer (`native32.cpp`) is 32-bit only, so only the benchmark harness in `tools/s
   of `OR AH,0xc`, the 15 instructions of budget. No call, no RETURN with its indirect branch. `tools/test_ftol_inline.py` (ctest `ftol_inline`)
   runs the generated block against the function written instruction by instruction on random registers, memory, flags, x87 stacks and control
   words: 40,000 trials, no difference.
+
+## 64-bit hosts: flags at dynamic transfers, return predictions by heat, the arena base as an argument (2026-12-20)
+
+Three changes of the 64-bit output (`--host x86_64 | aarch64`; the 32-bit output is byte for byte what it was, checked on five pages).
+
+### Flags at dynamic transfers (`--entry-flags checked`, the default on the 64-bit hosts; `all` gives the previous shape)
+
+`flaglive.solve()` says that a RETURN, CALLIND or BRANCHIND observes every flag, so every function computed and stored CF, PF, ZF, SF and OF of its
+last arithmetic instruction before returning (`add esp,8; ret`), every switch before its jump, every virtual call before the call. Almost nobody
+reads them: of the 68,683 return sites of the program, 7 read an arithmetic flag before writing it.
+
+`flaglive.solve_entries()` takes the observers from the call/return structure instead:
+
+* a RETURN observes what the return sites of the callers of its function observe (a function is what an entry reaches without following calls; the
+  callers of a function that the image names, by a constant or a stored word, include every CALLIND);
+* a CALLIND observes what its own return site observes (a native callee leaves the flags alone);
+* a BRANCHIND with a table of `tools/static_jump_tables.json` observes the table's destinations; without one it is a tail call through a pointer and
+  observes what a RETURN at that place would;
+* a mod's run-time changes of the control flow are edges too (a retargeted call, a nopped instruction, the range a hook replaces);
+* every other flag byte (DF, AF, the system flags) is observed by every dynamic transfer as before.
+
+`flaglive.fold` goes with it: an operation of a straight-line instruction whose result is a constant whatever its other inputs are does not read them.
+Ghidra writes `SHL r,2` as `CF = (count == 0) * CF | (count != 0) * new`, which made every shift by a constant read the flags before it.
+
+Result: 31,780 dynamic transfers kept five flags each; now 31,773 keep none and the other 7 keep 19 between them (the returns of a CRT helper that
+hands ZF to its caller, three functions around a PUSHFD). P-code operations left after pruning: 3,960,684 -> 3,646,150.
+
+**What it assumes, and where that is checked.** The analysis is exact if no dynamic transfer lands on a block that reads a flag which the transfer
+did not keep: a RETURN that does not go back to a caller of its function, a pointer to the middle of a compare-and-branch, a jump table the JSON
+does not know. That is not left to trust. The blocks that read an arithmetic flag before writing it are known (`Program.flag_entries`: 1,460 of
+177,682; 1,321 of them only static jumps reach, 122 are stored words that happen to equal a code address, 12 are starts that Ghidra put inside a
+function or on a CRT helper, 5 are return sites), and such a block is entered from the dispatch only after `need & ~c.flag_ok == 0`, where
+`Cpu::flag_ok` is the mask the transfer kept:
+
+* a transfer writes `flag_ok` on the paths that reach the dispatch (`ent_dispatch`, `ent_native`, the return to the dispatch loop when the budget
+  is used up); a static transfer that returns to the dispatch loop writes what its target reads;
+* the dispatch of both hosts checks those entries (`ent_<page>`'s switch; on aarch64 also the hash table's miss path, which never puts one in the
+  transfer cache), so a cache hit is never such a block;
+* a prediction (return site, jump-table block) names one only if the transfer keeps its flags.
+
+A violation stops with "dynamic transfer to 0x..., a block that reads flags the transfer did not keep" (`flag_entry_violation`, a `Fault` like the
+missing instruction), instead of running on with stale flags. Outside the image the assumption is the calling convention: code that the translation
+does not see (the audio banks' functions, run-time code) does not read the arithmetic flags it is entered with.
+
+The check compares with what is live at the entry, which for a function that passes the flags through to its RETURN is what any of its callers
+reads afterwards. If the return site of an indirect call read a flag, every function the image names would be such an entry and the indirect calls
+that keep nothing would stop at them; the generator refuses that case (`--entry-flags all`). It does not occur in this program.
+
+`tools/test_flaglive_entries.py` (ctest `flaglive_entries`) runs the solver and the fold on small hand-written programs.
+
+### Return predictions by heat (`--heat FILE`, default `tools/block_heat.json`; `--heat none` for the order of the call sites)
+
+A RETURN tried the return sites of its function's callers in the order of the call sites' addresses, four at most. `tools/block_heat.json` is the share
+of the game thread's samples per block from three simpleperf profiles on a phone (free roam twice, a race). Weighted by it, the first candidate was
+right for a third of the returns and one of the four for 61%; a function with a hundred callers paid four compares for nothing. Now the candidates
+are ordered by the heat of the return-site blocks (first right for 73%, four for 92% by the same estimate). On aarch64, where a miss costs only the
+lookup in the transfer cache at the site, a candidate is tried only if it takes a quarter of what is left, and a RETURN the profile has not seen with
+more than four candidates tries none. A prediction is an exact compare, so the order changes time, not results.
+
+### The arena base as an argument (`--no-arena-arg` to turn off)
+
+Every block function began with the load of `g_arena_base` (adrp + ldr on arm64): nothing lives across the tail calls but the arguments. It is now
+the argument `ab`, after `c`, passed on like the guest registers (`NFSU2_ARENA_ARG` in `fast_arena.hpp`).
+
+`-DNFSU2_SPEED_PREDICT_ALWAYS` (optional, `fast_arena.hpp`) makes the pages take the predictions without reading `g_speed_predict`.
+
+Checked: the output of the 32-bit shape is unchanged (five pages, `--host x86_32 --reg-params x86:3`, against the generator before the change).
+x86-64: `speed_fast64` built from the regenerated pages (`--host x86_64 --x87 double`) and `tools/test_fast64_boot.py` against the reference three
+times (the same 76 imports each time); `ftol_inline` 40,000 trials; `flaglive_entries`. aarch64: `dispatch.cpp` and fourteen pages compile with the
+NDK's clang; in the six pages with the most samples (0x669, 0x5bc, 0x660, 0x663, 0x40c, 0x661) the static instruction count falls by 9% to 15%
+and the loads by 13% to 20% (block 0x66985e, the hottest switch: 112 -> 78 instructions, 17 -> 7 stores). Not done here: nothing ran on an arm64
+device and no frame rate was measured; the launcher and the other test programs were not rebuilt; the 32-bit configuration was not compiled.
+Programs must be regenerated and fully rebuilt (`Cpu` has one more member, the block functions one more argument); a PGO profile of the previous
+code is out of date.
