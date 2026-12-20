@@ -89,6 +89,28 @@ def chunks(data: bytes):
         position += 8 + size
 
 
+def packs_with_another_hash(bundle: bytes) -> list[str]:
+    """The texture packs of a bundle whose data header names another pack than their header does (by path), or has none. The game
+    gives a pack's pixels to the pack its data header names: one that names another pack takes that pack's textures over."""
+    wrong = []
+    for chunk_id, _position, payload in chunks(bundle):
+        if chunk_id != TEXTURE_PACK:
+            continue
+        header = data_header = None
+        for part_id, _part, part in chunks(payload):
+            for sub_id, _sub, sub in (chunks(part) if part_id & 0x80000000 else ()):
+                if sub_id == 0x33310001:
+                    header = sub
+                elif sub_id == 0x33320001:
+                    data_header = sub
+        if header is None:
+            continue
+        path = header[0x20:0x60].split(b"\0")[0].decode("latin-1")
+        if data_header is None or data_header[0x0C:0x10] != header[0x60:0x64]:
+            wrong.append(path)
+    return wrong
+
+
 def screen_name(chunk_id: int, payload: bytes) -> str | None:
     """The .fng name a screen chunk holds, whichever way it is stored: plain, or a hash then JDLZ or HUFF."""
     if chunk_id == 0x00030203:
@@ -148,6 +170,7 @@ PackBuilder = Callable[[bytes | None, bytes, str, int], bytes]
 
 
 PADS_PATH = "Global\\ConsolePads.tpk"           # the hub's own resident pack: the consoles' pad drawings, out of DYNTEX
+DATA_HEADER_HASH = 0x0C   # where a pack's data header (0x33320001) repeats the pack's hash
 PAD_DRAWING_PREFIXES = ("LOADING_CONTROLLER", "01_WHEEL", "02_WHEEL", "03_WHEEL", "04_WHEEL", "05_WHEEL", "06_GTFORCE_WHEEL")
 
 
@@ -171,7 +194,7 @@ def pad_drawings_pack(console_dyntex: bytes, platform: str, shell: bytes, base_m
     only for what its own code asks; the PC asks for none of these, so the hub keeps them in a pack of its own, named and hashed
     (by its path, as every pack is) so it is no other. `shell` is any PC pack payload: its header is copied and renamed."""
     from console_tpk import PACK_HEADER, find_packs, name_hash, read_pack
-    from console_tpk_pc import build_pack, raw_textures, to_pc
+    from console_tpk_pc import DATA_HEADER, build_pack, raw_textures, to_pc
     start, end = find_packs(console_dyntex)[0]
     names = {t.hash: t.tpk_name.upper() for t in read_pack(console_dyntex, start, end, platform)[1]}
     wanted = [raw for raw in raw_textures(console_dyntex, start, end)
@@ -185,7 +208,15 @@ def pad_drawings_pack(console_dyntex: bytes, platform: str, shell: bytes, base_m
     header = at + 8
     path = PADS_PATH.encode()
     renamed[header + 0x20: header + 0x60] = path.ljust(0x40, b"\0")
+    # The pack's hash is in its header and again in its data header: the game hands a data chunk to the pack of that hash, so a data
+    # header left with the sample's hash gives this pack's pixels to the sample's pack (GlobalTextures drew from the pad drawings and
+    # read past them: the crashes) and leaves this one without any.
+    was = struct.unpack_from("<I", renamed, header + 0x60)[0]
+    data_at = renamed.find(struct.pack("<I", DATA_HEADER))
+    if data_at < 0 or struct.unpack_from("<I", renamed, data_at + 8 + DATA_HEADER_HASH)[0] != was:
+        raise PortError("el pack de muestra no lleva su hash en la cabecera de datos")
     struct.pack_into("<I", renamed, header + 0x60, name_hash(PADS_PATH))
+    struct.pack_into("<I", renamed, data_at + 8 + DATA_HEADER_HASH, name_hash(PADS_PATH))
     textures = sorted([to_pc(raw, platform) for raw in wanted] + list(extra or []), key=lambda t: t.key)
     return build_pack(bytes(renamed), textures, base_mod)
 
@@ -477,6 +508,9 @@ def main(argv: list[str] | None = None) -> int:
         if unpack_if_needed(packed) != hybrid:
             print(f"  {relative}: lo escrito no se lee igual", file=sys.stderr)
             return 2
+        if packs_with_another_hash(hybrid):
+            print(f"  {relative}: packs cuya cabecera de datos nombra otro pack: {', '.join(packs_with_another_hash(hybrid))}", file=sys.stderr)
+            return 2
         target = os.path.join(args.out, *os.path.relpath(pc_path, args.pc).split(os.sep))
         os.makedirs(os.path.dirname(target), exist_ok=True)
         with open(target, "wb") as handle:
@@ -507,6 +541,10 @@ def main(argv: list[str] | None = None) -> int:
                                                                                                  LOADING_PAD_DRAWINGS))
             except PortError as exc:
                 print(f"  {HUB_BUNDLE_FOLDER}: no se puede construir: {exc}", file=sys.stderr)
+                return 2
+            if packs_with_another_hash(bundle):
+                print(f"  {HUB_BUNDLE_FOLDER}: packs cuya cabecera de datos nombra otro pack: {', '.join(packs_with_another_hash(bundle))}",
+                      file=sys.stderr)
                 return 2
             target = os.path.join(args.out, HUB_BUNDLE_FOLDER, hub_bundle_file(platform))
             os.makedirs(os.path.dirname(target), exist_ok=True)

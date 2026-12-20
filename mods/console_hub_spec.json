@@ -25,10 +25,6 @@
    "default": 7931700
   },
   {
-   "name": "console_hub_loading_boot",
-   "default": 7970752
-  },
-  {
    "name": "console_hub_loading_world",
    "default": 8021044
   },
@@ -47,18 +43,9 @@
   {
    "name": "hook_console_hub_load_globala",
    "default": 0
-  },
-  {
-   "name": "hook_console_hub_texture_upload",
-   "default": 0
-  },
-  {
-   "name": "console_hub_loads_pending",
-   "default": 8802132
   }
  ],
- "immediates": [],
- "addresses": [
+ "immediates": [
   {
    "insn": 4887312,
    "byte": 4887313,
@@ -83,13 +70,6 @@
   {
    "insn": 4887360,
    "byte": 4887361,
-   "value": 7931700,
-   "var": "console_hub_loading_screen",
-   "note": "the loading screen's name"
-  },
-  {
-   "insn": 4887377,
-   "byte": 4887378,
    "value": 7931700,
    "var": "console_hub_loading_screen",
    "note": "the loading screen's name"
@@ -186,27 +166,6 @@
    "note": "the loading screen's name"
   },
   {
-   "insn": 5766928,
-   "byte": 5766929,
-   "value": 7970752,
-   "var": "console_hub_loading_boot",
-   "note": "loading_boot.fng's name, which the module sets to the console's screen"
-  },
-  {
-   "insn": 6306263,
-   "byte": 6306264,
-   "value": 7970752,
-   "var": "console_hub_loading_boot",
-   "note": "loading_boot.fng's name, which the module sets to the console's screen"
-  },
-  {
-   "insn": 6306280,
-   "byte": 6306281,
-   "value": 7970752,
-   "var": "console_hub_loading_boot",
-   "note": "loading_boot.fng's name, which the module sets to the console's screen"
-  },
-  {
    "insn": 6306064,
    "byte": 6306065,
    "value": 8021044,
@@ -235,6 +194,7 @@
    "note": "HUD_World_Loading.fng's name, which the module sets to the console's screen"
   }
  ],
+ "addresses": [],
  "nops": [],
  "hooks": [
   {
@@ -292,13 +252,6 @@
    "end": null,
    "mode": "function",
    "pop": 0
-  },
-  {
-   "name": "console_hub_texture_upload",
-   "begin": 6087024,
-   "end": null,
-   "mode": "before",
-   "pop": 0
   }
  ],
  "data": [
@@ -354,23 +307,8 @@
   },
   {
    "name": "fn_console_hub_load_chunks",
-   "address": 5733136,
-   "byte": 5733136
-  },
-  {
-   "name": "fn_console_hub_resource_file",
-   "address": 5754608,
-   "byte": 5754608
-  },
-  {
-   "name": "fn_console_hub_resource_load",
-   "address": 5750128,
-   "byte": 5750128
-  },
-  {
-   "name": "fn_console_hub_resource_service",
-   "address": 5762912,
-   "byte": 5762912
+   "address": 5733040,
+   "byte": 5733040
   },
   {
    "name": "fn_console_hub_token_icon",

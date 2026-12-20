@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, __file__.rsplit("tools", 1)[0] + "tools")
 
-from console_frontend_port import ALIGN, build_hybrid, chunks, pack_path, screens_of  # noqa: E402
+from console_frontend_port import ALIGN, build_hybrid, chunks, pack_path, packs_with_another_hash, screens_of  # noqa: E402
 from jdlz import compress_stored, decompress  # noqa: E402
 
 FAILURES: list[str] = []
@@ -145,6 +145,18 @@ def main() -> int:
     check("parte del pack propio del PC y va alineado", shells, [(True, 0)])
     packs_out = [(pos, pl) for cid, pos, pl in chunks(hybrid) if cid == 0xB3300000]
     check("va el ultimo de los anadidos, alineado a 128", (packs_out[-1][1][:6], (packs_out[-1][0] + 8) % ALIGN), (b"mandos", 0))
+
+    # ---- a pack's data header names the pack (its hash again): one left with another pack's hash is reported
+    def whole_pack(path: str, header_hash: int, data_hash: int | None) -> bytes:
+        header = bytes(0x20) + path.encode().ljust(0x40, b"\x00") + struct.pack("<I", header_hash) + bytes(0x18)
+        data = b"" if data_hash is None else chunk(0x33320001, bytes(0x0C) + struct.pack("<I", data_hash) + bytes(8))
+        return chunk(0xB3300000, chunk(0xB3310000, chunk(0x33310001, header)) + chunk(0xB3320000, data))
+
+    good = whole_pack("Global\\Own.tpk", 0x11111111, 0x11111111)
+    check("un pack con su hash en los datos esta bien", packs_with_another_hash(chunk(0, bytes(8)) + good), [])
+    check("uno con el hash de otro se senala", packs_with_another_hash(good + whole_pack("Global\\Pads.tpk", 0x22222222, 0x11111111)),
+          ["Global\\Pads.tpk"])
+    check("uno sin cabecera de datos se senala", packs_with_another_hash(whole_pack("Global\\Bare.tpk", 0x33333333, None)), ["Global\\Bare.tpk"])
 
     if FAILURES:
         print("FALLOS:")
