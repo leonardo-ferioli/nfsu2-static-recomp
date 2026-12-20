@@ -36,8 +36,10 @@ The loading screen with the pad. The consoles show Loading_Controller.fng while 
 fourteen callouts, CButton_1..14, each with the action on that button for the player's control type (Xbox FUN_000f0490 -> FUN_000dc8b0,
 FUN_000c2490). The PC build carries that package too (GLOBALB, loaded at boot) but never shows it: it shows PC_Loading.fng, its keyboard
 legend, and names it by one string in every place (push, is-active, pop, which-is-up, its resources). So the console profiles swap the
-name: every instruction that holds the address of "PC_Loading.fng" reads it from the mod variable console_hub_loading_screen, which the
-module points at "Loading_Controller.fng"; with the PC profile it stays the original. What fills the screen is the module's, through the
+name: every instruction that names "PC_Loading.fng" (all are PUSH imm32) takes the name from the mod variable console_hub_loading_screen,
+which the module points at the console's screen; with the PC profile it stays the original. (They are immediates of the instructions, so
+the spec lists them as immediates: as address operands, which are for memory operands, the generator left them as they were, without a
+word, and the PC's screen kept showing.) What fills the screen is the module's, through the
 front end's own helpers, named here (fn_console_hub_*): is a package up, find an object or a text object of a package by name, show, hide,
 set a text's language key, set an object's texture. All are the PC twins of the Xbox helpers the console code uses, found by their bytes.
 
@@ -76,7 +78,10 @@ SHOW = "8B 44 24 04 85 C0 74 49 8B 0D ?? ?? ?? ?? 85 C9 75 06 F6 40 1C 01 74 0F 
 # FUN_004a8480: find object (by package name), show it, find its text object, set the text's language key; on the object 0x3c44a2c.
 OBJECT_AND_TEXT = "8B 46 04 68 2C 4A C4 03 50 E8 ?? ?? ?? ?? 50 E8 ?? ?? ?? ?? 8B 4F 08 8B 46 04 83 C4 0C 51 68 2C 4A C4 03 50 E8 ?? ?? ?? ?? 83 C4 08 50 E8"
 PC_LOADING = b"PC_Loading.fng\0"
-OTHER_LOADING = [(b"loading_boot.fng", "console_hub_loading_boot"), (b"HUD_World_Loading.fng", "console_hub_loading_world")]
+# The PC's loading screen over the world. The boot's own (loading_boot.fng) is left alone: the game shows it by its record in the screen
+# table (0x7f7f18), not by these names, and only pops it by name (FUN_0057ff10, which then pushes PC_Loading.fng, so the console's);
+# naming the console's screen there left the boot's screen up for good.
+OTHER_LOADING = [(b"HUD_World_Loading.fng", "console_hub_loading_world")]
 # FUN_0051c860: the visitor a package's load runs over its objects (vtable 0x79ab8c, from 0x54e55d): hides every object flagged 0x40, the
 # objects only the consoles show (the bars of their screens: the main menu's player name, cash and Help, ...). ret 4.
 # The PC's text drawing (FUN_0051c1xx, this = the string's render object in ebx, the text pointer in ebp) at a $token$: `JE`, then
@@ -88,16 +93,16 @@ TOKEN_LOOKUP = "55 8B EC 83 E4 F8 81 EC 00 01 00 00 8B 4D 08 56 33 C0 66 83 39 2
 # FUN_0051bfc0: a glyph's quad; its CALL FUN_00519fc0 (add a quad to a render list; thiscall, 12 arguments, returns the quad, whose +0x90
 # is a texture that replaces the font's) is at +0x139.
 GLYPH_QUAD = "83 EC 1C 8B 54 24 20 0F B7 42 04 56 8B 71 08"
-# FUN_0057fb00: the load of GLOBAL\GLOBALA.BUN: PUSH 0,0,0,1, name; CALL open-as-resource-file (FUN_0057cef0, cdecl, 5 arguments); the
-# file's load (FUN_0057bd70, thiscall, 2 arguments); then while [pending] CALL serve (FUN_0057ef60). The hub's own bundle loads after it,
-# the same way (mods_console_hub.cpp, load_globala).
+# FUN_0057fb00: the load of GLOBAL\\GLOBALA.BUN: PUSH 0,0,0,1, name; CALL open-as-resource-file (FUN_0057cef0, cdecl, 5 arguments); the
+# file's load (FUN_0057bd70, thiscall, 2 arguments); then while [pending] CALL serve (FUN_0057ef60). The hub's own bundle goes in right
+# after it, from the module's own memory through the chunk loader (mods_console_hub.cpp, load_globala).
 LOAD_GLOBALA = "6A 00 6A 00 6A 00 6A 01 68 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 14 6A 00 6A 00 8B C8 E8 ?? ?? ?? ?? A1 ?? ?? ?? ?? 85 C0 74 15"
-# FUN_005ce170: a texture's upload (thiscall, the texture's info: +0x24 its key, +0x40 the first level's size, +0x44/+0x46 width and
-# height, +0x4e its levels, +0x70 its pixels). Diagnostics only: the module logs the uploads around the hub's textures.
-TEXTURE_UPLOAD = "83 EC 24 53 55 56 8B F1 8B 1E 8B 43 18 8D 6B 18"
-# FUN_00577b10: load the chunks of a bundle in memory (cdecl: data, size): what a loaded resource file's bundle goes through. The hub's
-# bundle is handed to it straight from memory of the module's own, so it takes nothing from the game's pools.
-LOAD_CHUNKS = "81 EC 00 01 00 00 57 E8 ?? ?? ?? ?? 8B 94 24 08 01 00 00 8B 84 24 0C 01 00 00"
+# FUN_00577ab0: load the chunks of a bundle in memory (cdecl: data, size): each chunk, first to last, goes to its loader (FUN_00570d70,
+# the handler's +8). The hub's bundle is handed to it straight from memory of the module's own, so it takes nothing from the game's pools.
+# Its twin right after it, FUN_00577b10 (`SUB ESP,0x100`, last chunk to first, the handler's +0xc), UNLOADS them: called on a bundle that
+# was never loaded it crashed in the texture pack's unloader.
+LOAD_CHUNKS = "8B 44 24 08 56 8B 74 24 08 57 8D 3C 06 3B F7 73 22 E8 ?? ?? ?? ?? 56 E8"
+LOAD_ONE_CHUNK = "57 8B 7C 24 08 8B 07 85 C0 75 07 B8 01 00 00 00 5F C3 50 E8 ?? ?? ?? ?? 83 C4 04 85 C0 74 0B 8B 40 08 57 FF D0"
 CONSOLE_ONLY_HIDER = "8B 54 24 04 F6 42 1C 40 74 22 52 E8"
 
 
@@ -161,20 +166,22 @@ def build():
         raise ValueError(f"PC_Loading.fng's pop is not found once: {[hex(site) for site in pops]}")
     pop = pops[0]
     name = pushed(pop)
-    sites = P.find_all(" ".join(f"{b:02X}" for b in name.to_bytes(4, "little")))
+    def pushes_of(address, what):
+        """The PUSH imm32 instructions that name the string at `address` (the operand's byte). The same four bytes inside another
+        instruction are not a use of the name."""
+        found = [byte for byte in P.find_all(" ".join(f"{b:02X}" for b in address.to_bytes(4, "little")))
+                 if P.text()[byte - 1 - P.TEXT_BASE] == 0x68 and s.instruction_of(byte) == byte - 1]
+        if not found:
+            raise ValueError(f"{what} is not named by any PUSH")
+        return found
+    sites = pushes_of(name, "PC_Loading.fng")
     for byte in sites:
-        s.address_operand(byte, "console_hub_loading_screen", "the loading screen's name")
-    # The consoles show their loading screen for every load; the PC has two more of its own: the boot's (loading_boot.fng) and the one
-    # over the world (HUD_World_Loading.fng). Each instruction naming them (PUSH imm32) names the console's screen as well.
+        s.immediate(byte, "console_hub_loading_screen", "the loading screen's name")
+    # The consoles show their loading screen for every load; the PC has another of its own over the world (HUD_World_Loading.fng). Each
+    # PUSH naming it names the console's screen as well.
     for other, var in OTHER_LOADING:
-        address = rdata_address(other)
-        others = P.find_all(" ".join(f"{b:02X}" for b in address.to_bytes(4, "little")))
-        if not others:
-            raise ValueError(f"{other!r} is not named by any instruction")
-        for byte in others:
-            if P.text()[byte - 1 - P.TEXT_BASE] != 0x68:
-                raise ValueError(f"{byte - 1:#x} names {other!r} other than by PUSH imm32")
-            s.address_operand(byte, var, f"{other.decode()}'s name, which the module sets to the console's screen")
+        for byte in pushes_of(rdata_address(other), other.decode()):
+            s.immediate(byte, var, f"{other.decode()}'s name, which the module sets to the console's screen")
     s.named_address("fn_console_hub_screen_up", call_target(pop + 5))
     s.named_address("fn_console_hub_hide", P.get(HIDE, count=1))
     s.named_address("fn_console_hub_show", P.get(SHOW, count=1))
@@ -192,12 +199,10 @@ def build():
     if rdata_string(pushed(globala + 8)) != b"GLOBAL\\GLOBALA.BUN\0":
         raise ValueError(f"{globala:#x} does not load GLOBAL\\GLOBALA.BUN")
     s.function_hook("console_hub_load_globala", globala, 0)
-    s.named_address("fn_console_hub_load_chunks", P.get(LOAD_CHUNKS, count=1))
-    s.hook("console_hub_texture_upload", P.get(TEXTURE_UPLOAD, count=1), mode="before")
-    s.named_address("fn_console_hub_resource_file", call_target(globala + 13))
-    s.named_address("fn_console_hub_resource_load", call_target(globala + 27))
-    s.named_address("fn_console_hub_resource_service", call_target(globala + 48))
-    s.var("console_hub_loads_pending", int.from_bytes(P.text()[globala + 33 - P.TEXT_BASE:][:4], "little"))
+    load_chunks = P.get(LOAD_CHUNKS, count=1)
+    if call_target(load_chunks + 23) != P.get(LOAD_ONE_CHUNK, count=1):
+        raise ValueError(f"{load_chunks:#x} does not hand each chunk to the chunk loader (the handler's +8)")
+    s.named_address("fn_console_hub_load_chunks", load_chunks)
     s.named_address("fn_console_hub_token_icon", P.get(TOKEN_LOOKUP, count=1))
     s.named_address("fn_console_hub_add_quad", call_target(P.get(GLYPH_QUAD, count=1) + 0x139))
     return s
@@ -210,7 +215,7 @@ def main():
     out = ROOT / "mods/console_hub_spec.json"
     out.write_text(json.dumps(spec, indent=1) + "\n")
     print(f"{len(s.hooks)} hooks at {', '.join(hex(h['begin']) for h in s.hooks)}, language at {s.vars['console_hub_language_global']:#x}, "
-          f"loading screen name at {len(s.addresses)} sites, helpers {', '.join(f'{d['name']}={d['address']:#x}' for d in s.data)} -> {out}")
+          f"loading screen name at {len(s.immediates)} sites, helpers {', '.join(f'{d['name']}={d['address']:#x}' for d in s.data)} -> {out}")
 
 
 if __name__ == "__main__":

@@ -85,17 +85,33 @@ The PC build carries and loads `Loading_Controller.fng` (GLOBALB; the user's fen
 shows `PC_Loading.fng`, its keyboard legend, and names it by one string everywhere (18 instructions: push, is-up, pop, which-is-up, its
 resources). How the hub does it (tools/mods/console_hub.py, mods_console_hub.cpp):
 
-- with a console profile, every one of those 18 instructions reads the name from a mod variable that points at "Loading_Controller.fng";
+Checked without a window: `speed_fast64 --boot64` with `NFSU2_BOOT64_CONSOLE_HUB=xbox|ps2` and `NFSU2_BOOT64_CONSOLE_HUB_DIR=<hub folder>`
+(runner.cpp) boots the game with the hub as the launcher installs it, on the null renderer; `tools/test_console_hub_boot.py` runs it and
+requires the bundle loaded, the console's loading screen up with its drawing and its 14 labels found, and the game still running.
+
+- with a console profile, every PUSH of that name (17 instructions; the eighteenth match of its address is bytes inside another
+  instruction) takes it from a mod variable that points at the console's screen. They are immediates, so the spec lists them as
+  `immediates`. Listed as `addresses` (which the generator applies to memory operands only) they were left as they were, with no
+  complaint: the PC's screen kept showing however the bundle was built;
 - the screen is the hub's own tagged copy, `Loading_Controller_xbox.fng` / `Loading_Controller_ps2.fng`, in the hub's own bundle
   `CONSOLEHUB\Loading_xbox.bun` / `Loading_ps2.bun` (tools/console_frontend_port.py, `loading_bundle`), loaded as a module's assets:
-  the module hooks the game's load of GLOBALA.BUN (FUN_0057fb00) and right after reads its bundle into memory of its own and hands it to the game's chunk loader (FUN_00577b10, data and size). Opened as a resource file of the game it took memory from the game's pools, which the game lays out by replaying recorded allocations (Global\\GlobalMemoryFile.bin, FrontEndMemoryFile.bin): the game then crashed reading GLOBALB's texture pixels, or in its audio streams at the first loading screen (open as a resource file
-  FUN_0057cef0, load FUN_0057bd70, serve FUN_0057ef60 while [0x864f54]). So it is there from the boot's load on (loading_boot.fng is in
-  GLOBALA; GLOBALB, where Loading_Controller.fng is, comes later) and the game's bundles keep theirs. Its textures are tagged copies
-  (`U2_Menu_Box_xbox.tga` ..., key = hash of the tagged name) in the bundle's `Global\ConsolePads.tpk`, with the pad drawings; the
-  launcher names both (`loading_controller_screen`, `hub_bundle_path`) and loads the bundle only when the hub folder has it;
-- the PC's other two loading screens, the boot's `loading_boot.fng` (3 PUSHes) and the one over the world `HUD_World_Loading.fng`
-  (4 PUSHes, FUN_006038f0 picks it or PC_Loading), name it too (two more mod variables): the user's consoles show the controller
-  screen for every load;
+  the module hooks the game's load of GLOBALA.BUN (FUN_0057fb00) and right after reads its bundle into memory of its own (the guest
+  arena, not the game's pools, which the game lays out by replaying recorded allocations: Global\GlobalMemoryFile.bin,
+  FrontEndMemoryFile.bin) and hands it to the game's chunk loader, **FUN_00577ab0** (cdecl: data, size; each chunk, first to last, to
+  FUN_00570d70, which calls its handler's +8). The function right after it, FUN_00577b10, looks alike and is the unloader (last
+  chunk to first, the handlers' +0xc): handed a bundle that was never loaded it crashed in the texture pack's unloader;
+- its textures are tagged copies (`U2_Menu_Box_xbox.tga` ..., key = hash of the tagged name) in the bundle's
+  `Global\ConsolePads.tpk`, with the pad drawings. A pack carries its hash (of its path) twice: in its header (0x33310001, +0x60) and
+  in its data header (0x33320001, +0x0C), and the game gives a data chunk to the pack its data header names. The pack is built on a
+  sample of the PC's (GlobalTextures.tpk) and its data header kept the sample's hash: GlobalTextures took its pixels from the pad
+  drawings and read past them (the crash in the texture upload), and this pack had none. The tool now writes both and checks every
+  pack of everything it writes (`packs_with_another_hash`);
+- the launcher names both (`loading_controller_screen`, `hub_bundle_path`) and loads the bundle only when the hub folder has it;
+- the PC's loading screen over the world, `HUD_World_Loading.fng` (4 PUSHes, FUN_006038f0 picks it or PC_Loading), names the
+  console's screen too (another mod variable): the user's consoles show the controller screen for every load. The boot's own,
+  `loading_boot.fng`, is left alone: the game does not push it by name (it has a record in the screen table, 0x7f7f18) and only
+  pops it by name, in FUN_0057ff10, which then pushes PC_Loading.fng, so the console's screen: it comes up in the game's first
+  frame (after the boot's blocking loads, during which nothing of the front end is drawn) and stays until the front end is in;
 - each frame, when that screen has just come up, the module fills it as the console does, through the PC's own twins of the console
   helpers: is a package up (0x52cf60), find an object / a text object of a package by name (0x5379c0 / 0x537a10), hide / show (0x50ca00 /
   0x50ca50), set a text's language key (0x50c900), set an object's texture (0x50c990). The drawing and the callouts follow the pad in hand

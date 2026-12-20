@@ -397,6 +397,15 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
         add_subdirectory(modules/touch_hud)
         # The console hub module (modules/console_hub): the PlayStation 2 and Xbox frontend and their native controls, from the user's own discs.
         add_subdirectory(modules/console_hub)
+        # The headless runner starts the console hub too (NFSU2_BOOT64_CONSOLE_HUB, runner.cpp): the boot with a hub folder and no window
+        # (tools/test_console_hub_boot.py; a ctest when NFSU2_CONSOLE_HUB_TEST_DIR names a hub folder, which is the user's own data).
+        target_link_libraries(speed_fast64 PRIVATE nfsu2_console_hub_logic)
+        target_compile_definitions(speed_fast64 PRIVATE NFSU2_RUNNER_CONSOLE_HUB=1)
+        set(NFSU2_CONSOLE_HUB_TEST_DIR "" CACHE PATH "A console hub folder (console hubs/xbox) for the console_hub_boot test; empty: no test")
+        if(NFSU2_CONSOLE_HUB_TEST_DIR AND Python3_EXECUTABLE)
+            add_test(NAME console_hub_boot COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_console_hub_boot.py" $<TARGET_FILE:speed_fast64>
+                     "${CMAKE_CURRENT_SOURCE_DIR}/export" "${GAME_DIR}" "${NFSU2_CONSOLE_HUB_TEST_DIR}")
+        endif()
         # The game in a NUE window (plan H5): NUE's window, input, audio and nue_gfx with NUE's Direct3D 9 layer. Opens a window: not a ctest.
         add_executable(nfsu2_play64 play64.cpp)
         set_property(TARGET nfsu2_play64 PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")   # NUE's headers, not the in-tree copy

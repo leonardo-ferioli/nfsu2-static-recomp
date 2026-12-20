@@ -19,6 +19,10 @@ using ActivePlatform=nfsu2raw::Platform;
 #include "mods_widescreen.hpp"
 #include "mods_detail.hpp"
 #include "mods_pacing.hpp"
+#ifdef NFSU2_RUNNER_CONSOLE_HUB
+#include "mods_console_hub.hpp"
+#include "console_hub_details.hpp"
+#endif
 #endif
 #include "win32_facade.hpp"
 #include "platform/audio/dsound_install.hpp"
@@ -91,6 +95,12 @@ int main(int argc,char** argv){
                 };
             }
 #endif
+#ifdef NFSU2_RUNNER_CONSOLE_HUB
+            // NFSU2_BOOT64_CONSOLE_HUB=xbox|ps2 with NFSU2_BOOT64_CONSOLE_HUB_DIR=<a hub folder (console hubs/xbox)>: the console hub as the launcher installs it,
+            // with no window: the hub folder in front of the game's, the console's loading screen from the hub's own bundle (tools/test_console_hub_boot.py).
+            const char* hub_console=std::getenv("NFSU2_BOOT64_CONSOLE_HUB");const char* hub_dir=std::getenv("NFSU2_BOOT64_CONSOLE_HUB_DIR");
+            if(hub_console && hub_dir)options.data_overlays.push_back(hub_dir);
+#endif
             Win32Facade facade(p,options);
             // DirectSound: the NUE layer over the output the host picks (NFSU2_BOOT64_AUDIO=null|wasapi|nue|auto). Default null: headless, no sound card is opened and
             // the clock keeps real time (a frozen clock keeps the game's audio start-up waiting for ever). The guest's handles mean what the Win32 layer says.
@@ -114,6 +124,28 @@ int main(int argc,char** argv){
                 DetailSettings detail;const char* full_map=std::getenv("NFSU2_BOOT64_FULL_MAP");detail.full_map=full_map && *full_map && *full_map!='0';
                 std::cout<<install_widescreen(settings)<<std::endl<<install_detail(detail)<<std::endl;
             }   // opt-in: the engine comparison (fast64_boot) runs the unmodded game
+#ifdef NFSU2_RUNNER_CONSOLE_HUB
+            if(hub_console && hub_dir){   // after the other mods, as the launcher does
+                namespace ch=nfsu2::consolehub;
+                const bool ps2=std::string(hub_console)=="ps2";
+                const ch::ConsolePlatform console=ps2?ch::ConsolePlatform::ps2:ch::ConsolePlatform::xbox;
+                ch::set_detail_state(console,0);ch::set_glyph_state(ps2?ch::GlyphSet::playstation:ch::GlyphSet::xbox);
+                nfsu2raw::ConsoleHubAnswers answers{ch::engage_dpad_now,ch::help_glyph_now};
+                answers.hide_pc_help_bar=true;
+                answers.loading_screen=ch::loading_controller_screen(console);
+                static std::string hub_bundle;hub_bundle=(std::filesystem::path(hub_dir)/ch::kHubBundleFolder/ch::hub_bundle_file(console)).string();
+                if(std::filesystem::exists(hub_bundle))answers.extra_bundle=hub_bundle.c_str();
+                else std::cout<<"console hub: no bundle "<<hub_bundle<<std::endl;
+                answers.fill_loading_screen=[](int language,nfsu2raw::LoadingScreenFill& out){
+                    const ch::LoadingScreenContent content=ch::loading_screen_now(language,true);
+                    if(!content.pad_texture)return false;
+                    out.image_object=ch::kLoadingPadObject;out.image_texture=content.pad_texture;out.hide[0]=ch::kLoadingTipObject;
+                    for(int n=1;n<=ch::kLoadingCallouts;++n)out.texts[n-1]={ch::callout_object(n),content.callout_keys[n-1]};
+                    out.text_count=ch::kLoadingCallouts;return true;
+                };
+                std::cout<<install_console_hub_details(answers)<<std::endl;
+            }
+#endif
             // NFSU2_BOOT64_FRAME_WAIT=1: the end-of-frame wait sleeps (mods_pacing.hpp) instead of the game's loop on QueryPerformanceCounter, to compare
             // the CPU a run costs with and without it.
             if(std::getenv("NFSU2_BOOT64_FRAME_WAIT")){
