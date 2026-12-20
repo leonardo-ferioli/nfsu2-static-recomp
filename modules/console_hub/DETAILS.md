@@ -119,6 +119,17 @@ requires the bundle loaded, the console's loading screen up with its drawing and
 - the drawings are DYNTEX textures, which the game streams only for what its own code asks; the hub builds them into a pack of its own,
   resident in GLOBALB (`Global\ConsolePads.tpk`: the twenty drawings of the disc, pads by language and guide lines, and wheels).
 
+### Open: an occasional crash in the game's audio with a hub's FrontB (2026-12-20)
+
+With a hub folder in front of the game's, the headless boot (above) ends by itself in roughly one run in ten to thirty (5 of 112 runs with
+the hub's data; 0 of 60 with the PC's own files), within its first 40 seconds, always on the game's main thread and always in its audio
+code. Two forms: `FUN_00739130` (from the sound update `FUN_00483b40` -> `FUN_00482350`) reading `[0x8b7bb0] + 0x38` with that global
+null, and `FUN_00465600` (a "STRM" stream's step) with `[its argument + 0xc]` holding 0xAAAAAAAA, the fill of the game's allocator.
+Narrowed down so far: it needs the hub's `FRONTEND\FrontB.lzc` only (1 of 20 with nothing else, 0 of 20 with only its GLOBALB); it happens
+with none of the module's hooks installed, and without the hub's own bundle; slowing the main thread does not bring it out. The screen up
+at that point is `MC_Bootup.fng` on both builds. Not found: what the console's front end does differently to the audio there. A crash
+at a loading screen that the user saw before these fixes had the second form.
+
 ### The Controls screen (`UI_OptionsController.fng`)
 
 The same package on the three builds (45,608 bytes, byte for byte): the options list's rows (`option_name` / `option_data`), "Player 1",
