@@ -71,12 +71,13 @@ enum : unsigned { D3D_GetAdapterCount = 4, D3D_GetAdapterIdentifier = 5, D3D_Get
                   D3D_CheckDeviceType = 9, D3D_CheckDeviceFormat = 10, D3D_CheckDepthStencilMatch = 12, D3D_GetDeviceCaps = 14, D3D_CreateDevice = 16 };
 enum : unsigned { Dev_TestCooperativeLevel = 3, Dev_GetDirect3D = 6, Dev_Reset = 16, Dev_Present = 17, Dev_GetBackBuffer = 18, Dev_CreateTexture = 23, Dev_CreateVertexBuffer = 26,
                   Dev_CreateIndexBuffer = 27, Dev_GetRenderTarget = 38, Dev_GetDepthStencilSurface = 40, Dev_BeginScene = 41, Dev_EndScene = 42, Dev_Clear = 43, Dev_SetTransform = 44,
-                  Dev_GetTransform = 45, Dev_SetViewport = 47, Dev_GetViewport = 48, Dev_SetRenderState = 57, Dev_GetRenderState = 58, Dev_GetTexture = 64, Dev_SetTexture = 65,
+                  Dev_GetTransform = 45, Dev_SetViewport = 47, Dev_GetViewport = 48, Dev_SetRenderState = 57, Dev_GetRenderState = 58, Dev_BeginStateBlock = 60, Dev_EndStateBlock = 61, Dev_GetTexture = 64, Dev_SetTexture = 65,
                   Dev_GetNPatchMode = 80, Dev_DrawIndexedPrimitive = 82, Dev_DrawPrimitiveUP = 83, Dev_CreateVertexDeclaration = 86, Dev_SetVertexDeclaration = 87, Dev_SetFVF = 89,
                   Dev_CreateVertexShader = 91, Dev_SetVertexShader = 92, Dev_SetVertexShaderConstantF = 94, Dev_GetVertexShaderConstantF = 95, Dev_SetStreamSource = 100,
                   Dev_SetIndices = 104, Dev_CreateQuery = 118 };
 enum : unsigned { Res_GetDevice = 3, Res_GetType = 10, Tex_GetLevelCount = 13, Tex_GetLevelDesc = 17, Tex_GetSurfaceLevel = 18, Tex_LockRect = 19, Tex_UnlockRect = 20 };
 enum : unsigned { Buf_Lock = 11, Buf_Unlock = 12, Buf_GetDesc = 13 };
+enum : unsigned { SB_Apply = 5 };
 enum : unsigned { Surf_GetContainer = 11, Surf_GetDesc = 12, Surf_LockRect = 13, Surf_UnlockRect = 14 };
 enum : unsigned { Decl_GetDeclaration = 4, Shader_GetFunction = 4 };
 }  // namespace
@@ -243,6 +244,24 @@ int main(int argc, char** argv) {
         check(g.com(level1, Release, {}) == 1, "a level's surface counts with its texture");
         check(g.com(device, Dev_SetTexture, {0, texture}) == kOk && g.com(texture, AddRef, {}) == 3 && g.com(texture, Release, {}) == 2, "SetTexture holds a reference");
         check(g.com(device, Dev_GetTexture, {0, out}) == kOk && g.word(out) == texture && g.com(texture, Release, {}) == 2, "GetTexture");
+
+        // ---- state blocks: Apply puts what the block recorded into the Get* answers (and into what the facade knows of the layer's state, which lets
+        // a repeated Set* return at once); the block holds a reference on the texture it names
+        check(g.com(device, Dev_BeginStateBlock, {}) == kOk, "BeginStateBlock");
+        g.com(device, Dev_SetRenderState, {27, 1});
+        g.com(device, Dev_SetTexture, {1, texture});
+        check(g.com(device, Dev_EndStateBlock, {out}) == kOk && g.word(out) != 0, "EndStateBlock");
+        const uint32_t block = g.word(out);
+        check(g.com(texture, AddRef, {}) == 4 && g.com(texture, Release, {}) == 3, "the block holds a reference on its texture");
+        g.com(device, Dev_SetRenderState, {27, 0});
+        g.com(device, Dev_SetTexture, {1, 0});
+        check(g.com(block, SB_Apply, {}) == kOk, "Apply");
+        check(g.com(device, Dev_GetRenderState, {27, value}) == kOk && g.word(value) == 1, "Apply: GetRenderState answers the block's value");
+        check(g.com(device, Dev_GetTexture, {1, out}) == kOk && g.word(out) == texture && g.com(texture, Release, {}) == 4, "Apply: GetTexture answers the block's texture, which the stage holds");
+        check(g.com(device, Dev_SetRenderState, {27, 1}) == kOk && g.com(device, Dev_SetRenderState, {27, 0}) == kOk && g.com(device, Dev_GetRenderState, {27, value}) == kOk &&
+              g.word(value) == 0, "a repeated SetRenderState, then another value");
+        check(g.com(device, Dev_SetTexture, {1, 0}) == kOk && g.com(texture, AddRef, {}) == 4 && g.com(texture, Release, {}) == 3, "unbinding the block's texture");
+        check(g.com(block, Release, {}) == 0 && g.com(texture, AddRef, {}) == 3 && g.com(texture, Release, {}) == 2, "releasing the block releases its texture");
 
         // ---- buffers: the mirror in guest memory, handed to the layer at Unlock
         check(g.com(device, Dev_CreateVertexBuffer, {4096, 0x208 /* dynamic | write only */, 0x142 /* xyz | diffuse | tex1 */, 0, out, 0}) == kOk, "CreateVertexBuffer");

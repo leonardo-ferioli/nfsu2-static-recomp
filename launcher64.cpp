@@ -45,6 +45,7 @@
 #include "nue/nue.h"
 #include "nue/texture.h"
 #include "nue/entry.h"
+#include <bgfx/bgfx.h>   // FrameHint: bgfx's own frame statistics (GPU time, render thread), read on the API thread
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -660,8 +661,48 @@ struct FrameHint {
         nue_sleep_ns(ns, NUE_SLEEP_PRECISE);
         slept_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t).count(), std::memory_order_relaxed);
     }
+    // Every 240 frames a log line from bgfx's statistics: GPU time of a frame (timestamp queries; 0 when the driver gives none), the render thread's
+    // CPU time, how long bgfx::frame waited for the render thread and the render thread for the API thread, draws. The hook runs on bgfx's API thread
+    // (the Direct3D worker, or the game thread without it), where bgfx::getStats may be called.
+    struct Window { double gpu = 0, gpu_max = 0, render = 0, render_max = 0, wait_render = 0, wait_submit = 0, period = 0, period_max = 0; uint64_t draws = 0; unsigned n = 0; } w;
+    // The layer's own counters (read here, on the thread that runs the layer), as deltas per frame over the same 240 frames: what the GPU is asked to do.
+    nue::d3d9::GfxDevice* device = nullptr;
+    nue::d3d9::LayerStats layer_before{};
+    void layer_line(const nue::d3d9::PresentSource& src, unsigned frames) {
+        if (!device) return;
+        const nue::d3d9::LayerStats now = device->layer().stats(), b = layer_before;
+        layer_before = now;
+        const auto per = [frames](uint64_t a, uint64_t z) { return double(a - z) / frames; };
+        char line[400];
+        std::snprintf(line, sizeof line, "layer per frame: %.0f draws, %.1f passes, %.1f clears (%.1f partial), %.1f stretch_rects, %.1f transient copies, %.1f texture uploads "
+                      "(%.0f KB); render %ux%u, window %ux%u (picture %ux%u)", per(now.draws, b.draws), per(now.passes, b.passes), per(now.clears, b.clears),
+                      per(now.partial_clears, b.partial_clears), per(now.stretch_rects, b.stretch_rects), per(now.transient_copies, b.transient_copies),
+                      per(now.texture_uploads, b.texture_uploads), per(now.texture_upload_bytes, b.texture_upload_bytes) / 1024.0, src.width, src.height,
+                      src.window_width, src.window_height, src.w, src.h);
+        logger.info(line);
+    }
+    void sample(std::chrono::steady_clock::time_point now, const nue::d3d9::PresentSource& src) {
+        const bgfx::Stats* st = bgfx::getStats();
+        if (!st) return;
+        const double cpu_freq = st->cpuTimerFreq ? double(st->cpuTimerFreq) : 1.0, gpu_freq = st->gpuTimerFreq ? double(st->gpuTimerFreq) : 1.0;
+        const double gpu = st->gpuTimeEnd > st->gpuTimeBegin ? double(st->gpuTimeEnd - st->gpuTimeBegin) * 1000.0 / gpu_freq : 0.0;
+        const double render = st->cpuTimeEnd > st->cpuTimeBegin ? double(st->cpuTimeEnd - st->cpuTimeBegin) * 1000.0 / cpu_freq : 0.0;
+        const double period = last.time_since_epoch().count() ? std::chrono::duration<double, std::milli>(now - last).count() : 0.0;
+        w.gpu += gpu; w.gpu_max = std::max(w.gpu_max, gpu); w.render += render; w.render_max = std::max(w.render_max, render);
+        w.wait_render += double(st->waitRender) * 1000.0 / cpu_freq; w.wait_submit += double(st->waitSubmit) * 1000.0 / cpu_freq;
+        w.period += period; w.period_max = std::max(w.period_max, period); w.draws += st->numDraw;
+        if (++w.n < 240) return;
+        char line[320];
+        std::snprintf(line, sizeof line, "frames: %.1f fps (slowest %.1f ms); GPU %.2f ms avg, %.2f max; render thread %.2f ms avg, %.2f max; frame() waited %.2f ms for the render thread, "
+                      "the render thread %.2f ms for the API thread; %.0f draws", w.period > 0 ? 1000.0 * w.n / w.period : 0.0, w.period_max, w.gpu / w.n, w.gpu_max,
+                      w.render / w.n, w.render_max, w.wait_render / w.n, w.wait_submit / w.n, double(w.draws) / w.n);
+        logger.info(line);
+        layer_line(src, w.n);
+        w = Window{};
+    }
     static bool present(const nue::d3d9::PresentSource& s, void* user) {
         auto* h = static_cast<FrameHint*>(user);
+        h->sample(std::chrono::steady_clock::now(), s);
         const auto now = std::chrono::steady_clock::now();
         const int64_t slept = slept_ns.exchange(0, std::memory_order_relaxed);
         if (h->hint && h->last.time_since_epoch().count()) {
@@ -990,7 +1031,7 @@ int run(int argc, char** argv) {
             nue::d3d9::LayerOptions options_for_run = layer_options;
             if (const uint32_t msaa = nfsu2::launcher::msaa_override(config.upscale)) options_for_run.msaa_override = msaa;   // [upscale] msaa (auto: none on phones)
             auto device = base(hwnd, width, height, options_for_run, error);
-            if (device) device->set_present_hook(&FrameHint::present, &frame_hint);   // reports the frame, then the upscaler's hook (if any) draws
+            if (device) { device->set_present_hook(&FrameHint::present, &frame_hint); frame_hint.device = device.get(); frame_hint.layer_before = device->layer().stats(); }   // reports the frame, then the upscaler's hook (if any) draws
             return device;
         };
         if (config.nue_files) options.storage_factory = [&config] { return make_game_files(config); };
