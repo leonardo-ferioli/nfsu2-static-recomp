@@ -388,6 +388,71 @@ def x87_run_plan(fn, block_info, page_addrs, on_page):
     return plan
 
 
+X87_FLOAT_RUNS = False   # set by main(): --no-x87-float-runs, the 32-bit host and --track-pc turn it off
+
+
+def x87_float_kind(raw):
+    """What the single-precision version of a run (x87v.hpp finsn) does with an encoding: 'arith' (+ - * / sqrt: float arithmetic, the gain),
+    'stop' (FLDCW: the version ends there), or 'other' (the common semantics)."""
+    body = raw[1:] if raw[:1] == bytes([0x9b]) else raw
+    op, modrm = body[0], body[1]
+    mem, reg = modrm >> 6 != 3, (modrm >> 3) & 7
+    if op == 0xd9 and mem and reg == 5:
+        return "stop"
+    if op == 0xd9 and modrm == 0xfa:
+        return "arith"
+    if op in (0xd8, 0xdc, 0xda, 0xde) and mem:
+        return "other" if reg in (2, 3) else "arith"
+    if op == 0xd8 or op == 0xdc:
+        return "other" if reg in (2, 3) else "arith"
+    if op == 0xde:
+        return "other" if reg == 3 else "arith"
+    return "other"
+
+
+def x87_float_text(items):
+    """The run at precision control 24 on float slots (x87v.hpp finsn), placed after XB() and before the double version. items: (address, opcode,
+    modrm, effective-address expression or None, stop) per instruction. An instruction that cannot be done there (a result outside the float's
+    normal range, FLDCW) has changed nothing: the float slots become doubles again (XFL) and control goes to the same instruction of the double
+    version (XG<address>), after its head; at the end of the run it goes to XN<last address>, before XE()."""
+    first = items[0][0]
+    out = ["if(XF24()){XFm=0;"]
+    for a, opcode, modrm, expression, stop in items:
+        if a != first:
+            out.append(f"NFSU2_TR(0x{a:x});")       # what head() does for an instruction that is not a leader
+        leave = f"{{XFL();goto XG{a:x};}}"
+        if stop:
+            out.append(leave[1:-1] + "}")
+            return "".join(out)
+        if expression is not None:
+            out.append(f"{{u32 ea_={expression};if(__builtin_expect(!x87v::finsn<0x{opcode:02x},0x{modrm:02x}>(R,XV,XF,XDp,XDm,XFm,gp(ea_)),0)){leave}}}")
+        else:
+            out.append(f"if(__builtin_expect(!x87v::finsn<0x{opcode:02x},0x{modrm:02x}>(R,XV,XF,XDp,XDm,XFm,nullptr),0)){leave}")
+    out.append(f"XFL();goto XN{items[-1][0]:x};}}")
+    return "".join(out)
+
+
+def x87_float_plan(fn, plan):
+    """{first address: the run's instructions} for the runs of x87_run_plan that get a single-precision version in front of the double one:
+    two instructions or more, at least one of them arithmetic before the version would end."""
+    if not X87_FLOAT_RUNS:
+        return {}
+    out, run = {}, []
+    for ins in fn:
+        flags = plan.get(ins.addr)
+        if flags is None:
+            continue
+        if flags[0]:
+            run = []
+        run.append(ins)
+        if flags[1] and len(run) >= 2:
+            kinds = [x87_float_kind(x87_encoding(i)) for i in run]
+            useful = kinds[:kinds.index("stop")] if "stop" in kinds else kinds
+            if "arith" in useful:
+                out[run[0].addr] = list(run)
+    return out
+
+
 def x87_encoding(ins):
     """The FPU opcode bytes of an x87 instruction (optionally after FWAIT), or None for anything else."""
     mnemonic = ins.asm.split()[0] if ins.asm else ""
@@ -699,14 +764,37 @@ class Emitter:
         out.append("}")
         return "\n".join(out) + "\n"
 
+    def x87_float_version(self, run):
+        """The single-precision version of a run (x87_float_text) from its instructions."""
+        items = []
+        for ins in run:
+            raw = x87_encoding(ins)
+            memory = x87_address(raw, self.reg)
+            if memory is not None:
+                prefix, opcode, reg, expression = memory
+                if ins.mod_addresses:
+                    expression = f"u32(r4(MODV+{ins.mod_addresses[0][1] * 4}))"
+                items.append((ins.addr, opcode, reg << 3, expression, x87_float_kind(raw) == "stop"))
+            else:
+                body = raw[1:] if raw[:1] == bytes([0x9b]) else raw
+                items.append((ins.addr, body[0], body[1], None, False))
+        return x87_float_text(items)
+
     def x87_cached(self, ins, raw, first, last):
         """An x87 instruction inside a run of them (x87_run_plan): the stack is the function's eight doubles XV, rotated by the TOP read when the
         run begins, so every stack slot is a fixed element and the compiler keeps the values in registers; XB() loads the run, XE() writes back
         the slots it changed and TOP (x87v.hpp)."""
         a = ins.addr
         out = [self.head(a)]
+        floats = getattr(self, "x87_float", {})
         if first:
             out.append("XB();")
+            self.x87_float_run = floats.get(a)
+            if self.x87_float_run:
+                out.append(self.x87_float_version(self.x87_float_run))
+        in_float_run = bool(getattr(self, "x87_float_run", None))
+        if in_float_run:
+            out.append(f"XG{a:x}:;")       # where the single-precision version hands this instruction over
         memory = x87_address(raw, self.reg)
         if memory is not None:
             prefix, opcode, reg, expression = memory
@@ -717,6 +805,8 @@ class Emitter:
             body = raw[1:] if raw[:1] == bytes([0x9b]) else raw
             out.append(f"x87v::cinsn<0x{body[0]:02x},0x{body[1]:02x}>(R,XV,XDp,XDm,nullptr);")
         if last:
+            if in_float_run:
+                out.append(f"XN{a:x}:;")   # the single-precision version ends here, with its floats written to XV
             out.append("XE();")
         nxt = a + ins.length
         if nxt not in self.page_addrs or not self.on_page(nxt):
@@ -1085,6 +1175,8 @@ def main():
                         help="aarch64: dynamic transfers call ent_dispatch for the recent-transfer cache lookup instead of doing it in place (one indirect branch per site)")
     parser.add_argument("--no-inline-ftol", dest="inline_ftol", action="store_false",
                         help="virtual x87 on a 64-bit host: keep the CALLs to the CRT's __ftol (0x75dd28) instead of replacing them with the same steps in place")
+    parser.add_argument("--no-x87-float-runs", dest="x87_float_runs", action="store_false",
+                        help="virtual x87 (double) on a 64-bit host: no single-precision version of the x87 runs for precision control 24")
     parser.add_argument("--no-x87-runs", dest="x87_runs", action="store_false",
                         help="virtual x87 (double): every instruction on the stack in Cpu::regs instead of runs of them on a cached stack in locals")
     parser.add_argument("--no-x87-passthrough", dest="x87_passthrough", action="store_false",
@@ -1124,9 +1216,10 @@ def main():
         # The product shape unless an option that only exists in the page shape was asked for.
         page_only = args.local_regs or args.track_pc or not args.liveness or not args.tail_calls or args.pages
         args.reg_params = "off" if page_only else "x86:3"
-    global HOST, X87_MODE, X87_EA64, X87_CHECK, X87_SHADOW, X87_RUN_CACHE
+    global HOST, X87_MODE, X87_EA64, X87_CHECK, X87_SHADOW, X87_RUN_CACHE, X87_FLOAT_RUNS
     HOST = args.host
     X87_RUN_CACHE = args.x87_runs
+    X87_FLOAT_RUNS = args.x87_float_runs and HOST != "x86_32" and not args.track_pc
     X87_SHADOW = args.x87_shadow
     X87_CHECK = args.x87_check
     X87_MODE = args.x87 or ("double" if HOST == "aarch64" else "host")

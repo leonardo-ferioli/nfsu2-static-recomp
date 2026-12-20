@@ -173,3 +173,42 @@ and the loads by 13% to 20% (block 0x66985e, the hottest switch: 112 -> 78 instr
 device and no frame rate was measured; the launcher and the other test programs were not rebuilt; the 32-bit configuration was not compiled.
 Programs must be regenerated and fully rebuilt (`Cpu` has one more member, the block functions one more argument); a PGO profile of the previous
 code is out of date.
+
+## 64-bit hosts: x87 runs at precision control 24 in single precision (2026-12-20)
+
+The game runs with the x87 precision control at 24 bits. The double policy of the virtual x87 (`x87v.hpp`) computes every `+ - * / sqrt` in double
+and rounds the result to a float value (`round24`: a conversion to float, a test of its exponent, a conversion back), so a chain of float
+operations paid two or three conversions per operation on its dependency chain (blocks where `fcvt` is over 5% of the instructions hold 24% of
+the block samples of the free-roam profile on the phone).
+
+A run of x87 instructions (`x87_run_plan`) with arithmetic in it now has a second version in front of the first (`x87_float_plan`,
+`x87_float_text`; `--no-x87-float-runs` to turn it off), taken when the control word says 24 bits at the start of the run. In it a slot of the
+cached stack is a float where the instructions say so (what `FLD m32`, `FILD m16`, `FLD1`/`FLDZ` push and what every arithmetic operation leaves)
+and a double elsewhere; which one is a constant once the run is inlined (`FltStack`, the mask `fm`). `float op float` is then one single-precision
+instruction, a store to m32 writes the float, a compare compares floats.
+
+The results are the double policy's:
+
+* `float(a) op float(b)` is the exact result rounded once to 24 bits; `float(double(a) op double(b))`, what `round24` returns, is the same value
+  (double rounding is innocuous for these operations with 53 >= 2*24+2 bits). Both are taken only when the float's biased exponent is 2..254;
+* an exact zero is the same zero;
+* everything else is not computed there: a result below the float's normal range (the x87 keeps the extended exponent), an overflow, an infinity,
+  a NaN, and `FLDCW`. `finsn` returns false before it has changed anything, the float slots become doubles again (`XFL`) and control goes to the
+  same instruction of the double version of the run (`XG<address>`), which is the code that ran before. The single-precision version never merges
+  back, which is what lets the compiler keep the floats as floats;
+* the instructions that are not arithmetic run the common semantics (`Fpu::run_on`) on the two kinds of value.
+
+Which NaN an operation on NaNs gives (sign, payload) was already the compiler's choice in the double policy (it may commute the operands or move a
+negation into them), and stays so.
+
+`tools/test_x87_float_runs.py` (ctest `x87_float_runs`) builds random runs of the encodings a run may hold, in the shape the generator emits, and
+runs both versions on random stacks, operands (zeros, subnormals, infinities, NaNs, the ends of the float range) and control words: the register
+file and the memory must be the same bytes, every NaN counting as the same NaN. 800 runs, 4,000,000 trials, no difference.
+
+On arm64 (NDK clang, static): the fall-through path of block 0x5bc3c0 (the block with the most samples among the x87 ones) goes from 283
+instructions with 41 conversions to 185 with 5; an operation is the instruction itself plus the exponent test (four instructions and a branch
+that is not on the dependency chain). The two versions make the pages with much x87 10% to 14% larger. Not run on a device here.
+
+Checked: `x87_float_runs`; x86-64 `speed_fast64` rebuilt from the regenerated pages (every page compiles with the two versions) and
+`tools/test_fast64_boot.py` the same as the reference three times (the boot runs at 53 bits, so it shows the gate, not the float version);
+`ftol_inline`; the 32-bit shape's output with the virtual x87 is unchanged (five pages). The 32-bit configuration was not compiled.

@@ -50,6 +50,7 @@ struct SoftP {
     static T from32(u32 b) { return x87soft::from_f32(b); }
     static T from64(u64 b) { return x87soft::from_f64(b); }
     static T fromi(s64 v) { return x87soft::from_int(v); }
+    static T fromi16(s16 v) { return x87soft::from_int(v); }
     static T from80(const u8* p) { return x87soft::load(p); }
     static void to80(u8* p, T v) { x87soft::store(p, v); }
     static u32 to32(T v, const Ctl& c) { return x87soft::to_f32(v, c); }
@@ -145,6 +146,7 @@ struct DblP {
     static T from32(u32 b) { return double(std::bit_cast<float>(b)); }
     static T from64(u64 b) { return std::bit_cast<double>(b); }
     static T fromi(s64 v) { return double(v); }
+    static T fromi16(s16 v) { return double(v); }
     static T from80(const u8* p) { return std::bit_cast<double>(x87soft::to_f64(x87soft::load(p), x87soft::Ctl{0, 53})); }
     static void to80(u8* p, T v) { x87soft::store(p, x87soft::from_f64(std::bit_cast<u64>(v))); }
     static u32 to32(T v, const Ctl&) { return std::bit_cast<u32>(float(v)); }
@@ -251,17 +253,17 @@ template<class P> struct Fpu {
             default: return P::div(b, a, c);
         }
     }
-    static void compare(u8* R, T a, T b) {
+    NFSU2_AI static void compare(u8* R, T a, T b) {
         switch (P::cmp(a, b)) { case 0: set_cc(R, 1, 0, 0, 0); break; case 1: set_cc(R, 0, 0, 0, 1); break; case 2: set_cc(R, 0, 0, 0, 0); break; default: set_cc(R, 1, 0, 1, 1); break; }
     }
-    static void store_int(void* ea, T v, unsigned bits, const u8* R) {
+    NFSU2_AI static void store_int(void* ea, T v, unsigned bits, const u8* R) {
         const x87soft::IntResult r = P::toint(v, ctl(R).rc, bits);
         if (bits == 16) w2(ea, r.ok ? u16(r.value) : u16(0x8000));
         else if (bits == 32) w4(ea, r.ok ? u32(r.value) : 0x80000000u);
         else w8(ea, r.ok ? u64(r.value) : 0x8000000000000000ull);
     }
-    static T load_int(const void* ea, unsigned bits) {
-        if (bits == 16) return P::fromi(s16(r2(ea)));
+    NFSU2_AI static T load_int(const void* ea, unsigned bits) {
+        if (bits == 16) return P::fromi16(s16(r2(ea)));
         if (bits == 32) return P::fromi(s32(r4(ea)));
         return P::fromi(s64(r8(ea)));
     }
@@ -504,9 +506,140 @@ template<u32 OP, u32 MODRM> NFSU2_AI void cinsn(u8* R, double* v, int& d, unsign
     CacheStack s{R, v, d, m};
     Fpu<DblP>::run_on<OP, MODRM>(s, ea);
 }
+
+// ---- a run at precision control 24 in single precision (generate_fast.py x87_float_plan, 64-bit hosts) ------------------------------
+// At precision control 24 (the game's setting) every arithmetic result of the double policy is a float value, and the double policy pays for
+// that with a conversion to float and back per operation, on the dependency chain of the next one. Here a slot of the cached stack is either a
+// double or, where the instructions of the run say so, a float: what FLD m32, FILD m16, FLD1/FLDZ push and what every + - * / sqrt leaves.
+// Which one is known when the run is compiled (the mask `fm` is a constant after inlining, like the depth), so a chain of float operations
+// is float arithmetic from end to end, and stores to m32 and compares take the float as it is.
+// Same results as the double policy:
+//   * float(a) op float(b) is the correctly rounded 24-bit result, and so is float(double(a) op double(b)) (double rounding is innocuous for
+//     + - * / sqrt with 53 >= 2*24+2 bits); round24() returns that value whenever the float's biased exponent is 2..254;
+//   * an exact zero (the double operation gives 0) is that zero in both;
+//   * everything else (a result below the float's normal range, where the x87 keeps the extended exponent; overflow; infinity; NaN) is not
+//     computed here: finsn() returns false BEFORE it changes anything, and the generated code turns the float slots back into doubles (XFL)
+//     and continues at that instruction in the double version of the run, which is the code that ran before. So is FLDCW.
+// An instruction that is not arithmetic runs the common semantics (Fpu::run_on) on the two kinds of value; a float is widened where the
+// double policy holds a double (the same value) and stored to m32 as its bits (the double policy converts the same value back).
+struct FV { double d; float f; bool isf; };
+NFSU2_AI FV fv_f(float f) { return {0.0, f, true}; }
+NFSU2_AI FV fv_d(double d) { return {d, 0.0f, false}; }
+struct F24P {
+    using T = FV;
+    NFSU2_AI static double dbl(T v) { return v.isf ? double(v.f) : v.d; }
+    NFSU2_AI static T rd(const u8* p) { return fv_d(DblP::rd(p)); }
+    NFSU2_AI static void wr(u8* p, T v) { DblP::wr(p, dbl(v)); }
+    NFSU2_AI static T rnd(T a, const Ctl& c) { return fv_d(DblP::rnd(dbl(a), c)); }
+    NFSU2_AI static T neg(T a) { return a.isf ? fv_f(-a.f) : fv_d(-a.d); }
+    NFSU2_AI static T abs(T a) { return a.isf ? fv_f(std::fabs(a.f)) : fv_d(std::fabs(a.d)); }
+    NFSU2_AI static T from32(u32 b) { return fv_f(std::bit_cast<float>(b)); }
+    NFSU2_AI static T from64(u64 b) { return fv_d(std::bit_cast<double>(b)); }
+    NFSU2_AI static T fromi(s64 v) { return fv_d(double(v)); }
+    NFSU2_AI static T fromi16(s16 v) { return fv_f(float(v)); }
+    NFSU2_AI static T from80(const u8* p) { return fv_d(DblP::from80(p)); }
+    NFSU2_AI static void to80(u8* p, T v) { DblP::to80(p, dbl(v)); }
+    NFSU2_AI static u32 to32(T v, const Ctl&) { return std::bit_cast<u32>(v.isf ? v.f : float(v.d)); }
+    NFSU2_AI static u64 to64(T v, const Ctl&) { return std::bit_cast<u64>(dbl(v)); }
+    NFSU2_AI static x87soft::IntResult toint(T v, unsigned rc, unsigned bits) { return DblP::toint(dbl(v), rc, bits); }
+    NFSU2_AI static unsigned cmp(T a, T b) {
+        if (a.isf && b.isf) return std::isunordered(a.f, b.f) ? 3 : (a.f < b.f ? 0 : (a.f == b.f ? 1 : 2));
+        return DblP::cmp(dbl(a), dbl(b));
+    }
+    NFSU2_AI static T fromd(double d) { return fv_d(d); }
+    NFSU2_AI static T zero() { return fv_f(0.0f); }
+    NFSU2_AI static T one() { return fv_f(1.0f); }
+    NFSU2_AI static T pi(unsigned rc) { return fv_d(DblP::pi(rc)); }
+    NFSU2_AI static T ln2(unsigned rc) { return fv_d(DblP::ln2(rc)); }
+    NFSU2_AI static T l2t(unsigned rc) { return fv_d(DblP::l2t(rc)); }
+    NFSU2_AI static T l2e(unsigned rc) { return fv_d(DblP::l2e(rc)); }
+    NFSU2_AI static T lg2(unsigned rc) { return fv_d(DblP::lg2(rc)); }
+    NFSU2_AI static T fprem(T a, T b, bool nearest, unsigned& q) { return fv_d(DblP::fprem(dbl(a), dbl(b), nearest, q)); }
+    NFSU2_AI static T scale(T a, T n, const Ctl& c) { return fv_d(DblP::scale(dbl(a), dbl(n), c)); }
+    NFSU2_AI static unsigned klass(T v, bool& neg) { return DblP::klass(dbl(v), neg); }
+};
+struct FltStack {
+    u8* R;
+    double* v;
+    float* f;
+    int& d;
+    unsigned& m;
+    unsigned& fm;
+    NFSU2_AI FV get(unsigned i) const { const unsigned k = (unsigned(d) + i) & 7; return (fm >> k) & 1 ? fv_f(f[k]) : fv_d(v[k]); }
+    NFSU2_AI void put(unsigned i, FV x) const {
+        const unsigned k = (unsigned(d) + i) & 7;
+        if (x.isf) { f[k] = x.f; fm |= 1u << k; } else { v[k] = x.d; fm &= ~(1u << k); }
+        m |= 1u << k;
+    }
+    NFSU2_AI void push(FV x) const { --d; put(0, x); }
+    NFSU2_AI void pop() const { ++d; }
+};
+NFSU2_AI bool pc24(const u8* R) { return (control_word(R) & 0x300) == 0; }
+NFSU2_AI bool f24_ok(float r) { return u32(((std::bit_cast<u32>(r) >> 23) & 0xff) - 2u) < 253u; }   // the test of DblP::round24
+// kind as in Fpu::arith: 0 a+b, 1 a*b, 4 a-b, 5 b-a, 6 a/b, 7 b/a
+template<class X> NFSU2_AI X f24_op(unsigned kind, X a, X b) {
+    switch (kind) { case 0: return a + b; case 1: return a * b; case 4: return a - b; case 5: return b - a; case 6: return a / b; default: return b / a; }
+}
+NFSU2_AI bool f24_arith(unsigned kind, FV a, FV b, FV& out) {
+    if (a.isf && b.isf) {
+        const float r = f24_op(kind, a.f, b.f);
+        if (__builtin_expect(f24_ok(r), 1)) { out = fv_f(r); return true; }
+        if (f24_op(kind, double(a.f), double(b.f)) == 0.0) { out = fv_f(r); return true; }   // an exact zero: the float is the same zero
+        return false;
+    }
+    const double x = f24_op(kind, F24P::dbl(a), F24P::dbl(b));
+    const float r = float(x);
+    if (__builtin_expect(f24_ok(r), 1)) { out = fv_f(r); return true; }
+    if (x == 0.0) { out = fv_f(r); return true; }
+    return false;
+}
+NFSU2_AI bool f24_sqrt(FV a, FV& out) {
+    const float r = a.isf ? std::sqrt(a.f) : float(std::sqrt(a.d));
+    if (__builtin_expect(f24_ok(r), 1)) { out = fv_f(r); return true; }
+    if (std::sqrt(F24P::dbl(a)) == 0.0) { out = fv_f(r); return true; }
+    return false;
+}
+// One instruction of the single-precision version of a run. false: nothing was changed and the instruction has to run in the double version.
+template<u32 OP, u32 MODRM> NFSU2_AI bool finsn(u8* R, double* v, float* f, int& d, unsigned& m, unsigned& fm, void* ea) {
+    FltStack s{R, v, f, d, m, fm};
+    constexpr u32 reg = (MODRM >> 3) & 7, rm = MODRM & 7;
+    constexpr bool mem = (MODRM >> 6) != 3;
+    constexpr bool group = OP == 0xd8 || OP == 0xdc || OP == 0xda || OP == 0xde;
+    constexpr bool compare = reg == 2 || reg == 3;
+    if constexpr (group && mem && !compare) {
+        FV b, r;
+        if constexpr (OP == 0xd8) b = F24P::from32(r4(ea));
+        else if constexpr (OP == 0xdc) b = F24P::from64(r8(ea));
+        else if constexpr (OP == 0xda) b = F24P::fromi(s32(r4(ea)));
+        else b = F24P::fromi16(s16(r2(ea)));
+        if (!f24_arith(reg, s.get(0), b, r)) return false;
+        s.put(0, r);
+    } else if constexpr (OP == 0xd8 && !mem && !compare) {
+        FV r;
+        if (!f24_arith(reg, s.get(0), s.get(rm), r)) return false;
+        s.put(0, r);
+    } else if constexpr ((OP == 0xdc || OP == 0xde) && !mem && !(OP == 0xde && reg == 3)) {
+        FV r;
+        if (!f24_arith(reg >= 4 ? reg ^ 1 : reg, s.get(rm), s.get(0), r)) return false;
+        s.put(rm, r);
+        if constexpr (OP == 0xde) s.pop();
+    } else if constexpr (OP == 0xd9 && MODRM == 0xfa) {
+        FV r;
+        if (!f24_sqrt(s.get(0), r)) return false;
+        s.put(0, r);
+    } else if constexpr (OP == 0xd9 && mem && reg == 5) {
+        return false;                                   // FLDCW: the precision may change
+    } else {
+        Fpu<F24P>::run_on<OP, MODRM>(s, ea);
+    }
+    return true;
+}
 }
 // The function-level state of the runs and their two ends (generated code: `R` is the function's register file).
-#define X87_RUN_VARS alignas(16) double XV[8]; int XDp; unsigned XDm, XT;
+#define X87_RUN_VARS alignas(16) double XV[8]; float XF[8]; int XDp; unsigned XDm, XT, XFm;
+#define XF24() (::nfsu2raw::x87v::pc24(R))
+#define X87_FL_(k) if (XFm & (1u << (k))) XV[k] = double(XF[k]);
+#define XFL() do { X87_FL_(0) X87_FL_(1) X87_FL_(2) X87_FL_(3) X87_FL_(4) X87_FL_(5) X87_FL_(6) X87_FL_(7) XFm = 0; } while (0)
 #define X87_SLOT_(k) (R + ::nfsu2raw::x87v::O_ST + 16 * ((XT + (k)) & 7))
 #define XB() do { XT = ::nfsu2raw::x87v::top(R); XDp = 0; XDm = 0; \
     XV[0] = ::nfsu2raw::x87v::DblP::rd(X87_SLOT_(0)); XV[1] = ::nfsu2raw::x87v::DblP::rd(X87_SLOT_(1)); \

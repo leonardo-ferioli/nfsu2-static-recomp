@@ -548,6 +548,7 @@ def emit_page_regs(GF, RegEmitter, prog, page, insns, live_out):
         em = RegEmitter(page, addrs, {start}, prog, start, written, dyn)
         em.block_info = GF.analyze_blocks(fn, {start})
         em.x87_runs = GF.x87_run_plan(fn, em.block_info, addrs, em.on_page)
+        em.x87_float = GF.x87_float_plan(fn, em.x87_runs)
         body = "".join(em.instruction(i) for i in fn)
         referenced |= em.referenced
         pred_tables += em.pred_tables
