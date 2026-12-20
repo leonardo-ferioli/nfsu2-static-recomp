@@ -28,6 +28,8 @@ def main() -> int:
     parser.add_argument("--seconds", type=int, default=30)
     parser.add_argument("--runs", type=int, default=1)
     args = parser.parse_args()
+    # Absolute paths: Windows does not start a program given as a relative path with forward slashes (build/speed_fast64.exe).
+    args.runner, args.export, args.game, args.hub = (os.path.abspath(path) for path in (args.runner, args.export, args.game, args.hub))
     bundles = [name for name in ("Loading_xbox.bun", "Loading_ps2.bun") if os.path.exists(os.path.join(args.hub, "CONSOLEHUB", name))]
     if len(bundles) != 1:
         sys.exit(f"{args.hub}: expected one CONSOLEHUB/Loading_<console>.bun, found {bundles}")
