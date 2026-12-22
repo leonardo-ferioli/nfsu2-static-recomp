@@ -55,7 +55,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 4)
     set(PLATFORM_SOURCE native32.cpp native32_reservation.cpp speed.cpp audio_banks.cpp platform/services.cpp platform/win32/win32_services.cpp platform/null/null_platform.cpp nue_d3d9/src/d3d9_trace.cpp nue_d3d9/src/null_gpu.cpp d3d9_recorder.cpp win32_facade.cpp win32_facade_dinput.cpp win32_facade_extra.cpp win32_facade_loader.cpp win32_facade_system.cpp win32_facade_window.cpp platform/audio/dsound_install.cpp)
     add_link_options(-Wl,/BASE:0x00400000 -Wl,/DYNAMICBASE:NO -Wl,/LARGEADDRESSAWARE:NO -Wl,/SAFESEH:NO "-Wl,/sectionlayout:@${CMAKE_CURRENT_SOURCE_DIR}/native32_sections.txt")
 else()
-    set(PLATFORM_SOURCE platform64.cpp platform64_seh.cpp speed.cpp audio_banks.cpp guest_arena.cpp win32_facade.cpp win32_facade_dinput.cpp win32_facade_extra.cpp win32_facade_loader.cpp win32_facade_system.cpp win32_facade_window.cpp platform/audio/dsound_install.cpp platform/services.cpp platform/null/null_platform.cpp)
+    set(PLATFORM_SOURCE platform64.cpp platform64_seh.cpp speed.cpp audio_banks.cpp audio_lib_claim.cpp audio_lib_hooks.cpp guest_arena.cpp win32_facade.cpp win32_facade_dinput.cpp win32_facade_extra.cpp win32_facade_loader.cpp win32_facade_system.cpp win32_facade_window.cpp platform/audio/dsound_install.cpp platform/services.cpp platform/null/null_platform.cpp)
     if(WIN32)   # the vector-based reference platform calls the real Windows; the Win32 services are the 32-bit host's window and display
         list(APPEND PLATFORM_SOURCE platform.cpp platform/win32/win32_services.cpp)
     endif()   # the guest lives in vectors or, when an arena exists, in the arena; the Win32 facade serves both hosts
@@ -456,6 +456,11 @@ add_executable(save_location_tests save_location_tests.cpp save_location.cpp)
 add_test(NAME save_location COMMAND save_location_tests)
 
 # The guest memory model: identity on the 32-bit host, the arena on a 64-bit host (docs/MEMORY_MODEL_64.md).
+# The sound library's lock taken atomically (audio_lib_claim.hpp, docs/AUDIO_LIB_RACE.md): the game's 0x73b620 against its instructions, and mutual exclusion under threads.
+add_executable(audio_lib_claim_tests audio_lib_claim.cpp audio_lib_claim_tests.cpp)
+find_package(Threads REQUIRED)
+target_link_libraries(audio_lib_claim_tests PRIVATE Threads::Threads)
+add_test(NAME audio_lib_claim COMMAND audio_lib_claim_tests)
 add_executable(guest_arena_tests guest_arena.cpp guest_arena_tests.cpp)
 add_test(NAME guest_arena COMMAND guest_arena_tests)
 add_test(NAME raw_semantics COMMAND raw_semantics_tests)
