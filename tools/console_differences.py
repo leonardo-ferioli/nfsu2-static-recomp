@@ -4,7 +4,8 @@
 
 COMPARE_DIR is the folder of console_table.py. A compiler that inlines a function moves its constants to the caller, so what a function names is looked
 for in its twin AND in what the twin calls, two levels down: what is left is a texture, text, object of a screen or number that one side really does not
-have there. When the three versions have the function, only what both consoles agree on is kept. Writes COMPARE_DIR/differences.json and prints the PC
+have there. `console` is what both consoles have when both have the function; `alone` is what only one of them names: often two hashes a compiler folded
+into one sum, `(-(a < 5) & X) + Y`, so the Y there can be a texture chosen by a condition. Writes COMPARE_DIR/differences.json and prints the PC
 functions between FIRST and LAST (hexadecimal, all by default). `constants.json` and `object_names.json` there, if present, give names to the hashes."""
 import json
 import struct
@@ -70,9 +71,21 @@ def differences(models, rows, names):
                 sides.append((v, other.own(r[v]) - pc.reach(r["pc"]), pc.own(r["pc"]) - other.reach(r[v])))
         if not sides:
             continue
-        named = [sorted(filter(None, (show(names, h) for h in set.intersection(*(s[i] for s in sides))))) for i in (1, 2)]
-        if named[0] or named[1]:
-            out.append({"pc": r["pc"], "xbox": r.get("xbox"), "ps2": r.get("ps2"), "seen_in": [s[0] for s in sides], "console": named[0], "only_pc": named[1]})
+        both = [set.intersection(*(s[i] for s in sides)) for i in (1, 2)]
+        if len(sides) == 2:                                        # also what one of the consoles only has inside a call
+            for (v, own, _), (w, _, _) in (sides, sides[::-1]):
+                both[0] |= own & versions[w].reach(r[w])
+        alone = {}
+        if len(sides) == 2:
+            near = {h >> 16 for h in pc.reach(r["pc"]) | both[0]}  # the PlayStation 2 makes a constant from the last one
+            for v, own, _ in sides:
+                left = [show(names, h) for h in own - both[0] if not number(h) and h >> 16 not in near]
+                if left:
+                    alone[v] = sorted(left)
+        named = [sorted(filter(None, (show(names, h) for h in s))) for s in both]
+        if named[0] or named[1] or alone:
+            out.append({"pc": r["pc"], "xbox": r.get("xbox"), "ps2": r.get("ps2"), "seen_in": [s[0] for s in sides], "console": named[0], "only_pc": named[1],
+                        "alone": alone})
     return out
 
 
@@ -86,7 +99,7 @@ def main():
     for r in out:
         if any(first <= r["pc"] <= last for first, last in ranges):
             where = " ".join(f"{v} {r[v]:x}" for v in ("pc", "xbox", "ps2") if r[v])
-            print(where, f"({'+'.join(r['seen_in'])})", "consoles:", r["console"], "pc:", r["only_pc"])
+            print(where, f"({'+'.join(r['seen_in'])})", "consoles:", r["console"], "pc:", r["only_pc"], r["alone"] or "")
     print(len(out), "functions with something only one side names")
 
 
