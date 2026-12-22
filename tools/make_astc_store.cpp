@@ -2,9 +2,12 @@
 // content of the level. The levels come from the `source` entries of the game's packages (tools/make_nuepack.py): the game's own bytes, level by level. Each distinct level
 // (game format, size, bytes) is decoded to RGBA8 and encoded ONCE with NUE's ASTC encoder; the store is checked by reading every level back through the reader.
 //
-//   make_astc_store <package dir> --out FILE [--quality fastest|fast|normal|high|best] [--threads N] [--report FILE] [--csv FILE] [--flags perceptual,alpha]
+//   make_astc_store <package dir> --out FILE [--max-error T] [--quality fastest|fast|normal|high|best] [--threads N] [--report FILE] [--csv FILE] [--flags perceptual,alpha]
 //   make_astc_store <package dir> --bench [--threads N]        time and error of each quality preset on a spread of levels (nothing written)
 //
+// Acceptance (per TEXTURE: all its levels go in the store, or none and the texture stays on the layer's exact RGBA8 path, a miss that costs nothing new): every level of it has
+// (a) a largest error over R, G, B and A of at most T (--max-error, default 8), (b) the decoded alpha equal to the source's wherever that is 0 or 255, (c) no texel whose alpha, in the source
+// and after encoding, lies on two sides of a reference r for any r in 120..136 (the game's alpha test reference is not known: 128 and a margin of 8). P8 textures are never in.
 // The report is what the encoding lost against the decoded DXT (what the game shows today): per game format the PSNR of the distinct levels (minimum, 1st percentile, median),
 // the worst error of any channel, and for the formats with an alpha channel how many texels decode to an alpha that is not exactly the source's (and how many cross the 128 of an
 // alpha test), then the ten worst textures by name. Not part of the game. The packages are game data: nothing of them is in the repository.
@@ -45,6 +48,10 @@ struct Job {
     std::vector<uint8_t> blocks;
     const char* klass = "";
     double psnr = 99; int max_err = 0; uint64_t texels = 0, alpha_wrong = 0, alpha_cross = 0;
+    int max_err_visible = 0;                    // like max_err, but the colour of texels whose source alpha is 0 does not count
+    bool exact_ok = true;                       // decoded alpha == source alpha wherever the source alpha is 0 or 255
+    bool band_cross = false;                    // some texel's alpha, source and decoded, lies on two sides of a reference in 120..136
+    bool in_store = false;
     bool failed = false;
 };
 
@@ -84,9 +91,11 @@ void encode_job(Job& j, const Settings& s, bool keep_blocks) {
     if (nue_tex_encode_level(NUE_TEX_ASTC_4x4_UNORM, j.w, j.h, NUE_TEX_RGBA8_UNORM, ref.data(), size_t(j.w) * 4, blocks.data(), blocks.size(), &ep) < 0) { j.failed = true; return; }
     back.assign(ref.size(), 0);
     if (nue_tex_decode_level(NUE_TEX_ASTC_4x4_UNORM, j.w, j.h, blocks.data(), blocks.size(), NUE_TEX_RGBA8_UNORM, back.data(), back.size(), nullptr) < 0) { j.failed = true; return; }
-    uint64_t sq = 0; int maxe = 0; uint64_t wrong = 0, cross = 0, translucent = 0;
+    uint64_t sq = 0; int maxe = 0, maxvis = 0; uint64_t wrong = 0, cross = 0, translucent = 0;
+    j.exact_ok = true; j.band_cross = false;
     for (size_t i = 0; i < ref.size(); i += 4) {
-        for (int c = 0; c < 4; ++c) { const int d = int(ref[i + c]) - int(back[i + c]); sq += uint64_t(d * d); maxe = std::max(maxe, std::abs(d)); }
+        for (int c = 0; c < 4; ++c) { const int d = int(ref[i + c]) - int(back[i + c]); sq += uint64_t(d * d); maxe = std::max(maxe, std::abs(d)); if (c == 3 || ref[i + 3] != 0) maxvis = std::max(maxvis, std::abs(d)); }
+        { const int sa = ref[i + 3], da = back[i + 3]; if ((sa == 0 || sa == 255) && da != sa) j.exact_ok = false; const int lo = std::min(sa, da), hi = std::max(sa, da); if (hi > lo && hi >= 120 && lo < 136) j.band_cross = true; }
         if (ref[i + 3] != 255) ++translucent;
         if (ref[i + 3] != back[i + 3]) ++wrong;
         if ((ref[i + 3] >= 128) != (back[i + 3] >= 128)) ++cross;
@@ -94,15 +103,21 @@ void encode_job(Job& j, const Settings& s, bool keep_blocks) {
     j.texels = uint64_t(j.w) * j.h;
     const double mse = double(sq) / double(ref.size());
     j.psnr = mse <= 0 ? 99.0 : std::min(99.0, 10.0 * std::log10(255.0 * 255.0 / mse));
-    j.max_err = maxe; j.alpha_wrong = wrong; j.alpha_cross = cross;
+    j.max_err = maxe; j.max_err_visible = maxvis; j.alpha_wrong = wrong; j.alpha_cross = cross;
     const bool alpha = translucent != 0;
     j.klass = j.palette ? "P8 (palettised)" : j.d3d_format == gs::kD3dDxt1 ? (alpha ? "DXT1 with 1-bit alpha" : "DXT1 opaque") : j.d3d_format == gs::kD3dDxt3 ? (alpha ? "DXT3 with alpha" : "DXT3 opaque") : j.d3d_format == gs::kD3dDxt5 ? "DXT5" : (alpha ? "BGRA8 with alpha" : "BGRA8 opaque");
     if (keep_blocks) j.blocks = std::move(blocks);
 }
 
+struct Texture {                                // one texture entry of one package: its levels are jobs (shared between textures)
+    std::string name;
+    std::vector<size_t> levels;
+    bool paletted = false;
+};
 struct Source {
     std::vector<nue_pack> packs;
     std::vector<Job> jobs;
+    std::vector<Texture> textures_list;
     uint64_t textures = 0, skipped_textures = 0, levels = 0;
     std::map<std::string, uint64_t> skipped_formats;
 };
@@ -143,6 +158,9 @@ bool collect(const fs::path& dir, Source& src, size_t limit_packs, Settings& set
             const uint8_t* palette = paletted ? b + size - 1024 : nullptr;
             const uint32_t palette_crc_raw = paletted ? gs::crc32(palette, 1024) : 0;
             uint64_t off = 0;
+            Texture texture;
+            texture.name = rel + "::" + e.name;
+            texture.paletted = paletted;
             for (uint32_t l = 0; l < e.mip_levels; ++l) {
                 const uint32_t lw = nue_tex_mip_extent(e.width, l), lh = nue_tex_mip_extent(e.height, l);
                 const uint64_t sz = nue_tex_level_size(nue_tex_format(e.tex_format), lw, lh, 1);
@@ -157,11 +175,16 @@ bool collect(const fs::path& dir, Source& src, size_t limit_packs, Settings& set
                 if (it == by_key.end()) {
                     probe.nue_format = e.tex_format; probe.d3d_format = d3d; probe.w = lw; probe.h = lh; probe.palette = palette; probe.palette_crc = palette_crc_raw;
                     probe.where.push_back({name, uint8_t(l)});
+                    texture.levels.push_back(src.jobs.size());
                     by_key.emplace(std::move(key), src.jobs.size());
                     src.jobs.push_back(std::move(probe));
-                } else if (src.jobs[it->second].where.size() < 64) src.jobs[it->second].where.push_back({name, uint8_t(l)});
+                } else {
+                    texture.levels.push_back(it->second);
+                    if (src.jobs[it->second].where.size() < 64) src.jobs[it->second].where.push_back({name, uint8_t(l)});
+                }
                 off += sz;
             }
+            src.textures_list.push_back(std::move(texture));
         }
     }
     nue_assets_context_destroy(ctx);   // the packs stay open (reference counted)
@@ -261,11 +284,61 @@ std::string make_report(std::vector<Job>& jobs, const Settings& s, double second
     return out;
 }
 
+// ------------------------------------------------------------------------------------------------------------------------------------------------ acceptance
+bool level_ok(const Job& j, int t, bool visible) { return !j.failed && !j.palette && j.exact_ok && !j.band_cross && (visible ? j.max_err_visible : j.max_err) <= t; }
+bool texture_ok(const Source& s, const Texture& tex, int t, bool visible) {
+    if (tex.paletted || tex.levels.empty()) return false;
+    for (size_t i : tex.levels) if (!level_ok(s.jobs[i], t, visible)) return false;
+    return true;
+}
+// Marks the distinct levels that an accepted texture uses: those, and only those, go in the store.
+void apply_acceptance(Source& s, int t) {
+    for (Job& j : s.jobs) j.in_store = false;
+    for (const Texture& tex : s.textures_list) if (texture_ok(s, tex, t, false)) for (size_t i : tex.levels) s.jobs[i].in_store = true;
+}
+
+std::string make_coverage(Source& s, int build_t) {
+    char buf[600];
+    std::string out;
+    auto line = [&](const char* fmt, auto... a) { std::snprintf(buf, sizeof buf, fmt, a...); out += buf; out += '\n'; };
+    const int ts[] = {4, 8, 16};
+    line("Acceptance per texture (every level of it in the store, or none): max error over R, G, B, A <= T; decoded alpha == source alpha where the source alpha is 0 or 255; no texel's alpha (source vs decoded) on two sides of a");
+    line("reference in 120..136; P8 never. A texture that is left out is absent from the index: the layer takes its exact RGBA8 path. Built with T = %d.", build_t);
+    std::map<std::string, std::vector<const Texture*>> by_class;
+    for (const Texture& t : s.textures_list) if (!t.levels.empty()) by_class[s.jobs[t.levels[0]].klass].push_back(&t);
+    auto texels_of = [&](const Texture& t) { uint64_t n = 0; for (size_t i : t.levels) n += uint64_t(s.jobs[i].w) * s.jobs[i].h; return n; };
+    for (int t : ts) {
+        std::vector<char> used(s.jobs.size(), 0);
+        uint64_t store_bytes = 0, distinct = 0;
+        for (const Texture& tex : s.textures_list) if (texture_ok(s, tex, t, false)) for (size_t i : tex.levels) if (!used[i]) { used[i] = 1; ++distinct; store_bytes += nue_tex_level_size(NUE_TEX_ASTC_4x4_UNORM, s.jobs[i].w, s.jobs[i].h, 1); }
+        line("T = %d: the store would hold %llu distinct levels, %.1f MiB", t, (unsigned long long)distinct, double(store_bytes) / 1048576.0);
+        line("  %-24s %9s %9s %8s %12s %12s", "game format (level 0)", "textures", "accepted", "texels", "RGBA8 MB in", "RGBA8 MB all");
+        uint64_t all_n = 0, all_ok = 0, all_texels = 0, ok_texels = 0;
+        for (auto& kv : by_class) {
+            uint64_t ok = 0, texels = 0, ok_texels_c = 0, err_fail = 0, alpha_fail = 0, band_fail = 0, vis_ok = 0;
+            for (const Texture* tex : kv.second) {
+                const uint64_t n = texels_of(*tex);
+                texels += n;
+                if (texture_ok(s, *tex, t, false)) { ++ok; ok_texels_c += n; }
+                if (texture_ok(s, *tex, t, true)) ++vis_ok;
+                bool e = false, a = false, b = false;
+                for (size_t i : tex->levels) { const Job& j = s.jobs[i]; e = e || j.max_err > t; a = a || !j.exact_ok; b = b || j.band_cross; }
+                err_fail += e; alpha_fail += a; band_fail += b;
+            }
+            all_n += kv.second.size(); all_ok += ok; all_texels += texels; ok_texels += ok_texels_c;
+            line("  %-24s %9zu %9llu %7.1f%% %12.1f %12.1f   (some level fails: error %llu, alpha 0/255 %llu, band %llu; ignoring the colour under alpha 0: %llu accepted)", kv.first.c_str(), kv.second.size(), (unsigned long long)ok, texels ? 100.0 * double(ok_texels_c) / double(texels) : 0.0,
+                 double(ok_texels_c) * 4.0 / 1048576.0, double(texels) * 4.0 / 1048576.0, (unsigned long long)err_fail, (unsigned long long)alpha_fail, (unsigned long long)band_fail, (unsigned long long)vis_ok);
+        }
+        line("  %-24s %9llu %9llu %7.1f%% %12.1f %12.1f", "all", (unsigned long long)all_n, (unsigned long long)all_ok, all_texels ? 100.0 * double(ok_texels) / double(all_texels) : 0.0, double(ok_texels) * 4.0 / 1048576.0, double(all_texels) * 4.0 / 1048576.0);
+    }
+    return out;
+}
+
 // ------------------------------------------------------------------------------------------------------------------------------------------------ the file
 bool write_store(const fs::path& path, std::vector<Job>& jobs) {
     std::vector<gs::Record> recs;
     std::vector<Job*> order;
-    for (Job& j : jobs) if (!j.failed) order.push_back(&j);
+    for (Job& j : jobs) if (!j.failed && j.in_store) order.push_back(&j);
     auto rec_of = [](const Job& j) {
         gs::Record r{};
         r.crc32 = j.crc; r.check = j.check; r.src_size = j.src_size; r.d3d_format = j.d3d_format; r.width = uint16_t(j.w); r.height = uint16_t(j.h);
@@ -324,15 +397,21 @@ bool verify_store(const fs::path& path, std::vector<Job>& jobs) {
     std::string why;
     if (!view.open(bytes.data(), bytes.size(), &why)) { std::fprintf(stderr, "verify: %s\n", why.c_str()); return false; }
     uint64_t bad = 0, checked = 0;
+    uint64_t absent_checked = 0;
     for (Job& j : jobs) {
         if (j.failed) continue;
         gs::Found found;
+        if (!j.in_store) {   // a level of a texture that was left out must not be in the file (unless an accepted texture shares it: then it is in_store)
+            ++absent_checked;
+            if (view.find(j.d3d_format, j.w, j.h, j.src_size, j.crc, j.src, j.palette_crc, found)) ++bad;
+            continue;
+        }
         ++checked;
         if (!view.find(j.d3d_format, j.w, j.h, j.src_size, j.crc, j.src, j.palette_crc, found) || found.size != j.blocks.size() || std::memcmp(found.data, j.blocks.data(), j.blocks.size()) != 0 || (reinterpret_cast<uintptr_t>(found.data) - reinterpret_cast<uintptr_t>(bytes.data())) % 16 != 0) ++bad;
         // a wrong palette (or a level that is not there) must miss
         if (j.palette && view.find(j.d3d_format, j.w, j.h, j.src_size, j.crc, j.src, j.palette_crc ^ 1u, found)) ++bad;
     }
-    std::printf("verify: %llu levels looked up in the file, %llu wrong; index %u records, file %.1f MiB\n", (unsigned long long)checked, (unsigned long long)bad, view.count(), double(bytes.size()) / 1048576.0);
+    std::printf("verify: %llu levels looked up in the file, %llu levels of left-out textures looked up and absent, %llu wrong; index %u records, file %.1f MiB\n", (unsigned long long)checked, (unsigned long long)absent_checked, (unsigned long long)bad, view.count(), double(bytes.size()) / 1048576.0);
     return bad == 0;
 }
 }  // namespace
@@ -342,12 +421,14 @@ int main(int argc, char** argv) {
     fs::path dir = argv[1], out, report, csv;
     Settings settings;
     unsigned threads = 6;
+    int max_error = 8;
     bool bench = false;
     size_t limit_packs = 0;
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--out" && i + 1 < argc) out = argv[++i];
         else if (a == "--quality" && i + 1 < argc) settings.quality = parse_quality(argv[++i]);
+        else if (a == "--max-error" && i + 1 < argc) max_error = std::max(0, std::atoi(argv[++i]));
         else if (a == "--threads" && i + 1 < argc) threads = unsigned(std::max(1, std::atoi(argv[++i])));
         else if (a == "--report" && i + 1 < argc) report = argv[++i];
         else if (a == "--csv" && i + 1 < argc) csv = argv[++i];
@@ -408,7 +489,8 @@ int main(int argc, char** argv) {
             run_jobs(all, settings, threads, !out.empty(), true);
             const double seconds = seconds_since(t1);
             std::printf("encoded %zu levels with %s in %.1f s on %u thread(s)\n", all.size(), quality_name(settings.quality), seconds, threads);
-            const std::string text = make_report(src.jobs, settings, seconds, threads);
+            apply_acceptance(src, max_error);
+            const std::string text = make_report(src.jobs, settings, seconds, threads) + make_coverage(src, max_error);
             std::fputs(text.c_str(), stdout);
             if (!report.empty()) { FILE* f = std::fopen(report.string().c_str(), "w"); if (f) { std::fputs(text.c_str(), f); std::fclose(f); } }
             if (!csv.empty()) {
