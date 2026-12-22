@@ -152,26 +152,38 @@ name, so its class is the PC's. The set in force is asked every time (`screen_se
 screen's name, the PC's help bar and the console-only objects follow it too, so the profile can change while the game runs: the icons at
 once, the loading screen at the next load, each menu the next time it opens.
 
-### Open: an occasional crash in the game's audio when FrontB is a little bigger (2026-12-20, narrowed down 2026-12-21)
+### Open: an occasional crash in the game's audio, which is not the hub's (2026-12-20 to 21)
 
-With a hub folder in front of the game's, the headless boot (above) ends by itself in roughly one run in eleven (13 of about 140 runs
-with the hub's FrontB; 0 of 68 with the PC's), within its first 40 seconds, on the game's main thread wherever it was looked at, and always
-in its audio code. Two forms: `FUN_00739130` (from the sound update `FUN_00483b40` -> `FUN_00482350`; it calls the stream's callback
-`FUN_0046c3e0`, which services the stream through `FUN_0046c130` when the stream's byte +0x65 is set) reading `[0x8b7bb0] + 0x38` with that
-global null, and `FUN_00465600` (a "STRM" stream's step) with `[its argument + 0xc]` holding 0xAAAAAAAA, the fill the game's allocator
-gives every new block (`FUN_0043fc80`, the pool's byte +0x38, set to 1 when a pool is made: the retail game fills too).
+The headless boot (above) sometimes ends by itself within its first 40 seconds, on the game's main thread wherever it was looked at, in
+the game's audio code. It was first seen with a hub folder in front of the game's and taken for the hub's doing; it is not. Counted so far:
 
-**It is not the console's screens: it is the size of the unpacked file.** The PC's own FrontB with a chunk of zeros added at its end, to
-the size of the Xbox hub's (5,969,360 -> 5,987,280 bytes, 17,920 more), does it too: 3 of 32 runs, the first form. The same PC data
-packed again by this project's compressor at its own size: 0 of 16. So neither the consoles' screens nor the packing: something in
-the game or in the port depends on where things land in the game's heap, and on timing. It needs none of the module's hooks nor the hub's
-bundle, and only FrontB (0 of 20 with the hub's GLOBALB alone, which is 190 KB bigger). The screen up at that point is `MC_Bootup.fng`.
-Not found: what reads a stream before it is set up. A crash at a loading screen that the user saw before the fixes had the second form.
+| what ran | ended by itself |
+| --- | --- |
+| the plain game, no hub (four at a time) | 0 of 68 |
+| the plain game, no hub (eight at a time) | 1 of 16 |
+| the PC's own FrontB with 17,920 zero bytes added | 3 of 32, then 1 of 40 |
+| the same FrontB packed again at its own size | 0 of 16 |
+| the first hub's FrontB (the consoles' screens in it) | 13 of about 140 |
+| this scheme, the PC's profile, the hub's bundles loaded | 4 of 46 |
+| this scheme, the PC's profile, no bundles | 1 of 16 |
+| this scheme, Xbox, PlayStation 2, and switching every 5 s | 0 of 42 |
 
-To try it: unpack the PC's `FRONTEND\FrontB.lzc` (tools/jdlz.py), append a chunk `00 00 00 00` + size 17,912 + that many zeros, pack it
-again, put it as `FRONTEND\FrontB.lzc` in an otherwise empty folder and give that folder to the headless boot as the hub folder, with no
-hub installed. What this means for the hub: while it replaced the game's files it moved the game's heap; with the consoles' screens in
-the module's own memory and the game's files as they are (above), it does not.
+So it comes with the plain game too, more often the busier the machine, and what is loaded only moves how often. Three forms:
+
+- `FUN_00739130` (from the sound update `FUN_00483b40` -> `FUN_00482350`; it calls the stream's callback `FUN_0046c3e0`, which services
+  the stream through `FUN_0046c130` when the stream's byte +0x65 is set) reads `[0x8b7bb0] + 0x38` with that global null: the usual one;
+- `FUN_00465600` (a "STRM" stream's step) with `[its argument + 0xc]` holding 0xAAAAAAAA, the fill the game's allocator gives every new
+  block (`FUN_0043fc80`, the pool's byte +0x38, set to 1 when a pool is made: the retail game fills too);
+- once, the allocator's own fill (0x43fe97) writing at a page that is not there (0x209aa000).
+
+They read as a stream of the game's audio used before it is set up, or after it is gone. Ruled out: the consoles' screens, this project's
+packing (the game's reader ends cleanly on every file and the unpacking in place never overtakes what it has not read), the module's hooks
+and bundles, the game's pools running out (its allocator stops on INT3 then), and the port's heap giving freed large blocks back (a
+build that never does crashed as often: 2 of 40 against 1 of 40). Not found: who reads the stream, and why the timing matters. A crash at
+a loading screen that the user saw before the fixes had the second form.
+
+To try it without anything of the consoles: `nfsu2_consolehub_test\repro_frontb_padded` (the PC's FrontB with a chunk of zeros added),
+or simply the plain game several at a time.
 
 ### The Controls screen (`UI_OptionsController.fng`)
 
