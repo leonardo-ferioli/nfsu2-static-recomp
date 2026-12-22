@@ -2,6 +2,7 @@
 #include "mods_internal.hpp"
 
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <vector>
 #include <cstring>
@@ -91,19 +92,19 @@ void token_draw(Cpu& c) {
 //  * A bundle of chunks goes to the game's chunk loader (FUN_00577ab0, data and size) as a loaded bundle does. (FUN_00577b10, right after
 //    it and alike at a glance, is the UNLOADER: it walks the chunks backwards through the handlers' +0xc.)
 //  * A bundle of screens stays with the module: its packages (0x00030203 chunks, each under the name the game knows it by) are indexed
-//    by the hash of that name, per set, and handed out by find_package below.
+//    by the hash of that name, per set, and given to the game's own record of that name when the game fetches the package to load it
+//    (fetch_package below).
 constexpr uint32_t kPlainScreen = 0x00030203;
 constexpr uint32_t kPackageMagic = 0xe76e4546;      // "FEn\xe7"
 constexpr uint32_t kPackageHeader = 0x64486b50;     // "PkHd", at +8; the package's name at +0x28
-constexpr uint32_t kRecordSize = 0x54;              // the front end's record of a loaded package (FUN_0051bca0 allocates as much)
-constexpr uint32_t kRecordOnShow = 0x18;            // the record's screen while it is on show, else 0
+constexpr uint32_t kRecordPackage = 0x0c;           // the front end's record of a loaded package: its package (a plain chunk's is in the chunk)
+constexpr uint32_t kRecordChunk = 0x10;             // its chunk
+constexpr uint32_t kRecordOnShow = 0x18;            // its screen while it is on show, else 0
 
 struct Variant {
     int set = 0;
     bool race = false;                              // a screen of a race: race_set picks
     uint32_t chunk = 0;                             // the package's chunk, in guest memory
-    uint32_t record = 0;                            // the front end's record of it, made the first time it is asked for
-    bool seen_on_show = false;                      // said in the log once
 };
 std::unordered_multimap<uint32_t, Variant> g_variants;   // by the hash of the package's name
 std::map<std::pair<uint64_t, uint32_t>, uint32_t> g_stored;   // packages already in guest memory, by content hash and size: the two
@@ -138,7 +139,7 @@ int keep_screens(const std::vector<char>& bytes, int set, bool race) {
             for (uint32_t i = 0; i < size; ++i) content = (content ^ uint8_t(package[i])) * 1099511628211ull;
             auto [stored, fresh] = g_stored.try_emplace({content, size}, 0u);
             if (fresh) stored->second = copy_to_guest(&bytes[at], size + 8, 16);
-            g_variants.emplace(name_hash(package + 0x28), Variant{set, race, stored->second, 0});
+            g_variants.emplace(name_hash(package + 0x28), Variant{set, race, stored->second});
             ++kept;
         }
         at += 8 + size_t(size);
@@ -168,58 +169,77 @@ void load_globala(Cpu& c) {
     std::fflush(stderr);
 }
 
-// FUN_0051bb70 (thiscall on the front end's list of loaded packages, the name; ret 4): the record of the package of that name, which is
-// how every use of a screen by name starts (59 call sites: push, is it up, find an object of it, pop ...). The module answers with the
-// game's own record unless a console's set is in force and has a package of that name, and then with that package's record. Three rules
-// keep the game's own logic as it is:
-//  * only when the game has a package of that name loaded (so "is FrontB in" still means what it meant);
-//  * a record that is on show (its +0x18) is the answer whatever the set in force, so a screen open across a change of set stays the
-//    one it is until it closes, and nothing the player has half done in it is lost;
-//  * the console's package carries the same name, so the screen's class (FUN_0051b9d0 -> FUN_0050b790, by the hash of the package's
+// FUN_0051bc40 (thiscall on the front end's list of loaded packages, the name; ret 4): the game fetches a package to load it. It finds
+// the record of that name (FUN_0051bb70) and answers with the record's package: a plain chunk's is in the chunk, a packed one's is
+// unpacked into the game's heap now and freed when its screen closes (FUN_0051ba60). Nothing else in the game calls it (the front end's
+// library does, through a table, each time a screen is pushed), so this is where a console's screen comes in: before the game's code
+// runs, the record of that name takes the chunk of the set in force, or its own back.
+//  * The record is the game's own and stays in the game's list. (The first version handed out a record of the module's from every
+//    lookup by name: the screens opened and then stood still, the boot's first among them, with any set but the PC's. Seen at last by
+//    playing a keyboard into a run with no window: NFSU2_BOOT64_INPUT.)
+//  * Only when the game has a package of that name loaded, so "is FrontB in" still means what it meant.
+//  * Never while the record is on show (its +0x18): a screen open across a change of set stays the one it is until it closes.
+//  * The console's package carries the same name, so the screen's class (FUN_0051b9d0 -> FUN_0050b790, by the hash of the package's
 //    own name) and everything else by name is the PC's.
-// The console's record is made by the game's own constructor (FUN_0051b8e0, thiscall, the chunk) in the module's memory, and is in no
-// list of the game's: the game unloads packages by their chunk (FUN_005425a0), and these it never loaded.
+// The game unloads a file's packages by their chunks (FUN_005425a0 -> FUN_00542530 -> FUN_0051bb30, the record that holds the chunk),
+// so a record that holds a console's chunk takes its own back when the game asks for the record of that one (record_of_chunk).
+std::unordered_map<uint32_t, uint32_t> g_own_chunk;   // the records now holding a console's chunk: record -> the game's own
 int g_packages_logged = 0;
-void find_package(Cpu& c) {
-    const uint32_t name = argument(c, 0);
-    uint32_t record = call_original("console_hub_find_package", reg(c, ECX), reg(c, EDX), {name});
-    if (record && name && !g_variants.empty() && !u32_at(record + kRecordOnShow)) {
+
+// +0x10 the chunk and +0xc its package, as the record's constructor (FUN_0051b8e0) leaves them.
+void put_chunk(uint32_t record, uint32_t chunk) {
+    u32_at(record + kRecordChunk) = chunk;
+    u32_at(record + kRecordPackage) = u32_at(chunk) == kPlainScreen ? chunk + 8 : 0;
+}
+
+void fetch_package(Cpu& c) {
+    const uint32_t name = argument(c, 0), list = reg(c, ECX);
+    // NFSU2_CONSOLE_HUB_TRACE=1: every package the game fetches, in the log; the way a run takes through the screens can be read from it
+    // (tools/test_console_hub_boot.py plays a keyboard into a run with no window and checks that way).
+    static const bool trace = std::getenv("NFSU2_CONSOLE_HUB_TRACE") != nullptr;
+    if (trace && name) {
+        std::fprintf(stderr, "console hub: the game opens %s\n", nfsu2::guest::ptr<char>(name));
+        std::fflush(stderr);
+    }
+    const uint32_t record = name && !g_variants.empty() ? call_function("fn_console_hub_find_package", list, 0, {name}) : 0;
+    if (record && !u32_at(record + kRecordOnShow)) {
         const char* text = nfsu2::guest::ptr<char>(name);
         if (const char* slash = std::strrchr(text, '\\')) text = slash + 1;
         const auto range = g_variants.equal_range(name_hash(text));
-        const int menus = set_now(), race = g_answers.race_set ? g_answers.race_set() : menus;
-        Variant* wanted = nullptr;
-        for (auto it = range.first; it != range.second; ++it) {
-            Variant& variant = it->second;
-            if (variant.record && u32_at(variant.record + kRecordOnShow)) {   // on show: it stays
-                wanted = &variant;
-                // Once, for the log: the screen the game made of it and its class object (the record's +0x14, stored when the class's
-                // constructor returns; the constructor itself looks the package up, so the first lookups see it still 0).
-                if (!variant.seen_on_show && u32_at(variant.record + 0x14) && g_packages_logged < 120) {
-                    variant.seen_on_show = true;
-                    ++g_packages_logged;
-                    std::fprintf(stderr, "console hub: %s of set %d is on show (screen %#010x, class object %#010x)\n", text, variant.set,
-                                 unsigned(u32_at(variant.record + kRecordOnShow)), unsigned(u32_at(variant.record + 0x14)));
-                    std::fflush(stderr);
-                }
-                break;
+        if (range.first != range.second) {
+            const int menus = set_now(), race = g_answers.race_set ? g_answers.race_set() : menus;
+            const Variant* wanted = nullptr;
+            for (auto it = range.first; it != range.second; ++it) {
+                if (it->second.set && it->second.set == (it->second.race ? race : menus)) wanted = &it->second;
             }
-            if (variant.set && variant.set == (variant.race ? race : menus)) wanted = &variant;
-        }
-        if (wanted) {
-            if (!wanted->record) {
-                wanted->record = nfsu2::guest::to_guest(guest_storage(kRecordSize));
-                call_function("fn_console_hub_package_record", wanted->record, 0, {wanted->chunk});
-                if (g_packages_logged < 60) {
+            const auto held = g_own_chunk.find(record);
+            const uint32_t own = held == g_own_chunk.end() ? u32_at(record + kRecordChunk) : held->second;
+            const uint32_t chunk = wanted ? wanted->chunk : own;
+            if (u32_at(record + kRecordChunk) != chunk) {
+                put_chunk(record, chunk);
+                if (wanted) g_own_chunk[record] = own;
+                else g_own_chunk.erase(record);
+                if (g_packages_logged < 200) {
                     ++g_packages_logged;
-                    std::fprintf(stderr, "console hub: %s is set %d's (its record %#010x, the game's %#010x)\n", text, wanted->set, unsigned(wanted->record), unsigned(record));
+                    std::fprintf(stderr, "console hub: %s opens as set %d's (record %#010x, chunk %#010x)\n", text, wanted ? wanted->set : 0, unsigned(record), unsigned(chunk));
                     std::fflush(stderr);
                 }
             }
-            record = wanted->record;
         }
     }
-    set_reg(c, EAX, record);
+    set_reg(c, EAX, call_original("console_hub_fetch_package", list, reg(c, EDX), {name}));
+}
+
+// FUN_0051bb30 (thiscall on the same list, a chunk; ret 4): the record that holds the chunk, asked only when the game unloads the
+// chunk's file (it closes the record's screen, unlinks the record and deletes it).
+void record_of_chunk(Cpu& c) {
+    const uint32_t chunk = argument(c, 0);
+    for (auto it = g_own_chunk.begin(); it != g_own_chunk.end();) {
+        if (it->second != chunk) { ++it; continue; }
+        put_chunk(it->first, chunk);   // a screen of the console's still open closes as any other: its package is the module's, never freed
+        it = g_own_chunk.erase(it);
+    }
+    set_reg(c, EAX, call_original("console_hub_record_of_chunk", reg(c, ECX), reg(c, EDX), {chunk}));
 }
 
 // Each frame: when the console's loading screen has just come up, fill it as the console code does. The PC build pushes, checks and pops
@@ -229,8 +249,11 @@ void hide(uint32_t object) { if (object) call_function("fn_console_hub_hide", 0,
 void show(uint32_t object) { if (object) call_function("fn_console_hub_show", 0, 0, {object}); }
 
 // The PC's help bar (UI_PC_Help_Bar.fng) under a console profile: it opens as on the PC, because the PC's screens keep using its screen
-// object (refusing the push left them showing a screen that was never made, and the game crashed in FUN_00542990). Each frame it is up,
-// every object of its package is hidden, and the show hook below keeps them hidden, so only the console screens' own bar is drawn.
+// object (refusing the push left them showing a screen that was never made, and the game crashed in FUN_00542990), and its objects stay
+// shown or hidden as the PC's classes leave them, because the classes ask the bar what a button press means (hidden by the module, as
+// they were at first, the keyboard's Enter did nothing in the quick race's options: seen with NFSU2_BOOT64_INPUT). Each frame it is up
+// with a console's set in force, every object of its package is moved far below the screen instead, so only the console screens' own
+// bar is drawn and the mouse finds nothing to click; with the PC's set they move back.
 constexpr const char* kPcHelpBar = "UI_PC_Help_Bar.fng";
 // Every object of UI_PC_Help_Bar.fng (FOb chunks, field Oh) of the PC's FrontB.
 constexpr uint32_t kPcHelpBarObjects[] = {
@@ -240,34 +263,25 @@ constexpr uint32_t kPcHelpBarObjects[] = {
     0xeb406fec, 0xeb3a688a, 0x2253bc50, 0xa67c3fe2, 0x6d2a1ae9, 0xd253b8f3, 0x0894449b, 0x22534096, 0xd6b3da2d,
 };
 uint32_t g_help_bar_name = 0;                       // kPcHelpBar as a guest string
-uint32_t g_help_bar_objects[std::size(kPcHelpBarObjects)] = {};   // its objects while it is up, else zeros
+constexpr uint32_t kObjectFlags = 0x1c;             // a front end object: its flags (0x400000: changed, lay it out again)
+constexpr uint32_t kObjectData = 0x2c;              // its colour, pivot, position (+0x1c: x, y, z), rotation and size (FUN_0050cb00 sets the size, +0x38)
+constexpr uint32_t kDataY = 0x20;
+constexpr float kOutOfSight = 20000.0f;
 
-bool help_bar_object(uint32_t object) {
-    if (!object) return false;
-    for (uint32_t held : g_help_bar_objects) {
-        if (held == object) return true;
-    }
-    return false;
-}
-
-bool g_help_bar_hidden = false;                     // the module has hidden the bar's objects
 void help_bar_frame() {
-    if (!set_now()) {   // the PC's front end: the bar is the game's again; what was hidden shows
-        if (g_help_bar_hidden) {
-            g_help_bar_hidden = false;
-            for (uint32_t& object : g_help_bar_objects) {
-                if (object) call_original("console_hub_show_object", 0, 0, {object});
-                object = 0;
-            }
-        }
-        return;
+    if (!(call_function("fn_console_hub_screen_up", 0, 0, {g_help_bar_name}) & 0xff)) return;
+    const bool away = set_now() != 0;
+    for (uint32_t id : kPcHelpBarObjects) {
+        const uint32_t object = call_function("fn_console_hub_find_object", 0, 0, {g_help_bar_name, id});
+        const uint32_t data = object ? u32_at(object + kObjectData) : 0;
+        if (!data) continue;
+        float y;
+        std::memcpy(&y, nfsu2::guest::ptr<char>(data + kDataY), 4);
+        if ((y > kOutOfSight / 2) == away) continue;   // where it should be (a script that moved it back is undone the next frame)
+        y += away ? kOutOfSight : -kOutOfSight;
+        std::memcpy(nfsu2::guest::ptr<char>(data + kDataY), &y, 4);
+        u32_at(object + kObjectFlags) |= 0x400000u;
     }
-    const bool up = (call_function("fn_console_hub_screen_up", 0, 0, {g_help_bar_name}) & 0xff) != 0;
-    for (size_t i = 0; i < std::size(kPcHelpBarObjects); ++i) {
-        g_help_bar_objects[i] = up ? call_function("fn_console_hub_find_object", 0, 0, {g_help_bar_name, kPcHelpBarObjects[i]}) : 0;
-        hide(g_help_bar_objects[i]);
-    }
-    g_help_bar_hidden = up;
 }
 
 // FUN_0051c860, run by a package's load over each of its objects: on the PC it hides the objects flagged 0x40, those only the consoles
@@ -276,13 +290,6 @@ void help_bar_frame() {
 void console_only_objects(Cpu& c) {
     if (set_now()) set_reg(c, EAX, (reg(c, EAX) & ~0xffu) | 1u);
     else set_reg(c, EAX, call_original("console_hub_console_only_objects", reg(c, ECX), reg(c, EDX), {argument(c, 0)}));
-}
-
-// The front end's "show an object" (cdecl, the object): refused for the PC help bar's objects, the rest go on.
-void show_object(Cpu& c) {
-    const uint32_t object = argument(c, 0);
-    if (g_answers.hide_pc_help_bar && set_now() && help_bar_object(object)) return;
-    set_reg(c, EAX, call_original("console_hub_show_object", reg(c, ECX), reg(c, EDX), {object}));
 }
 
 // The loading screen's name follows the set in force: the console's with a console's set, the game's own with the PC's. Changed only
@@ -379,20 +386,22 @@ std::string install_console_hub_details(const ConsoleHubAnswers& answers) {
     }
     if (answers.hide_pc_help_bar) {
         g_help_bar_name = guest_text(kPcHelpBar);
-        install_hook("console_hub_show_object", show_object);
         install_hook("console_hub_console_only_objects", console_only_objects);
         ensure_frame_events();
         events().process.push_back(help_bar_frame);
-        done += std::string(done.empty() ? "" : "; ") + "the PC's help bar opens hidden; the console-only objects (the screens' own bars) are kept";
+        done += std::string(done.empty() ? "" : "; ") + "the PC's help bar is kept out of sight; the console-only objects (the screens' own bars) are kept";
     }
     if (answers.bundle_count > 0) {
         g_first_set = answers.bundles[0].set;
         int screens = 0;
         for (int i = 0; i < answers.bundle_count; ++i) screens += answers.bundles[i].screens;
         install_hook("console_hub_load_globala", load_globala);
-        if (screens) install_hook("console_hub_find_package", find_package);
+        if (screens) {
+            install_hook("console_hub_fetch_package", fetch_package);
+            install_hook("console_hub_record_of_chunk", record_of_chunk);
+        }
         done += std::string(done.empty() ? "" : "; ") + std::to_string(answers.bundle_count) + " bundles of the hub load after GLOBALA into the module's memory"
-            + (screens ? ", the consoles' screens among them (handed to the front end by name; the game's files stay as they are)" : "");
+            + (screens ? ", the consoles' screens among them (given to the game's record of the same name when a screen opens; the game's files stay as they are)" : "");
     }
     if (answers.menu_texts && answers.menu_text_count > 0) {
         for (int i = 0; i < answers.menu_text_count; ++i) g_menu_text_default.push_back(get_var(answers.menu_texts[i].variable));

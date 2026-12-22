@@ -22,9 +22,11 @@ using ActivePlatform=nfsu2raw::Platform;
 #ifdef NFSU2_RUNNER_CONSOLE_HUB
 #include "mods_console_hub.hpp"
 #include "console_hub_answers.hpp"
+#include "console_hub_live.hpp"
 #endif
 #endif
 #include "win32_facade.hpp"
+#include "platform/null/null_services.hpp"
 #include "platform/audio/dsound_install.hpp"
 #include "platform/audio/host_sink.hpp"
 #ifdef NFSU2_RUNNER_AUDIO_NUE
@@ -69,7 +71,17 @@ int main(int argc,char** argv){
             // every so many seconds while the game runs, as a pad plugged in and out would make it.
             const char* hub_console=std::getenv("NFSU2_BOOT64_CONSOLE_HUB");const char* hub_dir=std::getenv("NFSU2_BOOT64_CONSOLE_HUB_DIR");
 #endif
-            Win32Facade facade(p,options);
+            // NFSU2_BOOT64_INPUT=<script>: a keyboard and pads played from a script, so a run with no window can go through the menus and
+            // into a race. Steps "seconds:what" separated by ';', in order of time: key=<name or 0x usage> (enter, esc, up, down, left,
+            // right, space, f9; pressed and let go), pad=xbox|ps (a pad is plugged in; the first is pad 1), button=<pad>,<button> (pressed
+            // and let go), unplug=<pad>. With the console hub and NFSU2_BOOT64_CONSOLE_HUB=auto the front end follows them.
+            const char* input_script=std::getenv("NFSU2_BOOT64_INPUT");
+            // NFSU2_BOOT64_APPDATA=<folder>: the folder the game takes for its local application data (its saved profiles), as the launcher
+            // gives it one; without it the game finds no place for its saves and its first screen never goes on.
+            if(const char* app_data=std::getenv("NFSU2_BOOT64_APPDATA"))options.app_data_path=app_data;
+            std::unique_ptr<nfsu2::platform::null::NullInput> scripted;
+            if(input_script || (std::getenv("NFSU2_BOOT64_CONSOLE_HUB") && std::string(std::getenv("NFSU2_BOOT64_CONSOLE_HUB"))=="auto"))scripted=std::make_unique<nfsu2::platform::null::NullInput>();
+            Win32Facade facade(p,options,scripted.get());
             // DirectSound: the NUE layer over the output the host picks (NFSU2_BOOT64_AUDIO=null|wasapi|nue|auto). Default null: headless, no sound card is opened and
             // the clock keeps real time (a frozen clock keeps the game's audio start-up waiting for ever). The guest's handles mean what the Win32 layer says.
             const nfsu2::platform::audio::GuestHandles handles{[&](uint32_t h){facade.set_event(h);},[&](uint32_t h){return facade.is_window(h);}};
@@ -98,8 +110,11 @@ int main(int argc,char** argv){
                 const std::string wanted=hub_console;
                 const ch::ConsolePlatform console=wanted=="ps2"?ch::ConsolePlatform::ps2:wanted=="xbox"?ch::ConsolePlatform::xbox:ch::ConsolePlatform::pc;
                 const auto glyphs_of_console=[](ch::ConsolePlatform c){return c==ch::ConsolePlatform::ps2?ch::GlyphSet::playstation:c==ch::ConsolePlatform::xbox?ch::GlyphSet::xbox:ch::GlyphSet::pc;};
-                ch::set_detail_state(console,0);ch::set_glyph_state(glyphs_of_console(console));
                 ch::ConsoleHubSettings settings;settings.enabled=true;settings.profile=console;settings.folder=hub_dir;
+                settings.profile_setting=wanted=="auto"?ch::ProfileSetting::automatic:wanted=="ps2"?ch::ProfileSetting::ps2:wanted=="xbox"?ch::ProfileSetting::xbox:ch::ProfileSetting::pc;
+                static std::unique_ptr<ch::LivePads> pads;   // auto: the front end follows the scripted devices, as the launcher's follows the real ones
+                if(wanted=="auto")pads=std::make_unique<ch::LivePads>(settings,*scripted,[](const std::string& line){std::cout<<line<<std::endl;});
+                else{ch::set_detail_state(console,0);ch::set_glyph_state(glyphs_of_console(console));}
                 std::vector<std::string> missing;
                 const std::vector<ch::OwnFile> own=ch::own_files(settings,{},{},&missing);
                 for(const std::string& line:missing)std::cout<<"console hub: "<<line<<std::endl;
@@ -119,6 +134,48 @@ int main(int argc,char** argv){
                 }
             }
 #endif
+            if(input_script){   // the script's steps, each at its time from now
+                struct Step{double at;std::string what,value;};
+                std::vector<Step> steps;
+                std::string text=input_script;
+                for(size_t from=0;from<=text.size();){
+                    const size_t end=(std::min)(text.find(';',from),text.size());
+                    const std::string step=text.substr(from,end-from);from=end+1;
+                    const size_t colon=step.find(':'),equals=step.find('=');
+                    if(colon==std::string::npos || equals==std::string::npos || equals<colon)continue;
+                    steps.push_back({std::atof(step.substr(0,colon).c_str()),step.substr(colon+1,equals-colon-1),step.substr(equals+1)});
+                }
+                std::thread([steps,input=scripted.get()]{
+                    using clock=std::chrono::steady_clock;
+                    const auto start=clock::now();
+                    const auto now_ns=[start]{return int64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(clock::now()-start).count());};
+                    std::vector<nfsu2::platform::GamepadId> plugged;
+                    for(const Step& step:steps){
+                        std::this_thread::sleep_until(start+std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(step.at)));
+                        if(step.what=="key"){
+                            static const std::pair<const char*,uint32_t> names[]={{"enter",0x28},{"esc",0x29},{"space",0x2C},{"right",0x4F},{"left",0x50},{"down",0x51},{"up",0x52},{"f9",0x42}};
+                            uint32_t code=uint32_t(std::strtoul(step.value.c_str(),nullptr,0));
+                            for(const auto& [name,usage]:names)if(step.value==name)code=usage;
+                            if(!code)continue;
+                            input->key(code,true,now_ns());std::this_thread::sleep_for(std::chrono::milliseconds(120));input->key(code,false,now_ns());
+                        }else if(step.what=="pad"){
+                            nfsu2::platform::GamepadInfo info;
+                            const bool ps=step.value=="ps";
+                            info.name=ps?"Wireless Controller":"Xbox One Controller";info.vendor_id=ps?0x054C:0x045E;info.product_id=ps?0x09CC:0x02EA;info.xbox_style=!ps;
+                            info.axes=6;info.buttons=16;info.hats=1;
+                            plugged.push_back(input->add_pad(info));
+                        }else if(step.what=="button" || step.what=="unplug"){
+                            const size_t which=size_t(std::atoi(step.value.c_str()));
+                            if(which<1 || which>plugged.size())continue;
+                            if(step.what=="unplug"){input->remove_pad(plugged[which-1],now_ns());continue;}
+                            const size_t comma=step.value.find(',');
+                            const uint32_t button=comma==std::string::npos?0u:uint32_t(std::atoi(step.value.c_str()+comma+1));
+                            input->pad_button(plugged[which-1],button,true,now_ns());std::this_thread::sleep_for(std::chrono::milliseconds(120));input->pad_button(plugged[which-1],button,false,now_ns());
+                        }
+                        std::cout<<"input script: "<<step.what<<"="<<step.value<<std::endl;
+                    }
+                }).detach();
+            }
             // NFSU2_BOOT64_FRAME_WAIT=1: the end-of-frame wait sleeps (mods_pacing.hpp) instead of the game's loop on QueryPerformanceCounter, to compare
             // the CPU a run costs with and without it.
             if(std::getenv("NFSU2_BOOT64_FRAME_WAIT")){

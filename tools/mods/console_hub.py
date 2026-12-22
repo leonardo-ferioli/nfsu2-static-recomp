@@ -44,10 +44,10 @@ front end's own helpers, named here (fn_console_hub_*): is a package up, find an
 set a text's language key, set an object's texture. All are the PC twins of the Xbox helpers the console code uses, found by their bytes.
 
 The PC's own help bar. The screens are the same on the three builds and carry the consoles' button bar ("$JOY_EVENT_FENG_HELP$ Help"),
-but the PC's classes also open UI_PC_Help_Bar.fng (its mouse buttons, "Continue", "Quit Game"), which is drawn over that bar. They open
-it through the front end's push (FUN_00555d00, thiscall, five arguments, the package's name second), about forty times, each after asking
-whether it is up. A hook on the whole function lets the module refuse that one package with a console profile: nothing opens it, every
-"is it up" says no, and everything else that touches it finds no package.
+but the PC's classes also open UI_PC_Help_Bar.fng (its mouse buttons, "Continue", "Quit Game"), which is drawn over that bar, and ask it
+what a button press means. With a console's set in force the module keeps the bar's objects far below the screen, each frame, through
+the front end's own "find an object" (mods_console_hub.cpp, help_bar_frame); it neither refuses the package nor hides its objects (both
+were tried: the first crashed the game, the second left the keyboard's Enter dead in the quick race's options).
 """
 import json
 import sys
@@ -120,13 +120,17 @@ MENU_TEXTS = [
 ]
 # FUN_0051bb70: the front end's record of a loaded package, by name (thiscall on its list at 0x8637b0, the name; ret 4): the name's last
 # path part is hashed (FUN_00505450) and the list walked for a 0x00030203 chunk whose PkHd name hashes alike, or a 0x00030210 one with
-# that hash; the one found moves to the list's front. Every use of a screen by name starts here (59 call sites), so this is where the
-# module hands out a console's package in place of the PC's of the same name (mods_console_hub.cpp, find_package).
+# that hash; the one found moves to the list's front. Every use of a screen by name starts here (59 call sites). The module only calls
+# it.
 FIND_PACKAGE = "53 56 8B 74 24 0C 57 56 8B F9 E8 ?? ?? ?? ?? 03 C6 83 C4 04 3B C6 74 0D 80 38 5C 74"
-# FUN_0051b8e0: the constructor of such a record (thiscall, the package's chunk; ret 4; 0x54 bytes, FUN_0051bca0 allocates as much and
-# links it): vtable 0x79b15c, +0x10 the chunk, +0xc its package, +0x20 the screen table's row for the package's name. The module makes
-# the consoles' records with it, in memory of its own.
-PACKAGE_RECORD = "33 C0 56 8B F1 8B 4C 24 08 C7 06 ?? ?? ?? ?? 66 C7 46 1E 01 00 89 4E 10 89 46 14"
+# FUN_0051bc40: the game fetches a package to load it (thiscall on the same list, the name; ret 4): the record of that name
+# (FUN_0051bb70), and its package: a 0x00030203 chunk's is in the chunk (the record's +0xc), a 0x00030210 one's is unpacked now into the
+# game's heap. Called by the front end's library alone, through a table, each time a screen is pushed. Hooked: this is where a console's
+# package comes in, in the game's own record of that name (mods_console_hub.cpp, fetch_package).
+FETCH_PACKAGE = "8B 44 24 04 56 50 E8 ?? ?? ?? ?? 8B F0 85 F6 74 40 8B 46 10 8B 08 81 F9 03 02 03 00 75 07 8B 46 0C 5E C2 04 00"
+# FUN_0051bb30: the record that holds a chunk (thiscall on the same list, the chunk; ret 4), asked by FUN_00542530 alone, when the game
+# unloads the chunk's file. Hooked: a record that holds a console's chunk takes its own back first (record_of_chunk).
+RECORD_OF_CHUNK = "8B 41 04 85 C0 8D 51 04 74 05 83 C0 FC EB 02 33 C0 56 8B 74 24 08 85 D2 74 05 8D 4A FC EB 02 33 C9 3B C1 74 15 39 70 10 74 12"
 
 
 def rdata_address(text):
@@ -215,7 +219,6 @@ def build():
     s.named_address("fn_console_hub_find_text", call_target(labels + 36))
     s.named_address("fn_console_hub_set_text_key", call_target(labels + 45))
     s.named_address("fn_console_hub_set_texture", call_target(STATE3_TARGETS[0] + 11))
-    s.function_hook("console_hub_show_object", P.get(SHOW, count=1), 0)
     s.function_hook("console_hub_console_only_objects", P.get(CONSOLE_ONLY_HIDER, count=1), 4)
     s.hook("console_hub_token_draw", P.get(TOKEN_SKIP, count=1) + 2, mode="before")
     globala = P.get(LOAD_GLOBALA, count=1)
@@ -227,8 +230,13 @@ def build():
         if int.from_bytes(P.text()[site + 1 - P.TEXT_BASE: site + 5 - P.TEXT_BASE], "little") != key:
             raise ValueError(f"{site:#x} does not push {key:#x}")
         s.immediate(site + 1, var, "a title the consoles name otherwise")
-    s.function_hook("console_hub_find_package", P.get(FIND_PACKAGE, count=1), 4)
-    s.named_address("fn_console_hub_package_record", P.get(PACKAGE_RECORD, count=1))
+    find_package = P.get(FIND_PACKAGE, count=1)
+    fetch_package = P.get(FETCH_PACKAGE, count=1)
+    if call_target(fetch_package + 6) != find_package:
+        raise ValueError(f"{fetch_package:#x} does not start by finding the package's record")
+    s.named_address("fn_console_hub_find_package", find_package)
+    s.function_hook("console_hub_fetch_package", fetch_package, 4)
+    s.function_hook("console_hub_record_of_chunk", P.get(RECORD_OF_CHUNK, count=1), 4)
     load_chunks = P.get(LOAD_CHUNKS, count=1)
     if call_target(load_chunks + 23) != P.get(LOAD_ONE_CHUNK, count=1):
         raise ValueError(f"{load_chunks:#x} does not hand each chunk to the chunk loader (the handler's +8)")

@@ -29,10 +29,6 @@
    "default": 8021044
   },
   {
-   "name": "hook_console_hub_show_object",
-   "default": 0
-  },
-  {
    "name": "hook_console_hub_console_only_objects",
    "default": 0
   },
@@ -61,7 +57,11 @@
    "default": 1539619870
   },
   {
-   "name": "hook_console_hub_find_package",
+   "name": "hook_console_hub_fetch_package",
+   "default": 0
+  },
+  {
+   "name": "hook_console_hub_record_of_chunk",
    "default": 0
   }
  ],
@@ -274,13 +274,6 @@
    "pop": 0
   },
   {
-   "name": "console_hub_show_object",
-   "begin": 5294672,
-   "end": null,
-   "mode": "function",
-   "pop": 0
-  },
-  {
    "name": "console_hub_console_only_objects",
    "begin": 5359712,
    "end": null,
@@ -302,8 +295,15 @@
    "pop": 0
   },
   {
-   "name": "console_hub_find_package",
-   "begin": 5356400,
+   "name": "console_hub_fetch_package",
+   "begin": 5356608,
+   "end": null,
+   "mode": "function",
+   "pop": 4
+  },
+  {
+   "name": "console_hub_record_of_chunk",
+   "begin": 5356336,
    "end": null,
    "mode": "function",
    "pop": 4
@@ -346,11 +346,6 @@
    "byte": 5294480
   },
   {
-   "name": "fn_console_hub_show_object",
-   "address": 5294672,
-   "byte": 5294672
-  },
-  {
    "name": "fn_console_hub_console_only_objects",
    "address": 5359712,
    "byte": 5359712
@@ -366,9 +361,14 @@
    "byte": 5356400
   },
   {
-   "name": "fn_console_hub_package_record",
-   "address": 5355744,
-   "byte": 5355744
+   "name": "fn_console_hub_fetch_package",
+   "address": 5356608,
+   "byte": 5356608
+  },
+  {
+   "name": "fn_console_hub_record_of_chunk",
+   "address": 5356336,
+   "byte": 5356336
   },
   {
    "name": "fn_console_hub_load_chunks",

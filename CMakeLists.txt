@@ -354,7 +354,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
         add_subdirectory(modules/console_hub)
         # The headless runner starts the console hub too (NFSU2_BOOT64_CONSOLE_HUB, runner.cpp): the boot with a hub folder and no window
         # (tools/test_console_hub_boot.py; a ctest when NFSU2_CONSOLE_HUB_TEST_DIR names the hubs folder, which is the user's own data).
-        target_link_libraries(speed_fast64 PRIVATE nfsu2_console_hub_logic)
+        target_link_libraries(speed_fast64 PRIVATE nfsu2_console_hub_logic nfsu2_console_hub_live)   # the pads' follower too: with a scripted input the front end follows it
         target_compile_definitions(speed_fast64 PRIVATE NFSU2_RUNNER_CONSOLE_HUB=1)
         set(NFSU2_CONSOLE_HUB_TEST_DIR "" CACHE PATH "The console hubs folder (holding xbox/ and playstation/) for the console_hub_boot test; empty: no test")
         if(NFSU2_CONSOLE_HUB_TEST_DIR AND Python3_EXECUTABLE)

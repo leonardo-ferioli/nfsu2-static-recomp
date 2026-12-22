@@ -86,8 +86,15 @@ shows `PC_Loading.fng`, its keyboard legend, and names it by one string everywhe
 resources). How the hub does it (tools/mods/console_hub.py, mods_console_hub.cpp):
 
 Checked without a window: `speed_fast64 --boot64` with `NFSU2_BOOT64_CONSOLE_HUB=xbox|ps2` and `NFSU2_BOOT64_CONSOLE_HUB_DIR=<hub folder>`
-(runner.cpp) boots the game with the hub as the launcher installs it, on the null renderer; `tools/test_console_hub_boot.py` runs it and
-requires the bundle loaded, the console's loading screen up with its drawing and its 14 labels found, and the game still running.
+(runner.cpp) boots the game with the hub as the launcher installs it, on the null renderer. `NFSU2_BOOT64_INPUT=<script>` plays a keyboard
+and pads into it (`6:key=enter;10:key=enter;20:pad=xbox;22:button=1,0`: seconds, then a key pressed and let go, a pad plugged in, a
+button of pad 1) and `NFSU2_BOOT64_APPDATA=<folder>` gives the game a place for its saves, without which its first screen never goes on;
+with `NFSU2_BOOT64_CONSOLE_HUB=auto` the front end follows the scripted devices as the launcher's follows the real ones.
+`tools/test_console_hub_boot.py` runs it, presses Enter every four seconds and requires the bundles loaded, the game to open its profile
+screen, the main menu, the quick race's car screen and the race's HUD in that order (`NFSU2_CONSOLE_HUB_TRACE=1` logs every package the
+game fetches), the main menu to open as the console's, the console's loading screen up with its drawing and its 14 labels found, and
+the game still running. Until 2026-12-22 the test only asked for the game to be still running, and a game standing still on its first
+screen passed it (below).
 
 - with a console profile, every PUSH of that name (17 instructions; the eighteenth match of its address is bytes inside another
   instruction) takes it from a mod variable that points at the console's screen. They are immediates, so the spec lists them as
@@ -136,8 +143,8 @@ into each hub's CONSOLEHUB folder; console_hub_folders.hpp `own_files`; mods_con
   per console, since both are loaded and two packs of one hash are one);
 - `Screens_<console>.bun` (the menus: GLOBALB and FrontB, 107 packages) and `Race_<console>.bun` (the race bundles: the HUD, the pause
   menu, the results; 38 packages) are the console's screens as plain 0x00030203 chunks, each under the name the game knows it by. The module
-  keeps them in its own memory (a package both consoles share, once) and makes the front end's record of one the first time it is asked
-  for, with the game's own constructor (`FUN_0051b8e0`, thiscall, the chunk; 0x54 bytes).
+  keeps them in its own memory (a package both consoles share, once) and puts one into the game's own record of that name when the game
+  fetches the package to load it.
 
 Why the name must be the game's: the front end's record of a loaded package is found by name in `FUN_0051bb70` (thiscall on the list at
 0x8637b0; it hashes the name's last path part with `FUN_00505450` and walks the list for a 0x00030203 chunk whose PkHd name hashes alike or
@@ -146,10 +153,22 @@ a 0x00030210 one carrying that hash), and a screen's class is made from the hash
 unloading finds it by its chunk (`FUN_005425a0` -> `FUN_00542530` -> `FUN_0051bb30`), so two packages of one name can live side by side,
 and every use of a screen by name (59 call sites: push, is it up, find an object of it, pop) starts at `FUN_0051bb70`.
 
-The hook on `FUN_0051bb70` answers with the game's own record unless a console's set is in force and has a package of that name. Three
-rules keep the game's logic as it is: only when the game has that package loaded; a record that is on show (+0x18, its screen) is the
-answer whatever the set, so a screen open across a change stays the one it is until it closes; and the console's package carries the same
-name, so its class is the PC's. A race's screens have a set of their own (`race_set`): the profile's, except while the touch HUD is in
+The hook is on `FUN_0051bc40` (thiscall on the same list, the name): the game fetches a package to load it. It finds the record of that
+name and answers with the record's package (a plain chunk's is in the chunk, the record's +0xc; a packed one's is unpacked into the game's
+heap now and freed when its screen closes, `FUN_0051ba60`). Only the front end's library calls it, through a table, each time a screen is
+pushed. Before the game's code runs, the module puts into that record (+0x10 the chunk, +0xc the package) the chunk of the set in force,
+or the game's own back. Three rules keep the game's logic as it is: only when the game has that package loaded; never while the record
+is on show (+0x18, its screen), so a screen open across a change stays the one it is until it closes; and the console's package carries
+the same name, so its class is the PC's. When the game unloads a file it asks for the record that holds each chunk (`FUN_0051bb30`, also
+hooked): a record holding a console's chunk takes its own back first, so the game finds it, closes it and deletes it as ever.
+
+The first version (in the builds 098ba0d and 1210159) answered every lookup by name (`FUN_0051bb70`) with a record of the module's own,
+in no list of the game's. Every screen opened with a console's set then stood still: the boot's first screen (MC_Bootup) never went on,
+and past it the title screen took no key. The same packages inside the game's own FrontB (the hybrid file of the first hub) ran through
+to a race, so it was the separate record and not the packages; which of the game's paths misses it was not looked for. It went unseen
+because the check without a window only asked whether the game was still running.
+
+A race's screens have a set of their own (`race_set`): the profile's, except while the touch HUD is in
 force, which is built on the PC's HUD; a race keeps the HUD it started with, since its screens are on show until it ends. The widescreen
 fix moves the HUD's pieces by where they are drawn (its table of 73 positions): every one of those that a PC screen holds, the console's
 same screen holds too, on both consoles. The set in force is asked every time (`screen_set`: 0 the PC's, else the console's), and the loading
@@ -300,8 +319,11 @@ its renderer honours it (`FUN_0051a5d0`), so the module draws the icon there as 
 (`FUN_00520070`). Also the PC adds its own bar (`UI_PC_HELP_BAR.fng`, six generic
 buttons for the mouse whose texts its code sets). Whether the PC also hides the console bars' labels is not read yet.
 
-With a console profile the module lets the PC's bar open and keeps its 39 objects hidden (hide each frame it is up; the show function,
-FUN_0050ca50, refuses them). Refusing the bar's push instead (`FUN_00555d00`, the package's name its second argument) crashed the game
+With a console profile the module lets the PC's bar open and keeps its 39 objects far below the screen (each frame it is up: 20000 added
+to the y of each object's position, object +0x2c -> +0x20, and the object flagged changed; taken off again with the PC's set). Their
+shown/hidden flags are left to the PC's classes, which ask the bar what a button press means: with the objects hidden by the module, as
+they were until 2026-12-22, Enter did nothing in the quick race's options screen (UI_QRModeOptions) and the way into a race ended there.
+Refusing the bar's push instead (`FUN_00555d00`, the package's name its second argument) crashed the game
 about ten seconds in, in `FUN_00542990` (a screen's show/hide walk of its widget list) on a widget list that was never made: the PC's
 screens keep calling into the bar's screen, so the bar has to exist.
 
