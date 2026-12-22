@@ -21,7 +21,7 @@ using ActivePlatform=nfsu2raw::Platform;
 #include "mods_pacing.hpp"
 #ifdef NFSU2_RUNNER_CONSOLE_HUB
 #include "mods_console_hub.hpp"
-#include "console_hub_details.hpp"
+#include "console_hub_answers.hpp"
 #endif
 #endif
 #include "win32_facade.hpp"
@@ -33,6 +33,7 @@ using ActivePlatform=nfsu2raw::Platform;
 #include "nue/power.h"
 #endif
 #endif
+#include <algorithm>
 #include <chrono>
 #include <thread>
 #include <mutex>
@@ -62,10 +63,11 @@ int main(int argc,char** argv){
             Cpu c;Platform64 p(c,argv[2],argv[3]);
             std::string error;auto options=parse_win32_layer(argc>5?argv[5]:"all",error);if(!error.empty())throw Fault("unknown Win32 group "+error);
 #ifdef NFSU2_RUNNER_CONSOLE_HUB
-            // NFSU2_BOOT64_CONSOLE_HUB=xbox|ps2 with NFSU2_BOOT64_CONSOLE_HUB_DIR=<a hub folder (console hubs/xbox)>: the console hub as the launcher installs it,
-            // with no window: the hub folder in front of the game's, the console's loading screen from the hub's own bundle (tools/test_console_hub_boot.py).
+            // NFSU2_BOOT64_CONSOLE_HUB=pc|xbox|ps2 with NFSU2_BOOT64_CONSOLE_HUB_DIR=<the hubs folder (console hubs)>: the console hub as the launcher installs
+            // it, with no window: the game's own files, the consoles' screens, icons and loading screens from the module's files of both
+            // consoles (tools/test_console_hub_boot.py). NFSU2_BOOT64_CONSOLE_HUB_SWITCH=<seconds>: the profile also goes round pc, xbox, ps2
+            // every so many seconds while the game runs, as a pad plugged in and out would make it.
             const char* hub_console=std::getenv("NFSU2_BOOT64_CONSOLE_HUB");const char* hub_dir=std::getenv("NFSU2_BOOT64_CONSOLE_HUB_DIR");
-            if(hub_console && hub_dir)options.data_overlays.push_back(hub_dir);
 #endif
             Win32Facade facade(p,options);
             // DirectSound: the NUE layer over the output the host picks (NFSU2_BOOT64_AUDIO=null|wasapi|nue|auto). Default null: headless, no sound card is opened and
@@ -93,23 +95,28 @@ int main(int argc,char** argv){
 #ifdef NFSU2_RUNNER_CONSOLE_HUB
             if(hub_console && hub_dir){   // after the other mods, as the launcher does
                 namespace ch=nfsu2::consolehub;
-                const bool ps2=std::string(hub_console)=="ps2";
-                const ch::ConsolePlatform console=ps2?ch::ConsolePlatform::ps2:ch::ConsolePlatform::xbox;
-                ch::set_detail_state(console,0);ch::set_glyph_state(ps2?ch::GlyphSet::playstation:ch::GlyphSet::xbox);
-                nfsu2raw::ConsoleHubAnswers answers{ch::engage_dpad_now,ch::help_glyph_now};
-                answers.hide_pc_help_bar=true;
-                answers.loading_screen=ch::loading_controller_screen(console);
-                static std::string hub_bundle;hub_bundle=(std::filesystem::path(hub_dir)/ch::kHubBundleFolder/ch::hub_bundle_file(console)).string();
-                if(std::filesystem::exists(hub_bundle))answers.extra_bundle=hub_bundle.c_str();
-                else std::cout<<"console hub: no bundle "<<hub_bundle<<std::endl;
-                answers.fill_loading_screen=[](int language,nfsu2raw::LoadingScreenFill& out){
-                    const ch::LoadingScreenContent content=ch::loading_screen_now(language,true);
-                    if(!content.pad_texture)return false;
-                    out.image_object=ch::kLoadingPadObject;out.image_texture=content.pad_texture;out.hide[0]=ch::kLoadingTipObject;
-                    for(int n=1;n<=ch::kLoadingCallouts;++n)out.texts[n-1]={ch::callout_object(n),content.callout_keys[n-1]};
-                    out.text_count=ch::kLoadingCallouts;return true;
-                };
-                std::cout<<install_console_hub_details(answers)<<std::endl;
+                const std::string wanted=hub_console;
+                const ch::ConsolePlatform console=wanted=="ps2"?ch::ConsolePlatform::ps2:wanted=="xbox"?ch::ConsolePlatform::xbox:ch::ConsolePlatform::pc;
+                const auto glyphs_of_console=[](ch::ConsolePlatform c){return c==ch::ConsolePlatform::ps2?ch::GlyphSet::playstation:c==ch::ConsolePlatform::xbox?ch::GlyphSet::xbox:ch::GlyphSet::pc;};
+                ch::set_detail_state(console,0);ch::set_glyph_state(glyphs_of_console(console));
+                ch::ConsoleHubSettings settings;settings.enabled=true;settings.profile=console;settings.folder=hub_dir;
+                std::vector<std::string> missing;
+                const std::vector<ch::OwnFile> own=ch::own_files(settings,{},{},&missing);
+                for(const std::string& line:missing)std::cout<<"console hub: "<<line<<std::endl;
+                std::cout<<install_console_hub_details(ch::console_hub_answers(own))<<std::endl;
+                if(const char* every=std::getenv("NFSU2_BOOT64_CONSOLE_HUB_SWITCH")){
+                    const int seconds=(std::max)(1,std::atoi(every));
+                    std::thread([seconds,console,glyphs_of_console]{
+                        const ch::ConsolePlatform round[]={ch::ConsolePlatform::pc,ch::ConsolePlatform::xbox,ch::ConsolePlatform::ps2};
+                        size_t at=0;while(round[at]!=console)++at;
+                        for(;;){
+                            std::this_thread::sleep_for(std::chrono::seconds(seconds));
+                            at=(at+1)%std::size(round);
+                            ch::set_detail_state(round[at],0);ch::set_glyph_state(glyphs_of_console(round[at]));
+                            std::cout<<"console hub: profile is now "<<ch::name(round[at])<<std::endl;
+                        }
+                    }).detach();
+                }
             }
 #endif
             // NFSU2_BOOT64_FRAME_WAIT=1: the end-of-frame wait sleeps (mods_pacing.hpp) instead of the game's loop on QueryPerformanceCounter, to compare

@@ -27,6 +27,7 @@
 #include "pad_family.hpp"
 #include "console_hub_live.hpp"      // ...following the pads as they are plugged in and out
 #include "console_hub_details.hpp"   // ...and its answers where the game's code picks a detail the consoles pick differently
+#include "console_hub_answers.hpp"   // ...put together for the game's hooks
 #include "mods_console_hub.hpp"
 #include "platform/nue/nue_platform.hpp"
 #include "platform/services.hpp"
@@ -612,10 +613,8 @@ int run(int argc, char** argv) {
             nue_power_set_timer_resolution(wanted);
         };
         options.d3d9_overlay = touch_hud->overlay();   // the touch controls over the game
-        // The console hub module: the PlayStation or Xbox front end mounted in front of the game's folder, or nothing.
-        const auto console_front_end = nfsu2::consolehub::choose_front_end(config.console_hub, program_dir, game);
-        logger.info("console hub: " + console_front_end.reason);
-        if (!console_front_end.folder.empty()) options.data_overlays.push_back(saves::utf8(console_front_end.folder));
+        // The console hub module mounts nothing in front of the game's folder: the game reads its own files, and what the consoles change
+        // is in the module's own files, loaded into memory of its own (below).
         if (saves_ready) options.app_data_path = saves::utf8(saves_at.app_data);   // SHGetFolderPathA(CSIDL_LOCAL_APPDATA): the guest's drive U:
         if (fs::exists(registry_file)) options.registry_text = read_file(registry_file);
         const std::string registry_before = options.registry_text;   // the saved resolution, if this run forces another (keep_saved_resolution)
@@ -650,33 +649,11 @@ int run(int argc, char** argv) {
             namespace ch = nfsu2::consolehub;
             console_pads = std::make_unique<ch::LivePads>(config.console_hub, *services.input, say);
             say(std::string("console hub: icons ") + ch::name(console_pads->glyphs()) + ", scheme " + std::string(console_pads->scheme().key));
-            nfsu2raw::ConsoleHubAnswers answers{ch::engage_dpad_now, ch::help_glyph_now};
-            if (config.console_hub.profile != ch::ConsolePlatform::pc) {
-                answers.hide_pc_help_bar = true;
-                answers.loading_screen = ch::loading_controller_screen(config.console_hub.profile);
-                // The hub's own bundle with that screen, loaded after GLOBALA, when the hub folder has it.
-                static std::string hub_bundle;   // install_console_hub_details keeps its own copy; this one outlives the call anyway
-                hub_bundle = console_front_end.folder.empty() ? std::string()
-                    : saves::utf8(console_front_end.folder / ch::kHubBundleFolder / ch::hub_bundle_file(config.console_hub.profile));
-                if (!hub_bundle.empty() && fs::exists(console_front_end.folder / ch::kHubBundleFolder / ch::hub_bundle_file(config.console_hub.profile))) {
-                    answers.extra_bundle = hub_bundle.c_str();
-                } else {
-                    say(std::string("console hub: no ") + ch::kHubBundleFolder + "\\" + ch::hub_bundle_file(config.console_hub.profile)
-                        + " in the hub folder: the controller loading screen will not show");
-                }
-                answers.fill_loading_screen = [](int language, nfsu2raw::LoadingScreenFill& out) {
-                    // Away from the free roam the consoles mark four callouts "Not Used"; which mode the PC is in is not read yet, so the
-                    // callouts keep their free-roam meaning.
-                    const ch::LoadingScreenContent content = ch::loading_screen_now(language, true);
-                    if (!content.pad_texture) return false;   // the PC's glyphs: the console screen has nothing of the PC's to show
-                    out.image_object = ch::kLoadingPadObject;
-                    out.image_texture = content.pad_texture;
-                    out.hide[0] = ch::kLoadingTipObject;
-                    for (int n = 1; n <= ch::kLoadingCallouts; ++n) out.texts[n - 1] = {ch::callout_object(n), content.callout_keys[n - 1]};
-                    out.text_count = ch::kLoadingCallouts;
-                    return true;
-                };
-            }
+            // The module's own files of both consoles (the profile can change while the game runs): their loading screens, icons and screens.
+            std::vector<std::string> missing;
+            const std::vector<ch::OwnFile> own = ch::own_files(config.console_hub, program_dir, game, &missing);
+            for (const std::string& line : missing) say("console hub: " + line);
+            const nfsu2raw::ConsoleHubAnswers answers = ch::console_hub_answers(own);
             say(install_console_hub_details(answers));
         }
 

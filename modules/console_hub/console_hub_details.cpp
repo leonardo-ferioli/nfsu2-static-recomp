@@ -86,6 +86,8 @@ void set_detail_state(ConsolePlatform platform, int control_type) {
     g_platform.store(platform, std::memory_order_release);
 }
 
+int screen_set_now() { return screen_set(g_platform.load(std::memory_order_acquire)); }
+
 uint32_t engage_dpad_now() {
     return engage_dpad_texture(g_platform.load(std::memory_order_acquire), g_control_type.load(std::memory_order_relaxed));
 }

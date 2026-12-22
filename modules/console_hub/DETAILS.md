@@ -119,6 +119,39 @@ requires the bundle loaded, the console's loading screen up with its drawing and
 - the drawings are DYNTEX textures, which the game streams only for what its own code asks; the hub builds them into a pack of its own,
   resident in GLOBALB (`Global\ConsolePads.tpk`: the twenty drawings of the disc, pads by language and guide lines, and wheels).
 
+### The consoles' screens, without touching the game's files (2026-12-21)
+
+The first hub replaced the game's bundles: a folder with the PC's FrontB, GLOBALB and race bundles rebuilt around the console's screens,
+mounted in front of the game's. That fixed the front end at the start, changed the size of what the game loads (see the open crash below)
+and, on the PlayStation 2, swapped 922 of the PC's textures for the same pictures stored the PlayStation's way (compared one by one,
+shrunk to 16x16: 744 of 879 differ by less than 2 in 255, none of the menus' by 10; 67 are just smaller). What a console really adds is
+small: its screens (107 packages differ from the PC's, 5.0 MB unpacked, and all but two are the same on both consoles), its button
+icons (70 textures, 0.16 MB) and its pad drawings.
+
+So the game now reads its own files whatever the profile, and the consoles' are the module's (tools/console_hub_bundle.py writes them
+into each hub's CONSOLEHUB folder; console_hub_folders.hpp `own_files`; mods_console_hub.cpp):
+
+- `Glyphs_<console>.bun` and `Loading_<console>.bun` are chunks for the game's chunk loader: the console's icons
+  (`Global\GlobalTextures<XBOX|PSX2>.tpk`) and its loading screen with the pad drawings (`Global\ConsolePads_<console>.tpk`: one path
+  per console, since both are loaded and two packs of one hash are one);
+- `Screens_<console>.bun` are the console's screens as plain 0x00030203 chunks, each under the name the game knows it by. The module
+  keeps them in its own memory (a package both consoles share, once) and makes the front end's record of one the first time it is asked
+  for, with the game's own constructor (`FUN_0051b8e0`, thiscall, the chunk; 0x54 bytes).
+
+Why the name must be the game's: the front end's record of a loaded package is found by name in `FUN_0051bb70` (thiscall on the list at
+0x8637b0; it hashes the name's last path part with `FUN_00505450` and walks the list for a 0x00030203 chunk whose PkHd name hashes alike or
+a 0x00030210 one carrying that hash), and a screen's class is made from the hash of the package's own name (`FUN_0051b9d0` ->
+`FUN_0050b790`, the screen table at 0x7f7dc8). Loading adds a record without looking for the name (`FUN_0051bd30` -> `FUN_0051bca0`) and
+unloading finds it by its chunk (`FUN_005425a0` -> `FUN_00542530` -> `FUN_0051bb30`), so two packages of one name can live side by side,
+and every use of a screen by name (59 call sites: push, is it up, find an object of it, pop) starts at `FUN_0051bb70`.
+
+The hook on `FUN_0051bb70` answers with the game's own record unless a console's set is in force and has a package of that name. Three
+rules keep the game's logic as it is: only when the game has that package loaded; a record that is on show (+0x18, its screen) is the
+answer whatever the set, so a screen open across a change stays the one it is until it closes; and the console's package carries the same
+name, so its class is the PC's. The set in force is asked every time (`screen_set`: 0 the PC's, else the console's), and the loading
+screen's name, the PC's help bar and the console-only objects follow it too, so the profile can change while the game runs: the icons at
+once, the loading screen at the next load, each menu the next time it opens.
+
 ### Open: an occasional crash in the game's audio when FrontB is a little bigger (2026-12-20, narrowed down 2026-12-21)
 
 With a hub folder in front of the game's, the headless boot (above) ends by itself in roughly one run in eleven (13 of about 140 runs
@@ -137,8 +170,8 @@ Not found: what reads a stream before it is set up. A crash at a loading screen 
 
 To try it: unpack the PC's `FRONTEND\FrontB.lzc` (tools/jdlz.py), append a chunk `00 00 00 00` + size 17,912 + that many zeros, pack it
 again, put it as `FRONTEND\FrontB.lzc` in an otherwise empty folder and give that folder to the headless boot as the hub folder, with no
-hub installed. What this means for the hub: while it replaces the game's files it moves the game's heap; with the consoles' screens in
-the module's own memory and the game's files as they are, it does not.
+hub installed. What this means for the hub: while it replaced the game's files it moved the game's heap; with the consoles' screens in
+the module's own memory and the game's files as they are (above), it does not.
 
 ### The Controls screen (`UI_OptionsController.fng`)
 

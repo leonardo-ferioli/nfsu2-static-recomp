@@ -30,4 +30,17 @@ struct FrontEndChoice {
 FrontEndChoice choose_front_end(const ConsoleHubSettings& settings, const std::filesystem::path& program_dir,
                                 const std::filesystem::path& game_dir);
 
+// The module's own files: what it loads into memory of its own, with the game's files left as they are (mods_console_hub.hpp). Each
+// console's are in the CONSOLEHUB folder of its hub folder: its loading screen with the pad drawings and its button icons, bundles for the
+// game's chunk loader, and its screens, which the module keeps (tools/console_frontend_port.py, tools/console_hub_bundle.py).
+struct OwnFile {
+    std::filesystem::path path;
+    ConsolePlatform console = ConsolePlatform::pc;
+    bool screens = false;           // a bundle of screens the module keeps; else chunks for the game's loader
+};
+// Those of both consoles that are there, whatever the profile (it can change while the game runs): empty with the module off. `missing`
+// gets one line per file that is not there, for the log.
+std::vector<OwnFile> own_files(const ConsoleHubSettings& settings, const std::filesystem::path& program_dir,
+                               const std::filesystem::path& game_dir, std::vector<std::string>* missing = nullptr);
+
 }  // namespace nfsu2::consolehub

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 using namespace nfsu2::consolehub;
 namespace fs = std::filesystem;
@@ -51,6 +52,24 @@ int main() {
     const FrontEndChoice missing = choose_front_end(settings, program, game);
     check(missing.folder.empty(), "si no esta, no monta nada");
     check(missing.reason.find("no existe") != std::string::npos, "y dice donde la busco");
+
+    // The module's own files: those of both consoles that are there, whatever the profile, each with its console and its kind.
+    settings.folder = "console hubs";
+    settings.profile = ConsolePlatform::pc;
+    const auto touch = [](const fs::path& file) { std::error_code e; fs::create_directories(file.parent_path(), e); std::fclose(std::fopen(file.string().c_str(), "wb")); };
+    const fs::path xbox = program / "console hubs" / "xbox" / "CONSOLEHUB", ps2 = game / "console hubs" / "playstation" / "CONSOLEHUB";
+    touch(xbox / "Loading_xbox.bun");
+    touch(xbox / "Screens_xbox.bun");
+    touch(ps2 / "Glyphs_ps2.bun");
+    std::vector<std::string> not_there;
+    const std::vector<OwnFile> own = own_files(settings, program, game, &not_there);
+    check(own.size() == 3, "los tres ficheros que hay, con el perfil pc");
+    check(own.size() == 3 && own[0].path == xbox / "Loading_xbox.bun" && own[0].console == ConsolePlatform::xbox && !own[0].screens, "el de carga de Xbox, para el cargador del juego");
+    check(own.size() == 3 && own[1].path == xbox / "Screens_xbox.bun" && own[1].screens, "las pantallas de Xbox, para el modulo");
+    check(own.size() == 3 && own[2].path == ps2 / "Glyphs_ps2.bun" && own[2].console == ConsolePlatform::ps2 && !own[2].screens, "los iconos de PlayStation");
+    check(not_there.size() == 3, "y dice los tres que faltan");
+    settings.enabled = false;
+    check(own_files(settings, program, game).empty(), "apagado, ninguno");
 
     fs::remove_all(root, ec);
     if (failures == 0) std::printf("console_hub_folders: todo pasa\n");

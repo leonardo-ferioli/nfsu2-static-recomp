@@ -169,7 +169,12 @@ def packs_of(data: bytes) -> dict[str, bytes]:
 PackBuilder = Callable[[bytes | None, bytes, str, int], bytes]
 
 
-PADS_PATH = "Global\\ConsolePads.tpk"           # the hub's own resident pack: the consoles' pad drawings, out of DYNTEX
+PADS_PATH = "Global\\ConsolePads.tpk"           # the hub's own pack: the consoles' pad drawings, out of DYNTEX
+
+
+def pads_path(platform: str) -> str:
+    """The pack's path, and so its hash, for a console: the module loads both consoles' bundles, and two packs of one hash are one."""
+    return f"Global\\ConsolePads_{platform}.tpk"
 DATA_HEADER_HASH = 0x0C   # where a pack's data header (0x33320001) repeats the pack's hash
 PAD_DRAWING_PREFIXES = ("LOADING_CONTROLLER", "01_WHEEL", "02_WHEEL", "03_WHEEL", "04_WHEEL", "05_WHEEL", "06_GTFORCE_WHEEL")
 
@@ -206,7 +211,8 @@ def pad_drawings_pack(console_dyntex: bytes, platform: str, shell: bytes, base_m
     if at < 0:
         raise PortError("el pack de muestra no tiene cabecera")
     header = at + 8
-    path = PADS_PATH.encode()
+    own = pads_path(platform)
+    path = own.encode()
     renamed[header + 0x20: header + 0x60] = path.ljust(0x40, b"\0")
     # The pack's hash is in its header and again in its data header: the game hands a data chunk to the pack of that hash, so a data
     # header left with the sample's hash gives this pack's pixels to the sample's pack (GlobalTextures drew from the pad drawings and
@@ -215,8 +221,8 @@ def pad_drawings_pack(console_dyntex: bytes, platform: str, shell: bytes, base_m
     data_at = renamed.find(struct.pack("<I", DATA_HEADER))
     if data_at < 0 or struct.unpack_from("<I", renamed, data_at + 8 + DATA_HEADER_HASH)[0] != was:
         raise PortError("el pack de muestra no lleva su hash en la cabecera de datos")
-    struct.pack_into("<I", renamed, header + 0x60, name_hash(PADS_PATH))
-    struct.pack_into("<I", renamed, data_at + 8 + DATA_HEADER_HASH, name_hash(PADS_PATH))
+    struct.pack_into("<I", renamed, header + 0x60, name_hash(own))
+    struct.pack_into("<I", renamed, data_at + 8 + DATA_HEADER_HASH, name_hash(own))
     textures = sorted([to_pc(raw, platform) for raw in wanted] + list(extra or []), key=lambda t: t.key)
     return build_pack(bytes(renamed), textures, base_mod)
 
@@ -324,7 +330,7 @@ def loading_bundle(hub_globalb: bytes, tag: str, pads_pack: Callable[[bytes, int
     wanted = {name_hash(os.path.splitext(name)[0].upper()): name for name, kind in resources_of(package) if kind == TEXTURE_RESOURCE}
     copies, found, shell = [], set(), None
     for path, payload in packs_of(hub_globalb).items():
-        if path == PADS_PATH.upper():
+        if path.upper().startswith(PADS_PATH[:-4].upper()):   # a pad pack of the hub's own
             continue
         shell = shell or payload
         for raw in raw_textures(payload, 0, len(payload), payload_origin(payload)):

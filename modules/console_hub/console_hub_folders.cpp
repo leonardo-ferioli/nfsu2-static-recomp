@@ -1,5 +1,7 @@
 #include "console_hub_folders.hpp"
 
+#include "console_hub_details.hpp"
+
 #include <system_error>
 
 namespace nfsu2::consolehub {
@@ -51,6 +53,29 @@ FrontEndChoice choose_front_end(const ConsoleHubSettings& settings, const fs::pa
     for (const fs::path& candidate : tried) reason += " " + utf8(candidate);
     reason += " (se usa el frontend del juego)";
     return {{}, reason};
+}
+
+std::vector<OwnFile> own_files(const ConsoleHubSettings& settings, const fs::path& program_dir, const fs::path& game_dir,
+                               std::vector<std::string>* missing) {
+    std::vector<OwnFile> out;
+    if (!settings.enabled) return out;
+    for (const ConsolePlatform console : {ConsolePlatform::xbox, ConsolePlatform::ps2}) {
+        ConsoleHubSettings as_console = settings;
+        as_console.profile = console;
+        const FrontEndChoice hub = choose_front_end(as_console, program_dir, game_dir);
+        if (hub.folder.empty()) {
+            if (missing) missing->push_back(hub.reason);
+            continue;
+        }
+        const fs::path own = hub.folder / kHubBundleFolder;
+        const std::pair<const char*, bool> files[] = {{hub_bundle_file(console), false}, {hub_glyphs_file(console), false}, {hub_screens_file(console), true}};
+        for (const auto& [name, screens] : files) {
+            std::error_code ec;
+            if (fs::is_regular_file(own / name, ec)) out.push_back({own / name, console, screens});
+            else if (missing) missing->push_back(std::string("no esta ") + utf8(own / name));
+        }
+    }
+    return out;
 }
 
 }  // namespace nfsu2::consolehub

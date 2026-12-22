@@ -26,15 +26,28 @@ struct ConsoleHubAnswers {
     // The icon of a $event$ token of the texts ("JOY_EVENT_FENG_SELECT"), with the game's language id: the console's, or 0 to keep the
     // PC's (which draws none: every icon of the PC's input records is 0).
     uint32_t (*help_glyph)(const char* event, int language) = nullptr;
-    // The console's loading screen in place of the PC's PC_Loading.fng: its package (which the PC build carries and loads, but never shows)
-    // and what to put in it, asked each time it comes up with the game's language id. Both or neither.
-    const char* loading_screen = nullptr;
+    // The front end in force now, asked every time: 0 the game's own (the PC's), or the number of a console's set (below). Null: the
+    // set of the first bundle, for good. Everything a console changes follows it while the game runs: the screens the front end opens
+    // from then on, the loading screen, the PC's help bar, the console-only objects.
+    int (*screen_set)() = nullptr;
+    // The hub's own files (their paths on the host), each with the set it belongs to; read right after the game's GLOBALA.BUN into
+    // memory of the module's own.
+    struct Bundle {
+        const char* path = nullptr;
+        int set = 0;
+        // false: chunks for the game's chunk loader (texture packs, the tagged controller loading screen): they are the game's from
+        // then on. true: screens (0x00030203 chunks under their own names) the module keeps: when the front end looks a package up by
+        // name and the game has it, it is handed the set's package of that name instead (one already on show stays the one it is).
+        bool screens = false;
+    };
+    Bundle bundles[8];
+    int bundle_count = 0;
+    // The console's loading screen in place of the PC's PC_Loading.fng, by set (index 0 unused): its package's name, which a bundle
+    // above carries, and what to put in it, asked each time it comes up with the game's language id.
+    const char* loading_screens[4] = {};
     bool (*fill_loading_screen)(int language, LoadingScreenFill& out) = nullptr;
-    // The hub's own bundle (its path on the host), loaded right after GLOBALA.BUN into memory of the module's own and handed to the game's
-    // chunk loader, so what it holds (the tagged controller loading screen, its textures, the pad drawings) is there from the boot's load on
-    // and stays, without taking from the game's pools. Null for none.
-    const char* extra_bundle = nullptr;
-    // Keep the PC's own help bar (UI_PC_Help_Bar.fng, mouse buttons) closed, so the console's bar the screens carry shows.
+    // With a console's set in force: keep the PC's own help bar (UI_PC_Help_Bar.fng, mouse buttons) hidden, so the console's bar the
+    // screens carry shows, and keep the objects only the consoles show.
     bool hide_pc_help_bar = false;
 };
 // Returns a description for the log. Called before the entry point runs.

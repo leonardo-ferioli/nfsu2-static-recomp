@@ -66,6 +66,14 @@ constexpr const char* hub_bundle_file(ConsolePlatform console) { return console 
 constexpr const char* hub_bundle_path(ConsolePlatform console) {
     return console == ConsolePlatform::ps2 ? "CONSOLEHUB\\Loading_ps2.bun" : "CONSOLEHUB\\Loading_xbox.bun";
 }
+// The module's other files of a console, in the same folder (tools/console_hub_bundle.py): its button icons, a texture pack for the
+// game's chunk loader, and its screens, which the module keeps and hands to the front end by name.
+constexpr const char* hub_glyphs_file(ConsolePlatform console) { return console == ConsolePlatform::ps2 ? "Glyphs_ps2.bun" : "Glyphs_xbox.bun"; }
+constexpr const char* hub_screens_file(ConsolePlatform console) { return console == ConsolePlatform::ps2 ? "Screens_ps2.bun" : "Screens_xbox.bun"; }
+// The front end in force as a number, the "set" of mods_console_hub.hpp: 0 the PC's (the game's own), else the console's.
+constexpr int screen_set(ConsolePlatform console) { return int(console); }
+// screen_set for the profile in force (set_detail_state): the function handed to install_console_hub_details.
+int screen_set_now();
 constexpr uint32_t kLoadingPadObject = 0x922A39C4;   // the drawing
 constexpr uint32_t kLoadingTipObject = 0xBE813131;   // a tip the consoles hide on this screen
 constexpr uint32_t kNotUsed = 0xF8B4303B;            // "Not Used"

@@ -43,6 +43,10 @@
   {
    "name": "hook_console_hub_load_globala",
    "default": 0
+  },
+  {
+   "name": "hook_console_hub_find_package",
+   "default": 0
   }
  ],
  "immediates": [
@@ -252,6 +256,13 @@
    "end": null,
    "mode": "function",
    "pop": 0
+  },
+  {
+   "name": "console_hub_find_package",
+   "begin": 5356400,
+   "end": null,
+   "mode": "function",
+   "pop": 4
   }
  ],
  "data": [
@@ -304,6 +315,16 @@
    "name": "fn_console_hub_load_globala",
    "address": 5765888,
    "byte": 5765888
+  },
+  {
+   "name": "fn_console_hub_find_package",
+   "address": 5356400,
+   "byte": 5356400
+  },
+  {
+   "name": "fn_console_hub_package_record",
+   "address": 5355744,
+   "byte": 5355744
   },
   {
    "name": "fn_console_hub_load_chunks",

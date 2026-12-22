@@ -104,6 +104,15 @@ LOAD_GLOBALA = "6A 00 6A 00 6A 00 6A 01 68 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 14 6
 LOAD_CHUNKS = "8B 44 24 08 56 8B 74 24 08 57 8D 3C 06 3B F7 73 22 E8 ?? ?? ?? ?? 56 E8"
 LOAD_ONE_CHUNK = "57 8B 7C 24 08 8B 07 85 C0 75 07 B8 01 00 00 00 5F C3 50 E8 ?? ?? ?? ?? 83 C4 04 85 C0 74 0B 8B 40 08 57 FF D0"
 CONSOLE_ONLY_HIDER = "8B 54 24 04 F6 42 1C 40 74 22 52 E8"
+# FUN_0051bb70: the front end's record of a loaded package, by name (thiscall on its list at 0x8637b0, the name; ret 4): the name's last
+# path part is hashed (FUN_00505450) and the list walked for a 0x00030203 chunk whose PkHd name hashes alike, or a 0x00030210 one with
+# that hash; the one found moves to the list's front. Every use of a screen by name starts here (59 call sites), so this is where the
+# module hands out a console's package in place of the PC's of the same name (mods_console_hub.cpp, find_package).
+FIND_PACKAGE = "53 56 8B 74 24 0C 57 56 8B F9 E8 ?? ?? ?? ?? 03 C6 83 C4 04 3B C6 74 0D 80 38 5C 74"
+# FUN_0051b8e0: the constructor of such a record (thiscall, the package's chunk; ret 4; 0x54 bytes, FUN_0051bca0 allocates as much and
+# links it): vtable 0x79b15c, +0x10 the chunk, +0xc its package, +0x20 the screen table's row for the package's name. The module makes
+# the consoles' records with it, in memory of its own.
+PACKAGE_RECORD = "33 C0 56 8B F1 8B 4C 24 08 C7 06 ?? ?? ?? ?? 66 C7 46 1E 01 00 89 4E 10 89 46 14"
 
 
 def rdata_address(text):
@@ -199,6 +208,8 @@ def build():
     if rdata_string(pushed(globala + 8)) != b"GLOBAL\\GLOBALA.BUN\0":
         raise ValueError(f"{globala:#x} does not load GLOBAL\\GLOBALA.BUN")
     s.function_hook("console_hub_load_globala", globala, 0)
+    s.function_hook("console_hub_find_package", P.get(FIND_PACKAGE, count=1), 4)
+    s.named_address("fn_console_hub_package_record", P.get(PACKAGE_RECORD, count=1))
     load_chunks = P.get(LOAD_CHUNKS, count=1)
     if call_target(load_chunks + 23) != P.get(LOAD_ONE_CHUNK, count=1):
         raise ValueError(f"{load_chunks:#x} does not hand each chunk to the chunk loader (the handler's +8)")
