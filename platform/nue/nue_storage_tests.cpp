@@ -7,6 +7,7 @@
 //     nue_storage_tests
 #include "platform/app_folders.hpp"
 #include "platform/nue/gpu_store.hpp"
+#include "platform/nue/gpu_texture_hook.hpp"
 #include "platform/nue/nue_overlay_storage.hpp"
 #include "platform/nue/nue_pack_storage.hpp"
 #include "platform/nue/pack_convert.hpp"
@@ -960,6 +961,23 @@ void test_gpu_store(const fs::path& work) {
         check(packs->stats().gpu_store_levels == 4 && packs->stats().gpu_hits == 3 && packs->stats().gpu_lookups == 4 && packs->stats().mappings == mappings + 1, "the counters: levels, lookups, hits; the only new game mapping is the one of a.mus after drop_cache");
         StatInfo gone;
         check(s->stat("data:textures.astc4x4", gone) != Status::ok, "the store is not a game file");
+    }
+    if (packs) {   // the hook's shape: every level of a texture, or a miss
+        const auto lvl0 = noise(32, 61), lvl1 = noise(8, 62), lvl2 = noise(8, 63);   // a 8x8 DXT1 texture: 8x8 (32 bytes... stands in), 4x4, 2x2 (one block each)
+        const auto b0 = noise(64, 71), b1 = noise(16, 72), b2 = noise(16, 73);
+        const auto tex_store = make_gpu_store({{gpu_record(gpu_store::kD3dDxt1, 8, 8, lvl0), b0}, {gpu_record(gpu_store::kD3dDxt1, 4, 4, lvl1), b1}, {gpu_record(gpu_store::kD3dDxt1, 2, 2, lvl2), b2}});
+        write_file(obb_dir / "main.3.org.nue.test.obb", make_zip({{"textures.astc4x4", tex_store}}));
+        nue_backend::PackStorage* t = nullptr;
+        auto ts = app_stack(empty_game, {obb_dir / "main.3.org.nue.test.obb"}, {}, &t);
+        const uint32_t crcs[3] = {gpu_store::crc32(lvl0.data(), lvl0.size()), gpu_store::crc32(lvl1.data(), lvl1.size()), gpu_store::crc32(lvl2.data(), lvl2.size())};
+        const void* ptrs[3] = {lvl0.data(), lvl1.data(), lvl2.data()};
+        const uint32_t sizes[3] = {uint32_t(lvl0.size()), uint32_t(lvl1.size()), uint32_t(lvl2.size())};
+        nue_backend::ReadyLevelPtr out[3];
+        check(ts != nullptr && t != nullptr && nue_backend::find_ready_levels(*t, gpu_store::kD3dDxt1, 8, 8, 3, crcs, ptrs, sizes, 0, out) && out[0].bytes == 64 && std::memcmp(out[1].data, b1.data(), 16) == 0 && std::memcmp(out[2].data, b2.data(), 16) == 0,
+              "a texture whose levels are all in the store is a hit (level dimensions halve down to 1)");
+        check(t != nullptr && !nue_backend::find_ready_levels(*t, gpu_store::kD3dDxt1, 8, 8, 4, crcs, ptrs, sizes, 0, out), "a level more than the store has: the whole texture misses");
+        const uint32_t wrong[3] = {crcs[0], crcs[1] ^ 1u, crcs[2]};
+        check(t != nullptr && !nue_backend::find_ready_levels(*t, gpu_store::kD3dDxt1, 8, 8, 3, wrong, nullptr, sizes, 0, out), "one level that is not in the store: miss");
     }
     write_file(pack_dir / "textures.astc4x4", store);
     nue_backend::PackStorage* loose = nullptr;
