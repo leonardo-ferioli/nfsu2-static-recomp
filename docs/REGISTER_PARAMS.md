@@ -120,8 +120,19 @@ reads them: of the 68,683 return sites of the program, 7 read an arithmetic flag
 * a mod's run-time changes of the control flow are edges too (a retargeted call, a nopped instruction, the range a hook replaces);
 * every other flag byte (DF, AF, the system flags) is observed by every dynamic transfer as before.
 
-`flaglive.fold` goes with it: an operation of a straight-line instruction whose result is a constant whatever its other inputs are does not read them.
-Ghidra writes `SHL r,2` as `CF = (count == 0) * CF | (count != 0) * new`, which made every shift by a constant read the flags before it.
+`flaglive.fold` goes with it: an operation of a straight-line instruction whose result is a constant whatever its other inputs are becomes the
+COPY of that constant, so it reads nothing. Ghidra writes `SHL r,2` as `CF = (count == 0) * CF | (count != 0) * new`, which made every shift by
+a constant read the flags before it. The folded list is the one the liveness reads and the one the emitter prints (`analyze` and `prune` both
+take it from `flaglive.folded`); only the operand sizes the typed lowering covers are folded, with the values that lowering gives.
+
+From 16e13ef to 0bf18dc the fold was a mark for the liveness only ("this operation reads nothing") while the emitter went on printing the whole
+operation: the producers of its temporaries were pruned and the operation read bytes of the scratch array `U` that nothing had written. 9,806
+instructions had one (SHUFPS and PSHUFD with a constant selector, the flags of SHL/SHR/SAR/AND by a constant, ...): `D3DXMatrixMultiply`
+returned NaNs. Two checks stand against the whole class now: the generation stops at an instruction with an operation that reads a temporary
+which some path inside the instruction does not write (`flaglive.unwritten_reads`, exact for the P-code's own branches; the export itself has
+none), and `tools/test_flaglive_prune.py` runs each instruction and what `prune` leaves of it on the same random state, the temporaries
+starting different on each side, and compares registers, memory writes, STOREs, CALLOTHERs and transfers (ctest `flaglive_prune` on
+hand-written instructions; `--export export` for every instruction of the game, each distinct shape once).
 
 Result: 31,780 dynamic transfers kept five flags each; now 31,773 keep none and the other 7 keep 19 between them (the returns of a CRT helper that
 hands ZF to its caller, three functions around a PUSHFD). P-code operations left after pruning: 3,960,684 -> 3,646,150.

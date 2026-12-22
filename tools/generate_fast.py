@@ -650,6 +650,11 @@ class Emitter:
         if raw is not None:
             return self.x87(ins, raw)
         ops = ins.ops
+        # The temporaries are the scratch array U of this instruction: an operation that reads bytes of it that no operation before it wrote
+        # (a producer removed by a pass that left its reader) would compute with whatever the stack held.
+        unwritten = flaglive.unwritten_reads(ops)
+        if unwritten:
+            raise ValueError(f"instruction {ins.addr:x}: operation {unwritten[0][0]} {unwritten[0][1]} reads a temporary that nothing before it writes")
         um, usize = unique_layout(ops)
         labels = set()
         for i, op in enumerate(ops):

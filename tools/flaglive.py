@@ -10,7 +10,8 @@ operations, so reads that only feed removed operations do not keep earlier flags
 solve_entries() is the sharper analysis of the 64-bit hosts (generate_fast.py --entry-flags checked): the observers of a dynamic
 transfer are the ones the call/return structure gives, and the run time checks the block entries that this leaves exposed
 (docs/REGISTER_PARAMS.md, "Flags at dynamic transfers"). FOLD is its companion: operations of a straight-line instruction whose result
-is a constant whatever the flags are (SHL r,2 multiplies the old CF by `count == 0`) do not read them.
+is a constant whatever the flags are (SHL r,2 multiplies the old CF by `count == 0`) become the COPY of that constant (fold), in the list
+the liveness reads and the emitter prints alike.
 """
 
 FLAG_LO, FLAG_HI = 0x200, 0x220
@@ -31,58 +32,95 @@ def inside_flags(off, size):
 
 FOLD = False   # set by generate_fast.py together with solve_entries(); the 32-bit output keeps the plain summaries
 
-_FOLD2 = {
-    "INT_AND": lambda a, b: a & b, "INT_OR": lambda a, b: a | b, "INT_XOR": lambda a, b: a ^ b,
-    "INT_ADD": lambda a, b: a + b, "INT_SUB": lambda a, b: a - b, "INT_MULT": lambda a, b: a * b,
-    "INT_EQUAL": lambda a, b: int(a == b), "INT_NOTEQUAL": lambda a, b: int(a != b),
-    "BOOL_AND": lambda a, b: a & b & 1, "BOOL_OR": lambda a, b: (a | b) & 1, "BOOL_XOR": lambda a, b: (a ^ b) & 1,
-}
-_FOLD1 = {"COPY": lambda a: a, "BOOL_NEGATE": lambda a: int(not a), "INT_ZEXT": lambda a: a}
+# The operations fold() evaluates, with the values the typed lowering of generate_fast.py gives them (typed(): the same operand sizes are
+# required here, so a folded operation is one that lowering would have computed, not the generic 128-bit path).
+_FOLD_INT = {"INT_AND": lambda a, b: a & b, "INT_OR": lambda a, b: a | b, "INT_XOR": lambda a, b: a ^ b,
+             "INT_ADD": lambda a, b: a + b, "INT_SUB": lambda a, b: a - b, "INT_MULT": lambda a, b: a * b}          # sizes A == B == D
+_FOLD_CMP = {"INT_EQUAL": lambda a, b: int(a == b), "INT_NOTEQUAL": lambda a, b: int(a != b)}                    # D == 1, A == B
+_FOLD_BOOL = {"BOOL_AND": lambda a, b: int(bool(a) and bool(b)), "BOOL_OR": lambda a, b: int(bool(a) or bool(b)),
+              "BOOL_XOR": lambda a, b: int(bool(a) != bool(b))}                                                  # D == A == B == 1
 _ABSORB0 = frozenset(("INT_AND", "INT_MULT", "BOOL_AND"))   # a known zero operand decides the result
+_SCALAR = (1, 2, 4, 8)
+
+
+def _fold_value(name, dsize, sizes, vals):
+    """The constant an operation computes, or None (not constant, or not a shape the typed lowering covers)."""
+    if dsize not in _SCALAR or any(s not in _SCALAR for s in sizes):
+        return None
+    if len(vals) == 2:
+        a, b = vals
+        if name in _FOLD_INT and sizes[0] == sizes[1] == dsize:
+            fn = _FOLD_INT[name]
+        elif name in _FOLD_CMP and dsize == 1 and sizes[0] == sizes[1]:
+            fn = _FOLD_CMP[name]
+        elif name in _FOLD_BOOL and dsize == sizes[0] == sizes[1] == 1:
+            fn = _FOLD_BOOL[name]
+        else:
+            return None
+        if a is not None and b is not None:
+            return fn(a, b)
+        return 0 if name in _ABSORB0 and (a == 0 or b == 0) else None
+    if len(vals) == 1 and vals[0] is not None:
+        if name == "COPY" and sizes[0] == dsize:
+            return vals[0]
+        if name == "INT_ZEXT" and dsize > sizes[0]:
+            return vals[0]
+        if name == "BOOL_NEGATE" and dsize == sizes[0] == 1:
+            return int(not vals[0])
+    return None
 
 
 def fold(ops):
-    """For a straight-line instruction: per operation, True when its result is the same constant for every value of its non-constant inputs
-    (those inputs are then not read as far as liveness goes: the lowered C++ still computes `0 * CF`, which is 0 for a stale CF too).
-    Constants are followed through the temporaries only, in order (a temporary is reassigned within one instruction)."""
+    """A straight-line instruction with the operations whose result is the same constant for every value of their inputs replaced by the COPY
+    of that constant: SHL r,2 multiplies the old CF by `count == 0`, SHUFPS selects each element with `selector == k` products. The list this
+    returns is the one the liveness reads and the one the emitter prints (analyze() and prune() both go through it), so a folded operation reads
+    nothing in either: the producers of its former inputs go away only when nothing reads them any more. Constants are followed through the
+    temporaries only, in order (a temporary is reassigned within one instruction)."""
     known, out = {}, []
     for op in ops:
         name, dest = op[0], op[1]
-        vals = []
-        for node in op[2:]:
-            if node and node[0] == "const":
-                vals.append(int(node[1], 16) & ((1 << (8 * node[2])) - 1))
-            elif node and node[0] == "unique":
-                vals.append(known.get((int(node[1], 16), node[2])))
-            else:
-                vals.append(None)
         value = None
-        if dest and name in _FOLD2 and len(vals) == 2:
-            if vals[0] is not None and vals[1] is not None:
-                value = _FOLD2[name](vals[0], vals[1])
-            elif name in _ABSORB0 and (vals[0] == 0 or vals[1] == 0):
-                value = 0
-        elif dest and name in _FOLD1 and len(vals) == 1 and vals[0] is not None:
-            value = _FOLD1[name](vals[0])
-        if dest and dest[0] == "unique":
-            off, size = int(dest[1], 16), dest[2]
-            for key in [k for k in known if k[0] < off + size and off < k[0] + k[1]]:
-                del known[key]
+        if dest:
+            vals, sizes = [], []
+            for node in op[2:]:
+                if not node:
+                    vals = None
+                    break
+                sizes.append(node[2])
+                if node[0] == "const":
+                    vals.append(int(node[1], 16) & ((1 << (8 * node[2])) - 1))
+                elif node[0] == "unique":
+                    vals.append(known.get((int(node[1], 16), node[2])))
+                else:
+                    vals.append(None)
+            if vals:
+                value = _fold_value(name, dest[2], sizes, vals)
             if value is not None:
-                known[(off, size)] = value & ((1 << (8 * size)) - 1)
-        out.append(value is not None)
+                value &= (1 << (8 * dest[2])) - 1
+                if not (name == "COPY" and op[2][0] == "const"):
+                    op = ["COPY", dest, ["const", f"{value:x}", dest[2]]]
+            if dest[0] == "unique":
+                off, size = int(dest[1], 16), dest[2]
+                for key in [k for k in known if k[0] < off + size and off < k[0] + k[1]]:
+                    del known[key]
+                if value is not None:
+                    known[(off, size)] = value
+        out.append(op)
     return out
 
 
-def summarize(ops, simple):
+def folded(ops, simple):
+    """The operation list the liveness and the emitter both work on."""
+    return fold(ops) if FOLD and simple else ops
+
+
+def summarize(ops):
     slots = {}
-    folded = fold(ops) if FOLD and simple else None
-    return [op_summary(op, slots, bool(folded and folded[i])) for i, op in enumerate(ops)]
+    return [op_summary(op, slots) for op in ops]
 
 
-def op_summary(op, slots, constant=False):
-    """(side_effect, flag_def, unique_def, flag_use, unique_use); unique bytes become dense per-instruction bits. `constant`: the result does not
-    depend on the inputs (fold), so nothing is read."""
+def op_summary(op, slots):
+    """(side_effect, flag_def, unique_def, flag_use, unique_use); unique bytes become dense per-instruction bits."""
     dest = op[1]
     fdef = udef = fuse = uuse = 0
     if dest:
@@ -93,7 +131,7 @@ def op_summary(op, slots, constant=False):
             for b in range(off, off + dest[2]):
                 udef |= 1 << slots.setdefault(b, len(slots))
     for node in op[2:]:
-        if not node or constant:
+        if not node:
             continue
         if node[0] == "register":
             fuse |= fmask(int(node[1], 16), node[2])
@@ -102,6 +140,58 @@ def op_summary(op, slots, constant=False):
             for b in range(off, off + node[2]):
                 uuse |= 1 << slots.setdefault(b, len(slots))
     return op[0] in SIDE_EFFECT, fdef, udef, fuse, uuse
+
+
+def unwritten_reads(ops):
+    """Operations that read a byte of a temporary which some path from the start of the instruction to them does not write: [(index,
+    operation)]. The temporaries are a scratch array of the instruction in the emitted code (`u8 U[n]`), so such a read is of bytes nobody
+    wrote. Exact for the P-code's own control flow: a branch inside the instruction goes to its operation, any other operation falls through."""
+    slots, use, define, succ = {}, [], [], []
+    count, jumps = len(ops), False
+    for i, op in enumerate(ops):
+        u = d = 0
+        for node in op[2:]:
+            if node and node[0] == "unique":
+                off = int(node[1], 16)
+                for b in range(off, off + node[2]):
+                    u |= 1 << slots.setdefault(b, len(slots))
+        dest = op[1]
+        if dest and dest[0] == "unique":
+            off = int(dest[1], 16)
+            for b in range(off, off + dest[2]):
+                d |= 1 << slots.setdefault(b, len(slots))
+        use.append(u)
+        define.append(d)
+        nxt = [i + 1]
+        if op[0] in ("BRANCH", "CBRANCH") and op[2][0] == "const":
+            off = int(op[2][1], 16)
+            if off & (1 << 63):
+                off -= 1 << 64
+            nxt = [i + off] if op[0] == "BRANCH" else [i + 1, i + off]
+            jumps = True
+        elif op[0] == "BRANCH":
+            nxt = []
+        succ.append([j for j in nxt if 0 <= j < count])
+    if not slots:
+        return []
+    before = [None] * count          # bytes written on every path to the operation; None: no path found yet
+    if not jumps:
+        have = 0
+        for i in range(count):
+            before[i] = have
+            have |= define[i]
+    elif count:
+        before[0] = 0
+        work = [0]
+        while work:
+            i = work.pop()
+            after = before[i] | define[i]
+            for j in succ[i]:
+                merged = after if before[j] is None else before[j] & after
+                if merged != before[j]:
+                    before[j] = merged
+                    work.append(j)
+    return [(i, ops[i]) for i in range(count) if before[i] is not None and use[i] & ~before[i]]
 
 
 def scan(summaries, live_flags):
@@ -141,7 +231,7 @@ def analyze(raw):
         elif name in BRANCHING and i != len(ops) - 1:
             mid_branch = True
     simple = not intra and not mid_branch
-    summaries = summarize(ops, simple)
+    summaries = summarize(folded(ops, simple))
     touches_flags = any(s[1] or s[3] for s in summaries)
     use = 0
     for s in summaries:
@@ -346,10 +436,16 @@ def solve_entries(infos, shape, report=print):
 
 
 def prune(ins, live_out):
-    """Drop pure operations whose flag or temporary results are never observed."""
+    """Drop pure operations whose flag or temporary results are never observed. What is left must not read a temporary that nothing wrote
+    (a dropped producer with a reader left behind is a wrong program, not a slow one): the generation stops there."""
     if not ins.ops or not (ins.flags & SIMPLE):
         return
-    summaries = summarize(ins.ops, True)
-    _lf, keep = scan(summaries, live_out)
-    if not all(keep):
-        ins.ops = [op for op, k in zip(ins.ops, keep) if k]
+    before = ins.ops
+    ops = folded(before, True)
+    _lf, keep = scan(summarize(ops), live_out)
+    if ops is not before or not all(keep):
+        ins.ops = [op for op, k in zip(ops, keep) if k]
+        bad = unwritten_reads(ins.ops)
+        if bad:
+            raise ValueError(f"instruction {ins.addr:x}: after the pruning, operation {bad[0][0]} {bad[0][1]} reads a temporary that no operation "
+                             f"before it writes")

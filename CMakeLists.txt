@@ -442,6 +442,8 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
         add_test(NAME ftol_inline COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_ftol_inline.py")
         # What a dynamic transfer keeps of the arithmetic flags on the 64-bit hosts (tools/flaglive.py solve_entries, fold) on small hand-written programs: no game data.
         add_test(NAME flaglive_entries COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_flaglive_entries.py")
+        # What the dead-operation pruning (flaglive.py fold + prune) leaves of an instruction computes the same as the instruction, and reads no temporary whose producer it removed: hand-written instructions, no game data. With --export it runs over every instruction of an export.
+        add_test(NAME flaglive_prune COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_flaglive_prune.py")
         # The single-precision version of the x87 runs at precision control 24 (x87v.hpp finsn) against the double version: random runs, no game data.
         add_test(NAME x87_float_runs COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_x87_float_runs.py" 300 4000)
     endif()
