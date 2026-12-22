@@ -134,6 +134,20 @@ What NUE needs, in order of importance (to be requested from the owners; nothing
 4. **this repository** (once 1 to 3 exist): hand the packs to the layer. `PackStorage` already owns the mounted package folder; it would expose its pack list
    (or the hash index) to the Direct3D 9 host hook (`Win32LayerOptions::d3d9_device`), and the launcher passes `--pack-dir` to both.
 
+**Measured on the real packages** (`tools/astc_probe.cpp`: `census`, `compare`, `index`; packages of `make_nuepack.py --platform mali`, quality fast; the game's files are not in the repository):
+
+* 8882 texture entries in 239 of the 768 packages (the rest hold geometry, sound tables...), each with a `source` entry and one `astc`-variant entry, same number of mip levels (1 to 8:
+  the game's chains stop early, none is a full chain). Source formats: DXT1 5153, DXT3 3048 (no DXT5), BGRA8 504, P8 177 (stored as R8 indices + a 1024 byte palette: roads, `RDP_*`).
+* **The `astc` variant is not all ASTC.** The planner picks per texture: opaque DXT1 and DXT3 without alpha -> ETC2 RGB8 (4579 + 249), DXT1 with 1 bit alpha -> ASTC 6x5 (550), DXT3 with alpha
+  and P8 -> ASTC 4x4, BGRA8 -> ASTC 4x4 or ETC2 RGB8, 42 tiny ones RGBA8. All are UNORM (no sRGB), none is compressed inside the package (`codec` 0: an entry is a pointer into the mapped
+  package). Against the decoded DXT (level 0): ETC2 25 to 31 dB, ASTC 6x5 32 to 35 dB, ASTC 4x4 36 to 59 dB; a fresh ASTC 4x4 of an opaque DXT1 is 58 to 64 dB (a DXT1 block has at most 4 colours, an
+  ASTC 4x4 block holds them); 6x6 39 to 43 dB, 8x8 34 to 36 dB. Quality `high` gains 0.1 to 4 dB over `fast` at 4x4.
+* Entry `crc32` / `sha256` are those of the entry's raw bytes (all 8882 checked) and the raw bytes are the levels back to back, largest first, rows tight, no header: equal to the chain size for all
+  but the 177 P8 textures (indices + palette). The layer's `lock_texture` gives one level at a time with the same tight pitch, so a hash of a level's bytes at `UnlockRect` can be looked up per level
+  (36253 levels, 17683 distinct by format, size and bytes; the same level bytes never map to two different GPU formats). What the game itself passes was not traced (needs a run).
+* The distinct GPU levels are 187.7 MiB in the variant that is there (302 MiB as stored per package), 252.6 MiB if all were ASTC 4x4; RGBA8 of the same levels is 1010 MiB. A combined index of the
+  distinct levels is 17683 records of 44 bytes (789 KiB); `astc_probe index` writes it (about 40 s over the 768 packages).
+
 Decision to take before level B: ASTC 4x4 variant data is stored per texture chain, so a hit needs the exact same chain (the same mip count and level sizes as the
 file's). Textures that the game creates with fewer levels than the file's chain (or that it regenerates) simply miss and go through level A.
 
