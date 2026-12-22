@@ -8,6 +8,7 @@
 #include <cstring>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <set>
 #include <unordered_map>
 #include <string>
@@ -183,6 +184,8 @@ void load_globala(Cpu& c) {
 //    own name) and everything else by name is the PC's.
 // The game unloads a file's packages by their chunks (FUN_005425a0 -> FUN_00542530 -> FUN_0051bb30, the record that holds the chunk),
 // so a record that holds a console's chunk takes its own back when the game asks for the record of that one (record_of_chunk).
+std::mutex g_opened_mutex;
+std::unordered_map<uint32_t, int> g_opened;                // by the hash of a package's name: the times the game fetched it
 std::unordered_map<uint32_t, uint32_t> g_own_chunk;   // the records now holding a console's chunk: record -> the game's own
 int g_packages_logged = 0;
 
@@ -197,9 +200,15 @@ void fetch_package(Cpu& c) {
     // NFSU2_CONSOLE_HUB_TRACE=1: every package the game fetches, in the log; the way a run takes through the screens can be read from it
     // (tools/test_console_hub_boot.py plays a keyboard into a run with no window and checks that way).
     static const bool trace = std::getenv("NFSU2_CONSOLE_HUB_TRACE") != nullptr;
-    if (trace && name) {
-        std::fprintf(stderr, "console hub: the game opens %s\n", nfsu2::guest::ptr<char>(name));
-        std::fflush(stderr);
+    if (name) {
+        const char* asked = nfsu2::guest::ptr<char>(name);
+        if (trace) {
+            std::fprintf(stderr, "console hub: the game opens %s\n", asked);
+            std::fflush(stderr);
+        }
+        if (const char* slash = std::strrchr(asked, '\\')) asked = slash + 1;
+        std::lock_guard lock(g_opened_mutex);
+        ++g_opened[name_hash(asked)];
     }
     const uint32_t record = name && !g_variants.empty() ? call_function("fn_console_hub_find_package", list, 0, {name}) : 0;
     if (record && !u32_at(record + kRecordOnShow)) {
@@ -370,6 +379,12 @@ void loading_screen_frame() {
                  game_language(), unsigned(fill.image_texture), unsigned(fill.image_object), unsigned(image), found_texts, fill.text_count);
 }
 }  // namespace
+
+int console_hub_times_opened(const char* name) {
+    std::lock_guard lock(g_opened_mutex);
+    const auto found = g_opened.find(name_hash(name));
+    return found == g_opened.end() ? 0 : found->second;
+}
 
 std::string install_console_hub_details(const ConsoleHubAnswers& answers) {
     g_answers = answers;

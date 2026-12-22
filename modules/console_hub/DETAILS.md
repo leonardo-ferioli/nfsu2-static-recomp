@@ -87,14 +87,15 @@ resources). How the hub does it (tools/mods/console_hub.py, mods_console_hub.cpp
 
 Checked without a window: `speed_fast64 --boot64` with `NFSU2_BOOT64_CONSOLE_HUB=xbox|ps2` and `NFSU2_BOOT64_CONSOLE_HUB_DIR=<hub folder>`
 (runner.cpp) boots the game with the hub as the launcher installs it, on the null renderer. `NFSU2_BOOT64_INPUT=<script>` plays a keyboard
-and pads into it (`6:key=enter;10:key=enter;20:pad=xbox;22:button=1,0`: seconds, then a key pressed and let go, a pad plugged in, a
-button of pad 1) and `NFSU2_BOOT64_APPDATA=<folder>` gives the game a place for its saves, without which its first screen never goes on;
-with `NFSU2_BOOT64_CONSOLE_HUB=auto` the front end follows the scripted devices as the launcher's follows the real ones.
-`tools/test_console_hub_boot.py` runs it, presses Enter every four seconds and requires the bundles loaded, the game to open its profile
-screen, the main menu, the quick race's car screen and the race's HUD in that order (`NFSU2_CONSOLE_HUB_TRACE=1` logs every package the
-game fetches), the main menu to open as the console's, the console's loading screen up with its drawing and its 14 labels found, and
-the game still running. Until 2026-12-22 the test only asked for the game to be still running, and a game standing still on its first
-screen passed it (below).
+and pads into it; its steps can wait for the game to open a screen (the syntax is in runner.cpp), and `NFSU2_BOOT64_APPDATA=<folder>`
+gives the game a place for its saves, without which its first screen never goes on. With `NFSU2_BOOT64_CONSOLE_HUB=auto` the front end
+follows the scripted devices as the launcher's follows the real ones. `tools/test_console_hub_boot.py` plays seven tours with it (`--list`)
+and requires each screen to lead to the next: into a race, its pause menu, out and into the main menu again, by keyboard and by pad; the
+options; the garage and its shops; the profiles; the career's first screen; changes of device in the menu, during a load and in the race.
+2026-12-22: the 25 of them pass (six in each of Xbox, PlayStation 2, PC and auto, and the changes of device in auto). Until then the test
+only asked for the game to be still running, and a game standing still on its first screen passed it (below). Not covered: a race run to
+its end and the results, and anything drawn. None of the scripted pad's buttons 1 to 15 pauses a race, with the PC's profile either; not
+looked into.
 
 - with a console profile, every PUSH of that name (17 instructions; the eighteenth match of its address is bytes inside another
   instruction) takes it from a mod variable that points at the console's screen. They are immediates, so the spec lists them as

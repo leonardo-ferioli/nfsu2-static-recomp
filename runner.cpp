@@ -39,6 +39,7 @@ using ActivePlatform=nfsu2raw::Platform;
 #include <chrono>
 #include <thread>
 #include <mutex>
+#include <map>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -72,9 +73,14 @@ int main(int argc,char** argv){
             const char* hub_console=std::getenv("NFSU2_BOOT64_CONSOLE_HUB");const char* hub_dir=std::getenv("NFSU2_BOOT64_CONSOLE_HUB_DIR");
 #endif
             // NFSU2_BOOT64_INPUT=<script>: a keyboard and pads played from a script, so a run with no window can go through the menus and
-            // into a race. Steps "seconds:what" separated by ';', in order of time: key=<name or 0x usage> (enter, esc, up, down, left,
-            // right, space, f9; pressed and let go), pad=xbox|ps (a pad is plugged in; the first is pad 1), button=<pad>,<button> (pressed
-            // and let go), unplug=<pad>. With the console hub and NFSU2_BOOT64_CONSOLE_HUB=auto the front end follows them.
+            // into a race. Steps "when:what=value" separated by ';', run in order. when: seconds from the start; +seconds after the
+            // step before; or <package>+seconds, that long after the game next opens that screen (UI_Main.fng+2; an opening counts for one
+            // wait; with the console hub, which sees the game fetch its packages; 40 s at most, and the run goes on). what: key=<name or
+            // 0x usage> (enter, esc, up, down, left, right, space, f9; pressed and let go), pad=xbox|ps (a pad is plugged in; the first is
+            // pad 1), button=<pad>,<button> and hat=<pad>,<mask: 1 up, 2 right, 4 down, 8 left> (pressed and let go), unplug=<pad>. A
+            // press may end in ><package>: it is repeated every eight seconds until the game opens that screen (a screen takes no key
+            // while it comes in), ten times at most.
+            // With NFSU2_BOOT64_CONSOLE_HUB=auto the front end follows them. Times alone do not hold on a busy machine: wait for screens.
             const char* input_script=std::getenv("NFSU2_BOOT64_INPUT");
             // NFSU2_BOOT64_APPDATA=<folder>: the folder the game takes for its local application data (its saved profiles), as the launcher
             // gives it one; without it the game finds no place for its saves and its first screen never goes on.
@@ -134,8 +140,8 @@ int main(int argc,char** argv){
                 }
             }
 #endif
-            if(input_script){   // the script's steps, each at its time from now
-                struct Step{double at;std::string what,value;};
+            if(input_script){   // the script's steps, in order
+                struct Step{std::string screen;bool relative;double seconds;std::string what,value,until,text;};
                 std::vector<Step> steps;
                 std::string text=input_script;
                 for(size_t from=0;from<=text.size();){
@@ -143,36 +149,68 @@ int main(int argc,char** argv){
                     const std::string step=text.substr(from,end-from);from=end+1;
                     const size_t colon=step.find(':'),equals=step.find('=');
                     if(colon==std::string::npos || equals==std::string::npos || equals<colon)continue;
-                    steps.push_back({std::atof(step.substr(0,colon).c_str()),step.substr(colon+1,equals-colon-1),step.substr(equals+1)});
+                    std::string when=step.substr(0,colon),screen;
+                    const size_t plus=when.rfind('+');
+                    if(plus!=std::string::npos){screen=when.substr(0,plus);when=when.substr(plus+1);}
+                    std::string value=step.substr(equals+1),until;
+                    if(const size_t arrow=value.find('>');arrow!=std::string::npos){until=value.substr(arrow+1);value=value.substr(0,arrow);}
+                    steps.push_back({screen,plus!=std::string::npos && screen.empty(),std::atof(when.c_str()),step.substr(colon+1,equals-colon-1),value,until,step});
                 }
                 std::thread([steps,input=scripted.get()]{
                     using clock=std::chrono::steady_clock;
                     const auto start=clock::now();
                     const auto now_ns=[start]{return int64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(clock::now()-start).count());};
+                    const auto later=[](double seconds){return std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(seconds));};
                     std::vector<nfsu2::platform::GamepadId> plugged;
+                    std::map<std::string,int> counted;   // the openings of a screen that earlier waits took
+                    auto last=start;
                     for(const Step& step:steps){
-                        std::this_thread::sleep_until(start+std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(step.at)));
-                        if(step.what=="key"){
-                            static const std::pair<const char*,uint32_t> names[]={{"enter",0x28},{"esc",0x29},{"space",0x2C},{"right",0x4F},{"left",0x50},{"down",0x51},{"up",0x52},{"f9",0x42}};
-                            uint32_t code=uint32_t(std::strtoul(step.value.c_str(),nullptr,0));
-                            for(const auto& [name,usage]:names)if(step.value==name)code=usage;
-                            if(!code)continue;
-                            input->key(code,true,now_ns());std::this_thread::sleep_for(std::chrono::milliseconds(120));input->key(code,false,now_ns());
-                        }else if(step.what=="pad"){
-                            nfsu2::platform::GamepadInfo info;
-                            const bool ps=step.value=="ps";
-                            info.name=ps?"Wireless Controller":"Xbox One Controller";info.vendor_id=ps?0x054C:0x045E;info.product_id=ps?0x09CC:0x02EA;info.xbox_style=!ps;
-                            info.axes=6;info.buttons=16;info.hats=1;
-                            plugged.push_back(input->add_pad(info));
-                        }else if(step.what=="button" || step.what=="unplug"){
-                            const size_t which=size_t(std::atoi(step.value.c_str()));
-                            if(which<1 || which>plugged.size())continue;
-                            if(step.what=="unplug"){input->remove_pad(plugged[which-1],now_ns());continue;}
-                            const size_t comma=step.value.find(',');
-                            const uint32_t button=comma==std::string::npos?0u:uint32_t(std::atoi(step.value.c_str()+comma+1));
-                            input->pad_button(plugged[which-1],button,true,now_ns());std::this_thread::sleep_for(std::chrono::milliseconds(120));input->pad_button(plugged[which-1],button,false,now_ns());
+                        if(!step.screen.empty()){
+#ifdef NFSU2_RUNNER_CONSOLE_HUB
+                            const auto give_up=clock::now()+std::chrono::seconds(40);
+                            int& taken=counted[step.screen];
+                            while(nfsu2raw::console_hub_times_opened(step.screen.c_str())<=taken && clock::now()<give_up)std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                            if(nfsu2raw::console_hub_times_opened(step.screen.c_str())<=taken)std::cout<<"input script: waited in vain for "<<step.screen<<std::endl;
+                            taken=nfsu2raw::console_hub_times_opened(step.screen.c_str());
+#endif
+                            std::this_thread::sleep_for(later(step.seconds));
+                        }else if(step.relative)std::this_thread::sleep_until(last+later(step.seconds));
+                        else std::this_thread::sleep_until(start+later(step.seconds));
+                        for(int press=0;press<10;++press){
+                            if(step.what=="key"){
+                                static const std::pair<const char*,uint32_t> names[]={{"enter",0x28},{"esc",0x29},{"space",0x2C},{"right",0x4F},{"left",0x50},{"down",0x51},{"up",0x52},{"f9",0x42}};
+                                uint32_t code=uint32_t(std::strtoul(step.value.c_str(),nullptr,0));
+                                for(const auto& [name,usage]:names)if(step.value==name)code=usage;
+                                if(code){input->key(code,true,now_ns());std::this_thread::sleep_for(std::chrono::milliseconds(150));input->key(code,false,now_ns());}
+                            }else if(step.what=="pad"){
+                                nfsu2::platform::GamepadInfo info;
+                                const bool ps=step.value=="ps";
+                                info.name=ps?"Wireless Controller":"Xbox One Controller";info.vendor_id=ps?0x054C:0x045E;info.product_id=ps?0x09CC:0x02EA;info.xbox_style=!ps;
+                                info.axes=6;info.buttons=16;info.hats=1;
+                                plugged.push_back(input->add_pad(info));
+                            }else if(step.what=="button" || step.what=="hat" || step.what=="unplug"){
+                                const size_t which=size_t(std::atoi(step.value.c_str()));
+                                const size_t comma=step.value.find(',');
+                                const uint32_t number=comma==std::string::npos?0u:uint32_t(std::atoi(step.value.c_str()+comma+1));
+                                if(which>=1 && which<=plugged.size()){
+                                    const nfsu2::platform::GamepadId pad=plugged[which-1];
+                                    if(step.what=="unplug")input->remove_pad(pad,now_ns());
+                                    else if(step.what=="button"){input->pad_button(pad,number,true,now_ns());std::this_thread::sleep_for(std::chrono::milliseconds(150));input->pad_button(pad,number,false,now_ns());}
+                                    else{input->pad_hat(pad,0,uint8_t(number),now_ns());std::this_thread::sleep_for(std::chrono::milliseconds(150));input->pad_hat(pad,0,0,now_ns());}
+                                }
+                            }
+                            if(step.until.empty())break;
+#ifdef NFSU2_RUNNER_CONSOLE_HUB
+                            const auto again=clock::now()+std::chrono::seconds(8);
+                            const int taken=counted[step.until];
+                            while(nfsu2raw::console_hub_times_opened(step.until.c_str())<=taken && clock::now()<again)std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                            if(nfsu2raw::console_hub_times_opened(step.until.c_str())>taken)break;
+#else
+                            break;
+#endif
                         }
-                        std::cout<<"input script: "<<step.what<<"="<<step.value<<std::endl;
+                        last=clock::now();
+                        std::cout<<"input script: "<<step.text<<std::endl;
                     }
                 }).detach();
             }

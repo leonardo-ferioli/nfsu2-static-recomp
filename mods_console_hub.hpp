@@ -66,4 +66,7 @@ struct ConsoleHubAnswers {
 };
 // Returns a description for the log. Called before the entry point runs.
 std::string install_console_hub_details(const ConsoleHubAnswers&);
+// How many times the game has fetched the package of that name to open its screen (the file's name, any case), since the start; any
+// thread may ask. For a run's input script (runner.cpp, NFSU2_BOOT64_INPUT) and its tests. 0 while no screens of the hub are in.
+int console_hub_times_opened(const char* name);
 }

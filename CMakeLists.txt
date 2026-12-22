@@ -360,6 +360,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated
         if(NFSU2_CONSOLE_HUB_TEST_DIR AND Python3_EXECUTABLE)
             add_test(NAME console_hub_boot COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_console_hub_boot.py" $<TARGET_FILE:speed_fast64>
                      "${CMAKE_CURRENT_SOURCE_DIR}/export" "${GAME_DIR}" "${NFSU2_CONSOLE_HUB_TEST_DIR}")
+            set_tests_properties(console_hub_boot PROPERTIES TIMEOUT 3600)   # it plays the game along seven ways in four profiles
         endif()
         # The game in a NUE window (plan H5): NUE's window, input, audio and nue_gfx with NUE's Direct3D 9 layer. Opens a window: not a ctest.
         add_executable(nfsu2_play64 play64.cpp)
