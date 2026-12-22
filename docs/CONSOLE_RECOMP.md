@@ -78,6 +78,18 @@ reading (`[{"pc": "4c8b80", "xbox": "e09c0", "ps2": "249148"}]`); they are used 
 The three executables have the same table of screens, 28 bytes a record: name, function that makes the screen, hash of the name, flags, 0, size of the
 object, 0. PC 0x7f7dc8 (180 records), Xbox 0x3a13f0 (173), PlayStation 2 0x5121f8 (174). `console_screens.py` compares them.
 
+## What the consoles have and the PC does not
+
+| tool | what it compares |
+| --- | --- |
+| `console_files.py <PC folder> <Xbox ISO> <PS2 ISO> R/compare/files.json <programs>` | the files of the discs, by the names the programs write (the disc's index has only hashes) |
+| `console_texts.py R/compare/texts.json pc=<LANGUAGES> xbox=... ps2=...` | the language files, by label |
+| `console_textures.py R/compare/textures.json pc=<folder> ...` | the names of the interface's textures |
+| `console_packages.py R/compare/packages.json <Labels.bin> pc=<folder> ... -- <programs>` | the objects and animations inside the screens all of them have |
+| `console_labels.py R/compare <Labels.bin> ...` | the texts each version's code names: a function that fills a menu names the title of each entry, so its difference is the menu's. Run it again after `console_table.py` and before the page below, which shows labels by name (`constants.json`) |
+
+A name's hash is the same everywhere (labels, textures, screen objects, files): from 0xFFFFFFFF, `h = h * 33 + letter`, in capitals.
+
 ## Reading them side by side
 
 ```
@@ -85,6 +97,9 @@ tools/console_export/decompile.sh R/xbox/ghidra_xbe nfsu2_xbe default.flat R/com
 python tools/console_view.py R/compare --build --pc-export export --xbox-export R/xbox/export --ps2-elf R/ps2/SLES_527.25 --ps2-generated R/ps2/generated
 python tools/console_view.py R/compare
 ```
+
+For the PlayStation 2, decompile a second time with `returns` at the end and append the output to the first (`cat second >> first`): Ghidra takes the
+allocator for a function that never returns and cuts every function that makes an object.
 
 The last one opens a page served only on this computer: the list of functions with a search box, and the code in two or three columns with paired
 functions and data under one name, so what is left coloured is what differs. For the PlayStation 2, Ghidra's C is wrong where it misreads an instruction;

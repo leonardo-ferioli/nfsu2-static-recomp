@@ -32,6 +32,17 @@ def exported(folder):
             yield int(line[5:line.index(",")]), line[begin:line.index('"', begin)]
 
 
+def decompiled(path):
+    """Function entry -> its C. A file still being written gives what it has."""
+    with gzip.open(path, "rt", encoding="utf-8") as stream:
+        try:
+            for line in stream:
+                r = json.loads(line)
+                yield r["a"], r["c"].strip()
+        except (EOFError, ValueError):
+            print(path, "is not finished: run --build again when it is")
+
+
 def group(rows, entries):
     out = {}
     for a, text in sorted(rows):
@@ -43,16 +54,16 @@ def group(rows, entries):
 
 def build(out, args):
     db = sqlite3.connect(out / "view.db")
-    db.execute("drop table if exists code")
-    db.execute("create table code(version text, address integer, kind text, body blob, primary key(version, address, kind))")
+    db.execute("create table if not exists code(version text, address integer, kind text, body blob, primary key(version, address, kind))")
 
     def put(version, kind, rows):
         n = 0
         for a, text in rows:
             db.execute("insert or replace into code values(?,?,?,?)", (version, a, kind, gzip.compress(text.encode("utf-8"), 3)))
             n += 1
-        print(version, kind, n)
-    for v in VERSIONS:
+        db.commit()
+        print(version, kind, n, flush=True)
+    for v in VERSIONS:                                       # whatever is not given again keeps what the last --build put
         entries = [f["a"] for f in json.loads((out / f"{v}.json").read_text(encoding="utf-8"))["functions"]]
         folder = {"pc": args.pc_export, "xbox": args.xbox_export}.get(v)
         if folder:
@@ -69,8 +80,7 @@ def build(out, args):
                     db.execute("insert or replace into code values(?,?,?,?)", (v, int(part[7:part.index("(")], 16), "cpp", gzip.compress(part.encode("utf-8"), 3)))
         source = out / f"{v}_c.jsonl.gz"
         if source.exists():
-            with gzip.open(source, "rt", encoding="utf-8") as stream:
-                put(v, "c", ((r["a"], r["c"].strip()) for r in map(json.loads, stream)))
+            put(v, "c", decompiled(source))
     db.commit()
     db.close()
 
@@ -95,6 +105,9 @@ class Data:
         notes = out / "names.json"                            # {"pc address in hex": "what it is"}
         self.notes = json.loads(notes.read_text(encoding="utf-8")) if notes.exists() else {}
 
+        hashes = out / "constants.json"                       # {"hash": "label or texture"}, from console_labels.py
+        self.constants = {int(h, 16): n for h, n in json.loads(hashes.read_text(encoding="utf-8")).items()} if hashes.exists() else {}
+
     def list(self):
         return {"rows": [[r.get("pc"), r.get("xbox"), r.get("ps2"), self.notes.get(f"{r['pc']:x}" if r.get("pc") else "", ""), r.get("text", "")[:80],
                           r.get("conf_xbox"), r.get("verdict_xbox"), r.get("conf_ps2"), r.get("verdict_ps2")] for r in self.rows],
@@ -115,7 +128,8 @@ class Data:
         names = self.names[v]
 
         def swap(m):
-            n = names.get(int(m.group(1) or m.group(2), 16))
+            value = int(m.group(1) or m.group(2), 16)
+            n = names.get(value) or (self.constants.get(value) if m.group(2) else None)
             return n if n else m.group()
         return SYMBOL.sub(swap, text)
 
@@ -187,13 +201,13 @@ async function open_(r,e){cur=r;document.querySelectorAll("#list .on").forEach(x
 </script></html>"""
 
 
-def describe(row):
+def describe(row, constants):
     """What changes between the versions of a row, in words."""
     out = []
     kinds = {"s": "texto", "k": "constante", "c": "llamada"}
 
     def item(i):
-        return f'"{i[1]}"' if i[0] == "s" else (f"fn {i[1]:06x}" if i[0] == "c" else f"0x{i[1]:x}")
+        return f'"{i[1]}"' if i[0] == "s" else (f"fn {i[1]:06x}" if i[0] == "c" else constants.get(i[1] & 0xFFFFFFFF, f"0x{i[1]:x}"))
     for side, other, key in (("PC", "Xbox", "xbox"), ("PC" if row.get("pc") else "Xbox", "PS2", "ps2")):
         base = "pc" if side == "PC" else "xbox"
         for name, items in ((side, row.get(f"only_{base}_{key}")), (other, row.get(f"only_{key}"))):
@@ -223,7 +237,7 @@ def serve(out, port, browser):
             elif url.path == "/code":
                 want = {v: int(query[v]) for v in VERSIONS if v in query}
                 row = next((index[k] for k in want.items() if k in index), None)
-                body, kind = json.dumps({"code": data.function(want, query.get("k", "c")), "what": describe(row) if row else []}).encode(), "application/json"
+                body, kind = json.dumps({"code": data.function(want, query.get("k", "c")), "what": describe(row, data.constants) if row else []}).encode(), "application/json"
             else:
                 self.send_error(404)
                 return

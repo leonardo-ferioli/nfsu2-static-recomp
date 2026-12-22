@@ -10,8 +10,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "console_export"))
 import console_match  # noqa: E402
 import console_model  # noqa: E402
+import console_packages  # noqa: E402
 import console_screens  # noqa: E402
 import console_table  # noqa: E402
+import console_texts  # noqa: E402
+import console_textures  # noqa: E402
 import console_view  # noqa: E402
 import find_gaps  # noqa: E402
 import ps2_isa  # noqa: E402
@@ -117,6 +120,50 @@ class View(unittest.TestCase):
     def test_plain(self):
         self.assertEqual(console_view.plain("  iVar1 = fn_50 (param_1);"), console_view.plain("  uVar22 = fn_50(param_1);"))
         self.assertNotEqual(console_view.plain("  iVar1 = 5;"), console_view.plain("  iVar1 = 6;"))
+
+    def test_names(self):
+        data = console_view.Data.__new__(console_view.Data)
+        data.names, data.constants = {"pc": {0x401000: "fn_401000"}}, {0x9DBFABCD: "UI_SOMETHING"}
+        self.assertEqual(data.named("pc", "FUN_00401000(0x9dbfabcd,0x12345678)"), "fn_401000(UI_SOMETHING,0x12345678)")
+
+
+def chunk(tag, body):
+    return tag + struct.pack("<I", len(body)) + body
+
+
+def tag(name, body):
+    return name + struct.pack("<H", len(body)) + body
+
+
+class Inventory(unittest.TestCase):
+    def test_language_file(self):
+        texts = [(0x11, b"One"), (0x22, b"Two \xe9")]
+        index, body = b"", b""
+        for h, text in texts:
+            index += struct.pack("<II", h, len(body))
+            body += text + b"\0"
+        payload = struct.pack("<IIII", 16, len(texts), 16, 16 + len(index)) + index + body
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "English.bin"
+            path.write_bytes(struct.pack("<II", 0x39000, len(payload)) + payload)
+            self.assertEqual(console_texts.language(folder, "ENGLISH"), {0x11: "One", 0x22: "Two \xe9"})
+            path.write_bytes(struct.pack("<II", 0x39001, len(payload)) + payload)
+            self.assertRaises(ValueError, console_texts.read, path)
+
+    def test_package(self):
+        script = tag(b"Sh", struct.pack("<II", 0xAAAA, 30))
+        one = chunk(b"FOb\xea", chunk(b"ObjD", tag(b"Oh", struct.pack("<I", 0x1234)) + tag(b"Ot", struct.pack("<I", 2))) + chunk(b"Scrp", script))
+        two = chunk(b"FOb\xea", chunk(b"ObjD", tag(b"Oh", struct.pack("<I", 0x5678)) + tag(b"Ot", struct.pack("<I", 5))))
+        package = bytes(8) + chunk(b"Obj\xcc", one + two)
+        found = list(console_packages.packages(struct.pack("<II", 0x30210, len(package)) + package))
+        self.assertEqual(found, [package])
+        got = console_packages.objects(found[0])
+        self.assertEqual([(h, kind, {s: n for s, (n, _) in scripts.items()}) for h, kind, scripts, _ in got], [(0x1234, 2, {0xAAAA: 30}), (0x5678, 5, {})])
+
+    def test_name_hash(self):
+        self.assertEqual(console_textures.name_hash(""), 0xFFFFFFFF)
+        self.assertEqual(console_textures.name_hash("a"), (0xFFFFFFFF * 33 + 65) & 0xFFFFFFFF)
+        self.assertEqual(console_textures.name_hash("Some_Name"), console_textures.name_hash("SOME_NAME"))
 
 
 if __name__ == "__main__":
