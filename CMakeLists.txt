@@ -137,6 +137,11 @@ if(NFSU2_WITH_NUE AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SO
     add_executable(astc_probe tools/astc_probe.cpp)
     set_property(TARGET astc_probe PROPERTY INCLUDE_DIRECTORIES "")
     target_link_libraries(astc_probe PRIVATE nue::nue nue::assets)
+    # The GPU texture store (platform/nue/gpu_store_format.hpp): ASTC 4x4 of every mip level of the game's textures found by content. tools/make_astc_store.cpp builds it from the packages.
+    add_executable(make_astc_store tools/make_astc_store.cpp)
+    set_property(TARGET make_astc_store PROPERTY INCLUDE_DIRECTORIES "")
+    target_include_directories(make_astc_store PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(make_astc_store PRIVATE nue::nue nue::assets)
     # The packages made from the real game (tools/make_nuepack.py; game data, never in the repository): the same files read from the game folder and through the packages
     # must have the same bytes. Off without a folder of packages.
     set(NFSU2_NUEPACK_DIR "" CACHE PATH "folder of .nuepack packages made from the game folder (tools/make_nuepack.py): enables the nue_pack_real test")

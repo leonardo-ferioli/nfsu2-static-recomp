@@ -40,6 +40,9 @@ struct PackOptions {
     // where the system tells it (Linux, Android), the process' resident memory and its peak during the operation. Called from the game's loader threads.
     std::function<void(const std::string&)> log;
     uint64_t log_min_bytes = 16ull << 20;
+    // The GPU texture store (gpu_store_format.hpp; tools/make_astc_store.cpp): the archive's / package folder's file of this name (top level) is not a game file but the ASTC 4x4 data of
+    // the game's texture levels, found by content with find_gpu_level. Empty: none. Its mapping is made at the first lookup and kept until the storage is destroyed.
+    std::string gpu_store_name = "textures.astc4x4";
 };
 
 struct PackStats {
@@ -52,6 +55,16 @@ struct PackStats {
     uint64_t mappings = 0, mapping_reuses = 0;  // stored files mapped, and opens that reused a mapping that was still alive
     uint64_t failures = 0;                      // packages that could not be rebuilt (damaged, or not exportable): their files come from the inner storage
     std::string last_failure;
+    uint64_t gpu_store_levels = 0;              // levels the GPU texture store holds (0 = none found or not opened yet)
+    uint64_t gpu_lookups = 0, gpu_hits = 0;     // find_gpu_level calls and the ones that found their level
+};
+
+// A level of the GPU texture store: ASTC 4x4 blocks (nue_tex_format ASTC_4x4_UNORM = 160), a pointer into the mapped store (see find_gpu_level for how long it stays valid).
+struct GpuLevel {
+    const void* data = nullptr;
+    uint32_t size = 0;
+    uint32_t format = 160;
+    bool paletted = false;                      // made with the palette whose crc32 was asked for
 };
 
 class PackStorage : public Storage {
@@ -60,6 +73,13 @@ public:
     // True when `path` (the game's) has a package or a file of its own stored in an archive; a package's rebuilt size is not known without rebuilding it.
     virtual bool has_package(std::string_view path) = 0;
     virtual void drop_cache() = 0;
+    // The ready GPU data of one mip level of a game texture, by the level's content (the Direct3D 9 layer's ReadyTextureHook asks per level). `d3d_format` is the D3DFMT of the game's
+    // texture ('DXT1', 'DXT3', 21 = A8R8G8B8, 41 = P8), `size` the bytes of the level in that format, `crc32` their CRC-32 (IEEE: zlib's; 0 with `bytes` set computes it), `bytes` the level's
+    // bytes to confirm a CRC hit with a second hash (null: trust crc, size and size), `palette_crc` the CRC-32 of the 1024 palette bytes as R, G, B, A for P8 (else 0).
+    // The first call maps the store; the mapping is never released while the storage lives, so a returned pointer stays valid until the storage is destroyed (it is NOT under
+    // kept_mappings). False: no store, not found, or the store is damaged (then it is reported once through `log` and every later call is false). Thread: [any].
+    virtual bool find_gpu_level(uint32_t d3d_format, uint32_t width, uint32_t height, uint32_t size, uint32_t crc32, const void* bytes, uint32_t palette_crc, GpuLevel& out) = 0;
+    virtual bool has_gpu_store() = 0;           // the archive / package folder has the store file (it may still turn out damaged at the first lookup)
 };
 
 // The first-level folders (GLOBAL, CARS...) that the entries of an archive (.obb) name, as stored: launcher64 recognises a game that only an archive holds by them.

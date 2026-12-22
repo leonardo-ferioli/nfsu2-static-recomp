@@ -6,6 +6,7 @@
 //      cache keeps and evicts rebuilt files without breaking an open handle.
 //     nue_storage_tests
 #include "platform/app_folders.hpp"
+#include "platform/nue/gpu_store.hpp"
 #include "platform/nue/nue_overlay_storage.hpp"
 #include "platform/nue/nue_pack_storage.hpp"
 #include "platform/nue/pack_convert.hpp"
@@ -26,6 +27,7 @@
 
 namespace fs = std::filesystem;
 using namespace nfsu2::platform;
+namespace gpu_store = nfsu2::platform::gpu_store;
 using nfsu2::platform::nue_backend::PackPolicy;
 
 namespace {
@@ -450,6 +452,7 @@ void test_packages(const fs::path& work) {
 // ---- 3. the load order of the app: mods > packs/patch > packs/main > the user's copy
 
 size_t g_kept_mappings = 64;   // PackOptions::kept_mappings of the stacks below
+std::vector<std::string>* g_log = nullptr;   // where the stacks below send PackOptions::log, when set
 bool g_prefer_stored = false;   // PackOptions::prefer_stored of the stacks below (the older cases test the package-first behaviour)
 
 std::unique_ptr<Storage> app_stack(const fs::path& documents, const std::vector<fs::path>& pack_roots, const fs::path& mods, nue_backend::PackStorage** packs_out = nullptr) {
@@ -463,6 +466,7 @@ std::unique_ptr<Storage> app_stack(const fs::path& documents, const std::vector<
     o.policy = PackPolicy::pack_first;
     o.prefer_stored = g_prefer_stored;
     o.kept_mappings = g_kept_mappings;
+    if (auto* sink = g_log) o.log = [sink](const std::string& m) { sink->push_back(m); };
     std::string error;
     auto packs = nue_backend::make_pack_storage(std::move(inner), o, &error);
     if (!packs) { std::fprintf(stderr, "make_pack_storage: %s\n", error.c_str()); return nullptr; }
@@ -870,6 +874,111 @@ void test_mapping_reuse(const fs::path& work) {
     if (big_h) c->close(big_h.value);
     if (big_h2) c->close(big_h2.value);
 }
+
+// ---- 9. the GPU texture store: ASTC 4x4 data of a texture level, found by the content of the level
+
+std::vector<uint8_t> make_gpu_store(const std::vector<std::pair<gpu_store::Record, std::vector<uint8_t>>>& levels_in) {
+    auto levels = levels_in;
+    std::sort(levels.begin(), levels.end(), [](const auto& a, const auto& b) { return gpu_store::record_less(a.first, b.first); });
+    const uint64_t index_bytes = levels.size() * sizeof(gpu_store::Record);
+    uint64_t cursor = (sizeof(gpu_store::Header) + index_bytes + 63) & ~uint64_t(63);
+    const uint64_t data_offset = cursor;
+    for (auto& l : levels) { l.first.data_offset = cursor; l.first.gpu_size = uint32_t(l.second.size()); cursor += (l.second.size() + 15) & ~size_t(15); }
+    std::vector<uint8_t> out(size_t(cursor), 0);
+    std::vector<gpu_store::Record> recs;
+    for (auto& l : levels) { recs.push_back(l.first); std::memcpy(out.data() + l.first.data_offset, l.second.data(), l.second.size()); }
+    std::memcpy(out.data() + sizeof(gpu_store::Header), recs.data(), index_bytes);
+    gpu_store::Header h{};
+    std::memcpy(h.magic, "NUEGPUS1", 8);
+    h.version = gpu_store::kVersion; h.record_count = uint32_t(recs.size()); h.block_format = gpu_store::kBlockFormatAstc4x4Unorm;
+    h.index_offset = sizeof(gpu_store::Header); h.data_offset = data_offset; h.total_size = cursor;
+    h.index_crc32 = gpu_store::crc32_soft(out.data() + sizeof(gpu_store::Header), size_t(index_bytes));
+    h.header_crc32 = gpu_store::crc32_soft(&h, sizeof h - 4);
+    std::memcpy(out.data(), &h, sizeof h);
+    return out;
+}
+
+gpu_store::Record gpu_record(uint32_t d3d, uint32_t w, uint32_t h, const std::vector<uint8_t>& level, uint32_t palette_crc = 0) {
+    gpu_store::Record r{};
+    r.crc32 = gpu_store::crc32(level.data(), level.size()); r.check = gpu_store::level_check(level.data(), level.size()); r.src_size = uint32_t(level.size());
+    r.d3d_format = d3d; r.width = uint16_t(w); r.height = uint16_t(h);
+    if (palette_crc) { r.flags = gpu_store::kFlagPaletted; r.palette_crc = palette_crc; }
+    return r;
+}
+
+void test_gpu_store(const fs::path& work) {
+    const char* nine = "123456789";
+    check(gpu_store::crc32(nine, 9) == 0xCBF43926u && gpu_store::crc32_soft(nine, 9) == 0xCBF43926u, "the CRC-32 is zlib's (the check value of the standard)");
+    const auto big = noise(100003, 5);
+    check(gpu_store::crc32(big.data(), big.size()) == gpu_store::crc32_soft(big.data(), big.size()), "the fast and the plain CRC-32 agree on 100003 bytes");
+    uint32_t split = gpu_store::crc32(big.data(), 5000);
+    check(gpu_store::crc32(big.data() + 5000, big.size() - 5000, split) == gpu_store::crc32(big.data(), big.size()), "a CRC-32 continues over a second piece");
+    const auto dxt1 = noise(8 * 4 * 4 / 2 * 2, 31), dxt3 = noise(16 * 4, 32), p8 = noise(64, 33), same_indices = p8;
+    const auto blocks_a = noise(256, 41), blocks_b = noise(512, 42), blocks_c = noise(64, 43), blocks_d = noise(64, 44);
+    const uint32_t pal1 = 0x11111111u, pal2 = 0x22222222u;
+    const auto store = make_gpu_store({{gpu_record(gpu_store::kD3dDxt1, 8, 8, dxt1), blocks_a}, {gpu_record(gpu_store::kD3dDxt3, 8, 8, dxt3), blocks_b},
+                                       {gpu_record(gpu_store::kD3dP8, 8, 8, p8, pal1), blocks_c}, {gpu_record(gpu_store::kD3dP8, 8, 8, same_indices, pal2), blocks_d}});
+    gpu_store::View view;
+    std::string why;
+    check(view.open(store.data(), store.size(), &why) && view.count() == 4, "a store opens");
+    gpu_store::Found f;
+    check(view.find(gpu_store::kD3dDxt1, 8, 8, uint32_t(dxt1.size()), 0, dxt1.data(), 0, f) && f.size == blocks_a.size() && std::memcmp(f.data, blocks_a.data(), blocks_a.size()) == 0 && !f.paletted, "a level is found by its bytes");
+    check(!view.find(gpu_store::kD3dDxt3, 8, 8, uint32_t(dxt1.size()), 0, dxt1.data(), 0, f), "the game's format is part of the key");
+    check(!view.find(gpu_store::kD3dDxt1, 4, 8, uint32_t(dxt1.size()), 0, dxt1.data(), 0, f), "so are the level's dimensions");
+    auto changed = dxt1; changed[3] ^= 1;
+    check(!view.find(gpu_store::kD3dDxt1, 8, 8, uint32_t(changed.size()), 0, changed.data(), 0, f), "one bit different is a miss");
+    check(view.find(gpu_store::kD3dDxt1, 8, 8, uint32_t(dxt1.size()), gpu_store::crc32(dxt1.data(), dxt1.size()), nullptr, 0, f), "with the CRC given and no bytes the CRC, size and format decide");
+    check(view.find(gpu_store::kD3dP8, 8, 8, 64, 0, p8.data(), pal1, f) && f.paletted && std::memcmp(f.data, blocks_c.data(), 64) == 0, "a paletted level with its palette");
+    check(view.find(gpu_store::kD3dP8, 8, 8, 64, 0, p8.data(), pal2, f) && std::memcmp(f.data, blocks_d.data(), 64) == 0, "the same indices with another palette are another level");
+    check(!view.find(gpu_store::kD3dP8, 8, 8, 64, 0, p8.data(), 0x33333333u, f), "a palette the store does not know is a miss");
+    auto cut = store; cut.resize(cut.size() - 16);
+    gpu_store::View v2;
+    check(!v2.open(cut.data(), cut.size(), &why), "a store cut short is refused");
+    auto flipped = store; flipped[sizeof(gpu_store::Header) + 5] ^= 0x40;
+    check(!v2.open(flipped.data(), flipped.size(), &why), "a damaged index is refused");
+
+    // through the storage: in an expansion file, and as a plain file next to the packages
+    const fs::path empty_game = work / "gs_game", obb_dir = work / "gs_obb", pack_dir = work / "gs_packs";
+    fs::create_directories(empty_game);
+    write_file(obb_dir / "main.1.org.nue.test.obb", make_zip({{"SOUND/a.mus", noise(3000, 51)}, {"textures.astc4x4", store}}));
+    nue_backend::PackStorage* packs = nullptr;
+    auto s = app_stack(empty_game, {obb_dir / "main.1.org.nue.test.obb"}, {}, &packs);
+    check(s != nullptr && packs != nullptr && packs->has_gpu_store(), "an archive with the store");
+    if (s) {
+        nue_backend::GpuLevel level;
+        check(packs->find_gpu_level(gpu_store::kD3dDxt1, 8, 8, uint32_t(dxt1.size()), gpu_store::crc32(dxt1.data(), dxt1.size()), dxt1.data(), 0, level) && level.size == blocks_a.size() && std::memcmp(level.data, blocks_a.data(), blocks_a.size()) == 0 && level.format == 160,
+              "the storage answers with a pointer into the mapped store");
+        check(!packs->find_gpu_level(gpu_store::kD3dDxt1, 8, 8, uint32_t(changed.size()), gpu_store::crc32(changed.data(), changed.size()), changed.data(), 0, level), "and a miss for another level");
+        const uint64_t mappings = packs->stats().mappings;   // the store's mapping is not one of the game's (acquire_raw counts those)
+        const void* first = level.data;
+        packs->find_gpu_level(gpu_store::kD3dDxt1, 8, 8, uint32_t(dxt1.size()), 0, dxt1.data(), 0, level);
+        packs->drop_cache();   // the kept mappings go; the store's does not
+        for (int i = 0; i < 100; ++i) slurp(*s, "data:SOUND/a.mus");
+        nue_backend::GpuLevel again;
+        check(packs->find_gpu_level(gpu_store::kD3dDxt1, 8, 8, uint32_t(dxt1.size()), 0, dxt1.data(), 0, again) && again.data == level.data && std::memcmp(again.data, blocks_a.data(), blocks_a.size()) == 0 && level.data == first,
+              "after drop_cache and many opens of other files the pointer is the same and valid (never evicted)");
+        check(packs->stats().gpu_store_levels == 4 && packs->stats().gpu_hits == 3 && packs->stats().gpu_lookups == 4 && packs->stats().mappings == mappings + 1, "the counters: levels, lookups, hits; the only new game mapping is the one of a.mus after drop_cache");
+        StatInfo gone;
+        check(s->stat("data:textures.astc4x4", gone) != Status::ok, "the store is not a game file");
+    }
+    write_file(pack_dir / "textures.astc4x4", store);
+    nue_backend::PackStorage* loose = nullptr;
+    auto l = app_stack(empty_game, {pack_dir}, {}, &loose);
+    nue_backend::GpuLevel level2;
+    check(l != nullptr && loose != nullptr && loose->has_gpu_store() && loose->find_gpu_level(gpu_store::kD3dDxt3, 8, 8, uint32_t(dxt3.size()), 0, dxt3.data(), 0, level2) && std::memcmp(level2.data, blocks_b.data(), blocks_b.size()) == 0,
+          "the store as a plain file in the package folder");
+    // a damaged store: reported, every lookup is a miss, the rest of the storage works
+    write_file(obb_dir / "main.2.org.nue.test.obb", make_zip({{"SOUND/a.mus", noise(3000, 51)}, {"textures.astc4x4", flipped}}));
+    std::vector<std::string> lines;
+    g_log = &lines;
+    nue_backend::PackStorage* bad = nullptr;
+    auto b = app_stack(empty_game, {obb_dir / "main.2.org.nue.test.obb"}, {}, &bad);
+    g_log = nullptr;
+    nue_backend::GpuLevel none;
+    check(b != nullptr && bad != nullptr && !bad->find_gpu_level(gpu_store::kD3dDxt1, 8, 8, uint32_t(dxt1.size()), 0, dxt1.data(), 0, none) && !bad->find_gpu_level(gpu_store::kD3dDxt1, 8, 8, uint32_t(dxt1.size()), 0, dxt1.data(), 0, none) &&
+          slurp(*b, "data:SOUND/a.mus") == noise(3000, 51), "a damaged store: every lookup misses and the game's files still work");
+    check(std::count_if(lines.begin(), lines.end(), [](const std::string& x) { return x.find("GPU texture store cannot be used") != std::string::npos; }) == 1, "and it is reported once");
+}
 }  // namespace
 
 int main() {
@@ -891,6 +1000,7 @@ int main() {
     test_whole_game_archive(work);
     test_stored_originals_preferred(work);
     test_mapping_reuse(work);
+    test_gpu_store(work);
     nue_shutdown();
     std::error_code ec;
     fs::remove_all(work, ec);

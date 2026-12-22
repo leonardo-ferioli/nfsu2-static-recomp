@@ -1,4 +1,5 @@
 #include "platform/nue/nue_pack_storage.hpp"
+#include "platform/nue/gpu_store.hpp"
 #include "platform/storage_path.hpp"
 #include "nue/assets.h"
 #include "nue/nue.h"
@@ -235,6 +236,20 @@ public:
                 for (const auto& f : found) {
                     const std::string rel = dir.empty() ? f.name : dir + "/" + f.name;
                     if (f.directory) { pending.push_back(rel); continue; }
+                    if (dir.empty() && !options_.gpu_store_name.empty() && path::fold(f.name) == path::fold(options_.gpu_store_name)) {   // the GPU texture store, a plain file next to the packages
+                        nue_stat st;
+                        NUE_STRUCT_INIT(&st);
+                        if (!gpu_entry_ && nue_vfs_stat((mount_root + ":" + rel).c_str(), &st) == NUE_OK) {
+                            auto entry = std::make_shared<Entry>();
+                            entry->vfs_path = mount_root + ":" + rel;
+                            entry->raw = true;
+                            entry->root = current_root_;
+                            entry->archive_size = st.size;
+                            entry->display = options_.gpu_store_name;
+                            gpu_entry_ = std::move(entry);
+                        }
+                        continue;
+                    }
                     if (!ends_with_folded(f.name, kSuffix)) continue;
                     const std::string display = rel.substr(0, rel.size() - std::strlen(kSuffix));
                     auto entry = std::make_shared<Entry>();
@@ -267,6 +282,7 @@ public:
             if (nue_file_read_at(file, e.local, local_header, sizeof local_header, &got) < 0 || got != sizeof local_header || le32(local_header) != 0x04034b50u) { why = "'" + path + "': damaged entry '" + e.name + "'"; return false; }   // a file silently missing from the game is worse than no game
             const bool is_package = ends_with_folded(e.name, kSuffix);
             auto entry = std::make_shared<Entry>();
+            const bool is_store = !options_.gpu_store_name.empty() && path::fold(e.name) == path::fold(options_.gpu_store_name);
             entry->vfs_path = path;
             entry->in_archive = true;
             entry->raw = !is_package;
@@ -275,6 +291,7 @@ public:
             entry->archive_size = e.usize;
             entry->display = is_package ? e.name.substr(0, e.name.size() - std::strlen(kSuffix)) : e.name;
             if (entry->raw) entry->known_size = e.usize;
+            if (is_store) { if (!gpu_entry_) { entry->display = options_.gpu_store_name; gpu_entry_ = std::move(entry); } continue; }   // not a game file: the GPU texture store
             add_source(std::move(entry));
         }
         why.clear();
@@ -304,8 +321,42 @@ public:
     }
 
     // ------------------------------------------------------------------------------------------------------------ PackStorage
-    PackStats stats() override { std::lock_guard lock(cache_mutex_); return stats_; }
+    PackStats stats() override {
+        std::lock_guard lock(cache_mutex_);
+        PackStats s = stats_;
+        s.gpu_store_levels = gpu_state_.load() == 2 ? gpu_view_.count() : 0;
+        s.gpu_lookups = gpu_lookups_.load(); s.gpu_hits = gpu_hits_.load();
+        return s;
+    }
     bool has_package(std::string_view p) override { return find(p) != nullptr; }
+    bool has_gpu_store() override { return gpu_entry_ != nullptr; }
+    bool find_gpu_level(uint32_t d3d_format, uint32_t width, uint32_t height, uint32_t size, uint32_t crc32, const void* bytes, uint32_t palette_crc, GpuLevel& out) override {
+        if (!gpu_entry_) return false;
+        if (!gpu_state_.load(std::memory_order_acquire)) open_gpu_store();
+        if (gpu_state_.load(std::memory_order_acquire) != 2) return false;
+        gpu_lookups_.fetch_add(1, std::memory_order_relaxed);
+        gpu_store::Found f;
+        if (!gpu_view_.find(d3d_format, width, height, size, crc32, bytes, palette_crc, f)) return false;
+        gpu_hits_.fetch_add(1, std::memory_order_relaxed);
+        out.data = f.data; out.size = f.size; out.format = f.format; out.paletted = f.paletted;
+        return true;
+    }
+    // Maps the store once (state 1 = failed, 2 = ready) and keeps the mapping for the life of the storage.
+    void open_gpu_store() {
+        std::lock_guard lock(gpu_mutex_);
+        if (gpu_state_.load() != 0) return;
+        std::string why;
+        const auto started = std::chrono::steady_clock::now();
+        gpu_blob_ = map_raw(*gpu_entry_, why);
+        if (gpu_blob_ && gpu_view_.open(gpu_blob_->data, gpu_blob_->size, &why)) {
+            gpu_state_.store(2, std::memory_order_release);
+            if (options_.log) options_.log("pack: GPU texture store " + mib(gpu_blob_->size) + ", " + std::to_string(gpu_view_.count()) + " levels, mapped in " + std::to_string(micros_since(started) / 1000) + " ms");
+            return;
+        }
+        gpu_blob_.reset();
+        if (options_.log) options_.log("pack: the GPU texture store cannot be used: " + why);
+        gpu_state_.store(1, std::memory_order_release);
+    }
     void drop_cache() override {
         std::lock_guard lock(cache_mutex_);
         for (Entry* e : map_lru_) { e->mapped.reset(); e->map_kept = false; }
@@ -727,6 +778,12 @@ private:
     std::list<Entry*> map_lru_;                                      // raw entries whose mapping is kept, least recently used first
     std::list<Entry*> lru_;                                          // entries holding a blob, least recently used first
     PackStats stats_;
+    std::shared_ptr<Entry> gpu_entry_;                               // the GPU texture store's file (not a game file)
+    std::mutex gpu_mutex_;
+    std::atomic<int> gpu_state_{0};                                  // 0 not opened, 1 unusable, 2 ready
+    std::shared_ptr<Blob> gpu_blob_;                                 // its mapping, held until the storage is destroyed
+    gpu_store::View gpu_view_;
+    std::atomic<uint64_t> gpu_lookups_{0}, gpu_hits_{0};
     std::mutex handles_mutex_;
     std::map<uint32_t, std::shared_ptr<PackFile>> handles_;
     uint32_t next_ = 1;

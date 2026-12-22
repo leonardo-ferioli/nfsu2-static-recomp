@@ -54,10 +54,13 @@ def main():
     parser.add_argument("--exclude", help="a text file of game files (one relative path per line, e.g. GLOBAL/DYNTEX.BIN) whose packages are left out, for example the ones the program cannot rebuild yet")
     parser.add_argument("--loose-root", help="the game folder: files of it named in --loose-list are stored in the archive as they are (sound, movies, the vinyls...), so the archive holds the whole game")
     parser.add_argument("--loose-list", help="text file: the relative paths (one per line) of the files of --loose-root to store as they are")
+    parser.add_argument("--extra", action="append", default=[], metavar="NAME=FILE", help="store FILE in the archive under NAME as it is (repeatable): the GPU texture store is --extra textures.astc4x4=<file> (tools/make_astc_store.cpp)")
     parser.add_argument("--keep", action="store_true", help="with --game: keep the packages made (in <out>/packs) instead of a temporary folder")
     args = parser.parse_args()
-    if bool(args.packs) == bool(args.game):
-        sys.exit("give --packs (packages made already) or --game (and --nue-pack)")
+    if args.packs and args.game:
+        sys.exit("give --packs (packages made already) or --game (and --nue-pack), not both")
+    if not args.packs and not args.game and not args.loose_list:
+        sys.exit("give --packs (packages made already), --game (and --nue-pack), or --loose-root and --loose-list (the game's own files, no packages)")
     if args.kind == "patch" and not args.base:
         sys.exit("a patch needs --base: the packages of the main file")
     out = Path(args.out)
@@ -74,10 +77,10 @@ def main():
         if subprocess.run(command).returncode:
             sys.exit("make_nuepack.py failed")
     else:
-        packs = Path(args.packs)
+        packs = Path(args.packs) if args.packs else None
     try:
-        files = find_packages(packs)
-        if not files:
+        files = find_packages(packs) if packs else []
+        if packs and not files:
             sys.exit(f"no .nuepack under {packs}")
         base = Path(args.base) if args.base else None
         chosen = []
@@ -107,6 +110,13 @@ def main():
                 if not f.is_file():
                     sys.exit(f"{rel}: not found under {root}")
                 chosen.append((f, rel))
+        for item in args.extra:
+            name, _, path = item.partition("=")
+            if not name or not path or not Path(path).is_file():
+                sys.exit(f"--extra {item}: give NAME=FILE with an existing file")
+            if name.lower() in {rel.lower() for _, rel in chosen}:
+                sys.exit(f"--extra {name}: already stored")
+            chosen.append((Path(path), name))
         if not chosen:
             sys.exit("nothing to store: every package equals the one in --base")
         target = out / f"{args.kind}.{args.version}.{args.package}.obb"
