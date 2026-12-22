@@ -180,6 +180,11 @@ the game's audio code. It was first seen with a hub folder in front of the game'
 | this scheme, the PC's profile, no bundles | 1 of 16 |
 | this scheme, Xbox, PlayStation 2, and switching every 5 s | 0 of 42 |
 
+And side by side, eight at a time, 70 runs each, on the integration build of this scheme (2026-12-21): the plain game 2, the PC's profile 3,
+PlayStation 2 1, Xbox 0. The hub's three profiles together, 4 of 210; the plain game, 2 of 70: the hub does not make it more often. (That
+build has no crash report of its own, so those seven are counted by their exit code, not by their form; the PlayStation 2 one ended
+six seconds in, before its loading screen came up.)
+
 So it comes with the plain game too, more often the busier the machine, and what is loaded only moves how often. Three forms:
 
 - `FUN_00739130` (from the sound update `FUN_00483b40` -> `FUN_00482350`; it calls the stream's callback `FUN_0046c3e0`, which services
