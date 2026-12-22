@@ -68,10 +68,12 @@ std::vector<OwnFile> own_files(const ConsoleHubSettings& settings, const fs::pat
             continue;
         }
         const fs::path own = hub.folder / kHubBundleFolder;
-        const std::pair<const char*, bool> files[] = {{hub_bundle_file(console), false}, {hub_glyphs_file(console), false}, {hub_screens_file(console), true}};
-        for (const auto& [name, screens] : files) {
+        struct File { const char* name; bool screens, race; };
+        const File files[] = {{hub_bundle_file(console), false, false}, {hub_glyphs_file(console), false, false},
+                              {hub_screens_file(console), true, false}, {hub_race_file(console), true, true}};
+        for (const auto& [name, screens, race] : files) {
             std::error_code ec;
-            if (fs::is_regular_file(own / name, ec)) out.push_back({own / name, console, screens});
+            if (fs::is_regular_file(own / name, ec)) out.push_back({own / name, console, screens, race});
             else if (missing) missing->push_back(std::string("no esta ") + utf8(own / name));
         }
     }

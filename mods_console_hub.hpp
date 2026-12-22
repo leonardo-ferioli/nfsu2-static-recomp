@@ -30,6 +30,10 @@ struct ConsoleHubAnswers {
     // set of the first bundle, for good. Everything a console changes follows it while the game runs: the screens the front end opens
     // from then on, the loading screen, the PC's help bar, the console-only objects.
     int (*screen_set)() = nullptr;
+    // The same for the screens of a race (the HUD, the pause menu, the results: the bundles marked `race` below), asked when the game
+    // opens one, so a race keeps the HUD it started with. Null: screen_set. Apart, so that something else can own the race's HUD (the
+    // touch HUD is built on the PC's).
+    int (*race_set)() = nullptr;
     // The hub's own files (their paths on the host), each with the set it belongs to; read right after the game's GLOBALA.BUN into
     // memory of the module's own.
     struct Bundle {
@@ -39,6 +43,7 @@ struct ConsoleHubAnswers {
         // then on. true: screens (0x00030203 chunks under their own names) the module keeps: when the front end looks a package up by
         // name and the game has it, it is handed the set's package of that name instead (one already on show stays the one it is).
         bool screens = false;
+        bool race = false;                          // screens of a race: race_set picks their set
     };
     Bundle bundles[8];
     int bundle_count = 0;

@@ -134,7 +134,8 @@ into each hub's CONSOLEHUB folder; console_hub_folders.hpp `own_files`; mods_con
 - `Glyphs_<console>.bun` and `Loading_<console>.bun` are chunks for the game's chunk loader: the console's icons
   (`Global\GlobalTextures<XBOX|PSX2>.tpk`) and its loading screen with the pad drawings (`Global\ConsolePads_<console>.tpk`: one path
   per console, since both are loaded and two packs of one hash are one);
-- `Screens_<console>.bun` are the console's screens as plain 0x00030203 chunks, each under the name the game knows it by. The module
+- `Screens_<console>.bun` (the menus: GLOBALB and FrontB, 107 packages) and `Race_<console>.bun` (the race bundles: the HUD, the pause
+  menu, the results; 38 packages) are the console's screens as plain 0x00030203 chunks, each under the name the game knows it by. The module
   keeps them in its own memory (a package both consoles share, once) and makes the front end's record of one the first time it is asked
   for, with the game's own constructor (`FUN_0051b8e0`, thiscall, the chunk; 0x54 bytes).
 
@@ -148,7 +149,10 @@ and every use of a screen by name (59 call sites: push, is it up, find an object
 The hook on `FUN_0051bb70` answers with the game's own record unless a console's set is in force and has a package of that name. Three
 rules keep the game's logic as it is: only when the game has that package loaded; a record that is on show (+0x18, its screen) is the
 answer whatever the set, so a screen open across a change stays the one it is until it closes; and the console's package carries the same
-name, so its class is the PC's. The set in force is asked every time (`screen_set`: 0 the PC's, else the console's), and the loading
+name, so its class is the PC's. A race's screens have a set of their own (`race_set`): the profile's, except while the touch HUD is in
+force, which is built on the PC's HUD; a race keeps the HUD it started with, since its screens are on show until it ends. The widescreen
+fix moves the HUD's pieces by where they are drawn (its table of 73 positions): every one of those that a PC screen holds, the console's
+same screen holds too, on both consoles. The set in force is asked every time (`screen_set`: 0 the PC's, else the console's), and the loading
 screen's name, the PC's help bar and the console-only objects follow it too, so the profile can change while the game runs: the icons at
 once, the loading screen at the next load, each menu the next time it opens.
 

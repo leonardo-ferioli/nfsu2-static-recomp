@@ -1,14 +1,17 @@
 """The console hub's own bundles for the menus: the consoles' screens and button icons, for the module to hold, the game's files left as they are.
 
-    python tools/console_hub_bundle.py "<PC game folder>" "console hubs/xbox" [--hud]
+    python tools/console_hub_bundle.py "<PC game folder>" "console hubs/xbox"
 
 Reads a hub folder as tools/console_frontend_port.py builds it (the PC's bundles with the console's screens in them) and writes into its
 CONSOLEHUB folder:
 
-  Screens_<console>.bun   every screen of the hub's GLOBALB and FrontB (with --hud, the race bundles' too) that differs from the PC's,
-                          each as a plain 0x00030203 chunk under its own name. The module keeps them in memory of its own and hands the
+  Screens_<console>.bun   every screen of the hub's GLOBALB and FrontB that differs from the PC's, each as a plain 0x00030203 chunk under
+                          its own name. The module keeps them in memory of its own and hands the
                           front end the console's package when it looks one up by name (mods_console_hub.cpp, find_package), so the game
                           loads its own files, at their own sizes, whatever the profile.
+  Race_<console>.bun      the same for the race bundles (InGameCommon, InGameRace, InGameDrag, InGameDrift, InGamePerformanceTuning:
+                          the HUD, the pause menu, the results). InGameFreeRoam only has HUD_SingleRace again. Apart from the menus'
+                          because something else can own a race's HUD (the touch HUD is built on the PC's).
   Glyphs_<console>.bun    the console's button icons (Global\\GlobalTextures<XBOX|PSX2>.tpk out of the hub's GLOBALB), which the PC has not:
                           one texture pack, loaded through the game's chunk loader.
 
@@ -123,7 +126,6 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Los bundles propios del hub de consola: pantallas e iconos.")
     parser.add_argument("pc", help="carpeta del juego de PC")
     parser.add_argument("hub", help="carpeta del hub (console hubs/xbox o console hubs/playstation)")
-    parser.add_argument("--hud", action="store_true", help="tambien las pantallas de los bundles de carrera (el HUD)")
     args = parser.parse_args(argv)
     own = os.path.join(args.hub, "CONSOLEHUB")
     found = [c for c in GLYPH_PACKS if os.path.exists(os.path.join(own, f"Loading_{c}.bun"))]
@@ -131,28 +133,32 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{args.hub}: se esperaba un CONSOLEHUB/Loading_<consola>.bun y hay {found}", file=sys.stderr)
         return 2
     console = found[0]
-    pcs, hubs = [], []
-    for sub, name in MENU_BUNDLES + (HUD_BUNDLES if args.hud else []):
-        pc, hub = read(args.pc, sub, name), read(args.hub, sub, name)
-        if pc is None or hub is None:
-            print(f"falta {sub}/{name} en {'el juego' if pc is None else 'el hub'}", file=sys.stderr)
-            return 2
-        pcs.append(pc)
-        hubs.append(hub)
+    built = []
     try:
-        screens, names, same = screens_bundle(pcs, hubs)
-        glyphs = pack_bundle(hubs[0], GLYPH_PACKS[console])
+        for label, bundles in ((f"Screens_{console}.bun", MENU_BUNDLES), (f"Race_{console}.bun", HUD_BUNDLES)):
+            pcs, hubs = [], []
+            for sub, name in bundles:
+                pc, hub = read(args.pc, sub, name), read(args.hub, sub, name)
+                if pc is None or hub is None:
+                    print(f"falta {sub}/{name} en {'el juego' if pc is None else 'el hub'}", file=sys.stderr)
+                    return 2
+                pcs.append(pc)
+                hubs.append(hub)
+            screens, names, same = screens_bundle(pcs, hubs)
+            built.append((label, screens, f"{len(names)} pantallas ({len(screens):,} B; {same} mas son las del PC y no van)"))
+            if bundles is MENU_BUNDLES:
+                glyphs = pack_bundle(hubs[0], GLYPH_PACKS[console])
     except BundleError as exc:
         print(f"no se puede construir: {exc}", file=sys.stderr)
         return 2
     if packs_with_another_hash(glyphs):
         print("el pack de iconos lleva otro hash en su cabecera de datos", file=sys.stderr)
         return 2
-    for name, data in ((f"Screens_{console}.bun", screens), (f"Glyphs_{console}.bun", glyphs)):
+    built.append((f"Glyphs_{console}.bun", glyphs, f"{len(glyphs):,} B"))
+    for name, data, _what in built:
         with open(os.path.join(own, name), "wb") as handle:
             handle.write(data)
-    print(f"{own}: Screens_{console}.bun {len(names)} pantallas ({len(screens):,} B; {same} mas son las del PC y no van), "
-          f"Glyphs_{console}.bun {len(glyphs):,} B")
+    print(f"{own}: " + ", ".join(f"{name} {what}" for name, _data, what in built))
     return 0
 
 

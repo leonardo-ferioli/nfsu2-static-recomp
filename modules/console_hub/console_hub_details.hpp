@@ -70,10 +70,15 @@ constexpr const char* hub_bundle_path(ConsolePlatform console) {
 // game's chunk loader, and its screens, which the module keeps and hands to the front end by name.
 constexpr const char* hub_glyphs_file(ConsolePlatform console) { return console == ConsolePlatform::ps2 ? "Glyphs_ps2.bun" : "Glyphs_xbox.bun"; }
 constexpr const char* hub_screens_file(ConsolePlatform console) { return console == ConsolePlatform::ps2 ? "Screens_ps2.bun" : "Screens_xbox.bun"; }
+constexpr const char* hub_race_file(ConsolePlatform console) { return console == ConsolePlatform::ps2 ? "Race_ps2.bun" : "Race_xbox.bun"; }
 // The front end in force as a number, the "set" of mods_console_hub.hpp: 0 the PC's (the game's own), else the console's.
 constexpr int screen_set(ConsolePlatform console) { return int(console); }
 // screen_set for the profile in force (set_detail_state): the function handed to install_console_hub_details.
 int screen_set_now();
+// The same for a race's screens (its HUD, pause menu, results): the profile's, except while the touch HUD is in force, which is built on the
+// PC's HUD (modules/touch_hud: its buttons wait for the game's own speedometer and nitrous arc), and then the PC's.
+void set_touch_hud_in_force(bool);
+int race_set_now();
 constexpr uint32_t kLoadingPadObject = 0x922A39C4;   // the drawing
 constexpr uint32_t kLoadingTipObject = 0xBE813131;   // a tip the consoles hide on this screen
 constexpr uint32_t kNotUsed = 0xF8B4303B;            // "Not Used"

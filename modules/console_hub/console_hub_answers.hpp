@@ -20,12 +20,13 @@ inline nfsu2raw::ConsoleHubAnswers console_hub_answers(const std::vector<OwnFile
     paths.reserve(files.size());
     nfsu2raw::ConsoleHubAnswers answers{engage_dpad_now, help_glyph_now};
     answers.screen_set = screen_set_now;
+    answers.race_set = race_set_now;
     answers.hide_pc_help_bar = true;
     for (const OwnFile& file : files) {
         if (answers.bundle_count >= int(std::size(answers.bundles))) break;
         const std::u8string text = file.path.u8string();
         paths.emplace_back(text.begin(), text.end());
-        answers.bundles[answers.bundle_count++] = {paths.back().c_str(), screen_set(file.console), file.screens};
+        answers.bundles[answers.bundle_count++] = {paths.back().c_str(), screen_set(file.console), file.screens, file.race};
         if (!file.screens) answers.loading_screens[screen_set(file.console)] = loading_controller_screen(file.console);
     }
     answers.fill_loading_screen = [](int language, nfsu2raw::LoadingScreenFill& out) {

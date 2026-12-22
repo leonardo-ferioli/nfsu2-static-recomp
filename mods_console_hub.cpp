@@ -100,6 +100,7 @@ constexpr uint32_t kRecordOnShow = 0x18;            // the record's screen while
 
 struct Variant {
     int set = 0;
+    bool race = false;                              // a screen of a race: race_set picks
     uint32_t chunk = 0;                             // the package's chunk, in guest memory
     uint32_t record = 0;                            // the front end's record of it, made the first time it is asked for
     bool seen_on_show = false;                      // said in the log once
@@ -122,7 +123,7 @@ uint32_t copy_to_guest(const char* bytes, size_t size, uint32_t alignment) {
     return data;
 }
 
-int keep_screens(const std::vector<char>& bytes, int set) {
+int keep_screens(const std::vector<char>& bytes, int set, bool race) {
     int kept = 0;
     for (size_t at = 0; at + 8 <= bytes.size();) {
         uint32_t id, size;
@@ -137,7 +138,7 @@ int keep_screens(const std::vector<char>& bytes, int set) {
             for (uint32_t i = 0; i < size; ++i) content = (content ^ uint8_t(package[i])) * 1099511628211ull;
             auto [stored, fresh] = g_stored.try_emplace({content, size}, 0u);
             if (fresh) stored->second = copy_to_guest(&bytes[at], size + 8, 16);
-            g_variants.emplace(name_hash(package + 0x28), Variant{set, stored->second, 0});
+            g_variants.emplace(name_hash(package + 0x28), Variant{set, race, stored->second, 0});
             ++kept;
         }
         at += 8 + size_t(size);
@@ -156,7 +157,7 @@ void load_globala(Cpu& c) {
             continue;
         }
         if (bundle.screens) {
-            const int kept = keep_screens(bytes, bundle.set);
+            const int kept = keep_screens(bytes, bundle.set, bundle.race);
             std::fprintf(stderr, "console hub: %d screens of set %d kept from %s (%zu packages in memory)\n", kept, bundle.set, bundle.path, g_stored.size());
         } else {
             const uint32_t data = copy_to_guest(bytes.data(), bytes.size(), 0x800);   // the texture packs count on the bundle's start being aligned (their data at 128)
@@ -186,7 +187,7 @@ void find_package(Cpu& c) {
         const char* text = nfsu2::guest::ptr<char>(name);
         if (const char* slash = std::strrchr(text, '\\')) text = slash + 1;
         const auto range = g_variants.equal_range(name_hash(text));
-        const int set = set_now();
+        const int menus = set_now(), race = g_answers.race_set ? g_answers.race_set() : menus;
         Variant* wanted = nullptr;
         for (auto it = range.first; it != range.second; ++it) {
             Variant& variant = it->second;
@@ -203,7 +204,7 @@ void find_package(Cpu& c) {
                 }
                 break;
             }
-            if (set && variant.set == set) wanted = &variant;
+            if (variant.set && variant.set == (variant.race ? race : menus)) wanted = &variant;
         }
         if (wanted) {
             if (!wanted->record) {
