@@ -19,6 +19,7 @@ packages work the same way. Order of loading: mods/ > patch > main (platform/app
 import argparse
 import hashlib
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -122,11 +123,19 @@ def main():
         target = out / f"{args.kind}.{args.version}.{args.package}.obb"
         part = target.with_name(target.name + ".part")
         with zipfile.ZipFile(part, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
+            extra_names = {item.partition("=")[0] for item in args.extra}
             for f, rel in chosen:
                 info = zipfile.ZipInfo(rel, FIXED_DATE)
                 info.compress_type = zipfile.ZIP_STORED
                 info.file_size = f.stat().st_size
                 info.external_attr = 0o644 << 16
+                if rel in extra_names:
+                    # the entry's data starts on a 64 byte boundary of the file (zipalign's extra field, id 0xD935): the GPU texture store is read in place and its levels are 16 byte aligned inside it
+                    start = zf.fp.tell() + 30 + len(rel.encode("utf-8"))
+                    pad = (-start) % 64
+                    if pad:
+                        pad = pad if pad >= 4 else pad + 64
+                        info.extra = struct.pack("<HH", 0xD935, pad - 4) + bytes(pad - 4)
                 with f.open("rb") as src, zf.open(info, "w") as dst:
                     shutil.copyfileobj(src, dst, 1 << 20)
         part.replace(target)

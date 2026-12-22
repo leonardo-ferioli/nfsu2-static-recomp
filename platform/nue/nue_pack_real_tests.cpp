@@ -201,6 +201,40 @@ int main(int argc, char** argv) {
         auto packs = nue_backend::make_pack_storage(std::move(inner), o, &error);
         if (!packs) { std::fprintf(stderr, "make_pack_storage: %s\n", error.c_str()); return 1; }
         std::printf("packages found: %llu\n", (unsigned long long)packs->stats().packages);
+        if (!obb.empty() && packs->has_gpu_store()) {
+            // The GPU texture store of the archive: every level of the textures of some real packages (the packages of --package dir, when it has them) must be found by its content.
+            uint64_t levels = 0, hits = 0, misaligned = 0;
+            nue_pack_entry_info e;
+            for (const char* rel : {"TRACKS/STREAML4RA.BUN.nuepack", "CARS/350Z/TEXTURES.BIN.nuepack", "GLOBAL/GlobalB.lzc.nuepack", "FRONTEND/FrontB.lzc.nuepack"}) {
+                nue_pack pk = nullptr;
+                if (nue_pack_open_file(ctx, (package_dir / rel).string().c_str(), NUE_PACK_OPEN_MAP, &pk) < 0) continue;
+                for (uint32_t i = 0, c = nue_pack_entry_count(pk); i < c; ++i) {
+                    std::memset(&e, 0, sizeof e); e.struct_size = sizeof e;
+                    nue_pack_entry_get(pk, i, &e);
+                    if (e.kind != NUE_ASSET_RES_TEXTURE || e.variant != NUE_PACK_VARIANT_SOURCE || (e.flags & NUE_PACK_ENTRY_PALETTED)) continue;
+                    uint32_t d3d = 0;
+                    if (e.tex_format == NUE_TEX_BC1_UNORM) d3d = 0x31545844u; else if (e.tex_format == NUE_TEX_BC2_UNORM) d3d = 0x33545844u; else if (e.tex_format == NUE_TEX_BGRA8_UNORM) d3d = 21; else continue;
+                    const void* data = nullptr; size_t size = 0; nue_bool owned = 0;
+                    if (nue_pack_entry_data(pk, i, &data, &size, &owned) < 0 || !data) continue;
+                    uint64_t off = 0;
+                    for (uint32_t l = 0; l < e.mip_levels; ++l) {
+                        const uint32_t lw = nue_tex_mip_extent(e.width, l), lh = nue_tex_mip_extent(e.height, l);
+                        const uint32_t sz = uint32_t(nue_tex_level_size(nue_tex_format(e.tex_format), lw, lh, 1));
+                        if (off + sz > size) break;
+                        nue_backend::GpuLevel g;
+                        ++levels;
+                        if (packs->find_gpu_level(d3d, lw, lh, sz, 0, static_cast<const uint8_t*>(data) + off, 0, g) && g.size == nue_tex_level_size(NUE_TEX_ASTC_4x4_UNORM, lw, lh, 1)) ++hits;
+                        if (g.data && reinterpret_cast<uintptr_t>(g.data) % 16 != 0) ++misaligned;   // the mapping of the entry starts on a page; the store aligns its levels to 16
+                        off += sz;
+                    }
+                    if (owned) nue_free(const_cast<void*>(data));
+                }
+                nue_pack_close(pk);
+            }
+            std::printf("GPU texture store in the archive: %llu levels, %llu levels of real textures looked up by content: %llu found, %llu not found (%llu not 16 byte aligned)\n",
+                        (unsigned long long)packs->stats().gpu_store_levels, (unsigned long long)levels, (unsigned long long)hits, (unsigned long long)(levels - hits), (unsigned long long)misaligned);
+            if (levels != hits) ++failures;
+        }
         Totals totals;
         if (!convert_to.empty()) {
             // The first-start conversion on the real game folder (the packages go to <convert-to>/main): converts, checks that what was made rebuilds the originals, converts

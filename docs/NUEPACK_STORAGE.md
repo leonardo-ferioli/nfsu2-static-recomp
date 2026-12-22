@@ -136,7 +136,7 @@ What NUE needs, in order of importance (to be requested from the owners; nothing
 
 **Measured on the real packages** (`tools/astc_probe.cpp`: `census`, `compare`, `index`; packages of `make_nuepack.py --platform mali`, quality fast; the game's files are not in the repository):
 
-* 8882 texture entries in 239 of the 768 packages (the rest hold geometry, sound tables...), each with a `source` entry and one `astc`-variant entry, same number of mip levels (1 to 8:
+* (`census` and `index` of astc_probe collapse same-named textures of a pack: the real count, from make_astc_store, is 10199 texture entries, 41660 levels, 18371 distinct, 272 Mtexels.) 8882 texture entries in 239 of the 768 packages (the rest hold geometry, sound tables...), each with a `source` entry and one `astc`-variant entry, same number of mip levels (1 to 8:
   the game's chains stop early, none is a full chain). Source formats: DXT1 5153, DXT3 3048 (no DXT5), BGRA8 504, P8 177 (stored as R8 indices + a 1024 byte palette: roads, `RDP_*`).
 * **The `astc` variant is not all ASTC.** The planner picks per texture: opaque DXT1 and DXT3 without alpha -> ETC2 RGB8 (4579 + 249), DXT1 with 1 bit alpha -> ASTC 6x5 (550), DXT3 with alpha
   and P8 -> ASTC 4x4, BGRA8 -> ASTC 4x4 or ETC2 RGB8, 42 tiny ones RGBA8. All are UNORM (no sRGB), none is compressed inside the package (`codec` 0: an entry is a pointer into the mapped
@@ -150,6 +150,25 @@ What NUE needs, in order of importance (to be requested from the owners; nothing
 
 Decision to take before level B: ASTC 4x4 variant data is stored per texture chain, so a hit needs the exact same chain (the same mip count and level sizes as the
 file's). Textures that the game creates with fewer levels than the file's chain (or that it regenerates) simply miss and go through level A.
+
+
+## 5b. The GPU texture store (what level B became)
+
+The packages' `astc` variant is a mixed bag (ETC2, ASTC 6x5, ASTC 4x4: see the measurements above), so level B does not use it. Instead `tools/make_astc_store.cpp` re-encodes every distinct mip level
+of every DXT1, DXT3, BGRA8 and P8 texture of the game as **ASTC 4x4 UNORM** (NUE's `nue_tex_encode_level`, preset `best`, no perceptual or alpha weights: 363 s for the whole game on 6 threads) from the
+`source` entries of the packages (the game's own bytes, level by level) into ONE file, `textures.astc4x4` (`platform/nue/gpu_store_format.hpp`: header, index of 18371 records of 48 bytes sorted by CRC-32,
+then the blocks, 16 byte aligned; 260 MiB). The key of a level is what the Direct3D 9 layer sees at `UnlockRect`: the game's D3D format, the level's width, height and size in bytes, its CRC-32 and a second 32 bit
+hash of its bytes (`level_check`); a P8 level also carries the CRC-32 of its palette and is flagged. `tools/prepare_android_data.py --gpu-store FILE` stores it in the OBB (entry `textures.astc4x4`, data on a
+64 byte boundary) next to the game's own files, without packages: 1961 MB instead of 2609 MB.
+
+`PackStorage::find_gpu_level(d3d_format, w, h, size, crc32, bytes, palette_crc, out)` finds a level (binary search on the CRC, no allocation, any thread); the store is mapped at the first lookup and the mapping is
+kept until the storage is destroyed, outside `kept_mappings`, so the returned pointers stay valid. `platform/nue/gpu_texture_hook.hpp` (`find_ready_levels`) answers for a whole texture: every level or a miss.
+The layer's side (hash the unlocked levels, create the texture as ASTC 4x4, upload the blocks) is NUE's legacy d3d9 layer's `ReadyTextureHook`.
+
+Against the decoded source, per distinct level (PSNR over four channels, minimum / 1st percentile / median; worst error of any channel): DXT1 opaque 51.0 / 54.5 / 59.4, max 5; DXT1 with 1 bit alpha 42.0 / 44.2 / 56.9, max 64,
+140 of 14.2 M alpha texels differ, none crosses 128; DXT3 opaque 52.3 / 54.3 / 58.7, max 4; DXT3 with alpha 31.0 / 34.5 / 58.6, max 52, 4.4 % of the alpha texels differ (0.019 % cross 128: a 4x4 ASTC block cannot hold DXT3's
+arbitrary 4 bit alpha patterns exactly); BGRA8 opaque 34.0 / 45.3 / 64.0, max 31; BGRA8 with alpha 26.2 / 37.6 / 51.9, max 52, 1.7 % of alpha texels differ; P8 (roads, flagged, not for the layer by default) 22.0 / 33.8 / 46.5.
+NUE's alpha-weight flag made DXT3 alpha much worse (minimum 5 dB) and is not used. Not covered (they miss and take the RGBA8 path): textures the game makes at run time, X8R8G8B8, DXT5 (the game has none), the vinyl masks.
 
 ## 6. Open points
 
