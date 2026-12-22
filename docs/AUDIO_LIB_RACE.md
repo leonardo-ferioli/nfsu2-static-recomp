@@ -128,6 +128,15 @@ access violation at 0xAAAAAAAE in 0x465600 described under "Other failures looke
   lock word of the sound library is involved. It was not fixed here: that is a second change of the translated code (the read before the lock at 0x465627 would have
   to move after the call at 0x465641), with its own measurement. Where it shows: about 1 boot in 100 with the padded `FrontB`, 0 of 68 with the PC's files.
 
+  **With eight boots at a time** (the console-hub session's method, which loads the CPU more): PC files alone, fix off 8 of 48 boots die; fix on 1 of 200;
+  padded `FrontB`, fix on 1 of 200. The one with the PC files stopped late (after the banks were bound), the one with the padded `FrontB` early, and a capture of the
+  former under `tools/dbgwatch.cpp` (3 of 33 boots in the first batch of that run's capture; one crash) is again this function: the fault is at 0xAAAAAAAE, and the
+  `STRM` object the registers hold (0x20a80080) has its tag written (`STRM`) and every other word still the allocator's fill, so it was being built, or had just been
+  built, when the main thread read through it. A write watchpoint on that object's first two words, armed in every thread but the first, did not trap once in a
+  normal boot: the other threads do not write it, so this does not look like a second thread building it under the main one. What is left is something on the main thread
+  itself (the guest stack at the fault passes through the game's own call-backs, `0x531e72`, called from inside the `STRM` code) running at a moment that varies with timing.
+  Not explained; kept for its own session.
+
 ## Reproducing
 
 `tools/dbgwatch.cpp` (`clang++ -O1 tools/dbgwatch.cpp -o dbgwatch.exe`) runs a program under the debug API and arms a write watchpoint on guest
