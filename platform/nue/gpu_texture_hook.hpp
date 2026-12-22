@@ -12,16 +12,30 @@ struct ReadyLevelPtr {
 };
 
 // `crc32[l]`, `bytes[l]` and `sizes[l]` are the game's level l as uploaded (bytes may be null: the CRC, size and format decide). `palette_crc` is 0 except for P8. False leaves `out` unspecified.
+// A level made with a palette (P8) is never returned unless `allow_paletted` (the store built by tools/make_astc_store.cpp holds none).
 inline bool find_ready_levels(PackStorage& storage, uint32_t d3d_format, uint32_t width, uint32_t height, uint32_t levels, const uint32_t* crc32, const void* const* bytes, const uint32_t* sizes,
-                              uint32_t palette_crc, ReadyLevelPtr* out) {
+                              uint32_t palette_crc, ReadyLevelPtr* out, bool allow_paletted = false) {
     if (!levels || !storage.has_gpu_store()) return false;
     for (uint32_t l = 0; l < levels; ++l) {
         GpuLevel found;
         const uint32_t w = width >> l ? width >> l : 1, h = height >> l ? height >> l : 1;
         if (!storage.find_gpu_level(d3d_format, w, h, sizes[l], crc32 ? crc32[l] : 0, bytes ? bytes[l] : nullptr, palette_crc, found)) return false;
+        if (found.paletted && !allow_paletted) return false;
         out[l].data = found.data;
         out[l].bytes = found.size;
     }
+    return true;
+}
+
+// The same for a layer's query (nue::d3d9::ReadyTextureQuery / ReadyLevel, nue-engine src/legacy/d3d9/include/nue/d3d9_layer.hpp), written against the fields so this header needs neither:
+// Query { d3d_format, width, height, levels, level_crc32, level_bytes, level_size }, Level { data, bytes }. At most 16 levels (the game's textures have 1 to 8).
+template <class Query, class Level>
+inline bool fill_ready_levels(PackStorage& storage, const Query& q, Level* out, bool allow_paletted = false) {
+    constexpr uint32_t kMaxLevels = 16;
+    if (q.levels == 0 || q.levels > kMaxLevels) return false;
+    ReadyLevelPtr found[kMaxLevels];
+    if (!find_ready_levels(storage, q.d3d_format, q.width, q.height, q.levels, q.level_crc32, q.level_bytes, q.level_size, 0, found, allow_paletted)) return false;
+    for (uint32_t l = 0; l < q.levels; ++l) { out[l].data = found[l].data; out[l].bytes = found[l].bytes; }
     return true;
 }
 

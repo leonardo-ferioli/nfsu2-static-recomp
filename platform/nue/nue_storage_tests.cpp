@@ -978,6 +978,22 @@ void test_gpu_store(const fs::path& work) {
         check(t != nullptr && !nue_backend::find_ready_levels(*t, gpu_store::kD3dDxt1, 8, 8, 4, crcs, ptrs, sizes, 0, out), "a level more than the store has: the whole texture misses");
         const uint32_t wrong[3] = {crcs[0], crcs[1] ^ 1u, crcs[2]};
         check(t != nullptr && !nue_backend::find_ready_levels(*t, gpu_store::kD3dDxt1, 8, 8, 3, wrong, nullptr, sizes, 0, out), "one level that is not in the store: miss");
+        // the layer's query shape (nue::d3d9::ReadyTextureQuery / ReadyLevel: same field names), and the paletted rule
+        struct FakeQuery { uint32_t d3d_format, width, height, levels; const uint32_t* level_crc32; const void* const* level_bytes; const uint32_t* level_size; };
+        struct FakeLevel { const void* data = nullptr; uint32_t bytes = 0; };
+        FakeQuery q{gpu_store::kD3dDxt1, 8, 8, 3, crcs, ptrs, sizes};
+        FakeLevel lv[3];
+        check(t != nullptr && nue_backend::fill_ready_levels(*t, q, lv) && lv[0].bytes == 64 && lv[1].bytes == 16 && std::memcmp(lv[2].data, b2.data(), 16) == 0, "the layer's query is answered level by level through the same lookup");
+        q.levels = 0;
+        check(t != nullptr && !nue_backend::fill_ready_levels(*t, q, lv), "a query without levels is a miss");
+        q.levels = 17;
+        check(t != nullptr && !nue_backend::fill_ready_levels(*t, q, lv), "so is one with more levels than any texture has");
+        nue_backend::ReadyLevelPtr pal_out[1];
+        const uint32_t pcrc[1] = {gpu_store::crc32(p8.data(), p8.size())};
+        const void* pptr[1] = {p8.data()};
+        const uint32_t psize[1] = {uint32_t(p8.size())};
+        check(!nue_backend::find_ready_levels(*packs, gpu_store::kD3dP8, 8, 8, 1, pcrc, pptr, psize, pal1, pal_out) && nue_backend::find_ready_levels(*packs, gpu_store::kD3dP8, 8, 8, 1, pcrc, pptr, psize, pal1, pal_out, true),
+              "a palettised level is never handed out unless asked for");
     }
     write_file(pack_dir / "textures.astc4x4", store);
     nue_backend::PackStorage* loose = nullptr;
