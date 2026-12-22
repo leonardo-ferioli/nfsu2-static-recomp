@@ -1,7 +1,7 @@
 # One launcher, three editions (design, not implemented)
 
 Status: design only. Nothing here is built until a console edition boots on its own, headless (as `speed_fast64 --boot64` boots the PC
-game today). The static recompilation of the Xbox and PlayStation 2 executables is being started by the translated-code sessions; this
+game today). The static recompilation of the Xbox and PlayStation 2 executables has no owner yet (the user will say which session does it); this
 note says how the launcher would pick between the three once they exist.
 
 ## Words
