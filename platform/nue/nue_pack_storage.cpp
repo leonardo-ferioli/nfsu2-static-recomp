@@ -46,6 +46,10 @@ struct Entry {
     std::shared_ptr<Blob> blob;     // the cache's reference (guarded by Impl::cache_mutex_)
     std::list<Entry*>::iterator lru;
     bool cached = false;
+    std::weak_ptr<Blob> live;       // a raw entry's mapping while anything (a handle, the kept list) holds it: the next open reuses it instead of mapping again (guarded by cache_mutex_)
+    std::shared_ptr<Blob> mapped;   // the kept mapping of a raw entry (guarded by cache_mutex_)
+    std::list<Entry*>::iterator map_lru;
+    bool map_kept = false, map_logged = false;
     std::atomic<bool> broken{false};            // a rebuild failed: the file is the inner storage's from now on (or an error when it has none)
     std::atomic<uint64_t> known_size{~0ull};   // the size of the rebuilt file once it has been rebuilt or measured (a stat does not need the bytes)
 };
@@ -304,6 +308,8 @@ public:
     bool has_package(std::string_view p) override { return find(p) != nullptr; }
     void drop_cache() override {
         std::lock_guard lock(cache_mutex_);
+        for (Entry* e : map_lru_) { e->mapped.reset(); e->map_kept = false; }
+        map_lru_.clear();
         for (Entry* e : lru_) { e->blob.reset(); e->cached = false; }
         lru_.clear();
         stats_.cached_bytes = 0;
@@ -567,8 +573,57 @@ private:
         return blob;
     }
 
+    // A stored file of an archive: its mapping is made once and reused by every open while anything holds it (a handle) or while it is among the most recently used
+    // `kept_mappings` ones. A mapping costs no resident memory (the operating system's page cache is the cache) but each is a mapping of the process: the games opens the
+    // big streaming files over and over, and a new mmap + munmap of 100 MB on the game's thread for every open is what this avoids; the cap keeps the count of mappings bounded.
+    std::shared_ptr<Blob> acquire_raw(Entry& entry, std::string& why) {
+        {
+            std::lock_guard lock(cache_mutex_);
+            if (auto live = entry.live.lock()) { ++stats_.mapping_reuses; keep_mapping(entry, live); return live; }
+        }
+        std::lock_guard map_lock(entry.rebuild);   // one mapping at a time of this entry: a second opener waits for it and reuses it
+        {
+            std::lock_guard lock(cache_mutex_);
+            if (auto live = entry.live.lock()) { ++stats_.mapping_reuses; keep_mapping(entry, live); return live; }
+        }
+        const auto started = std::chrono::steady_clock::now();
+        auto mapped = map_raw(entry, why);
+        if (!mapped) {
+            entry.broken = true;
+            if (options_.log) options_.log("pack: " + entry.display + " (stored, " + mib(entry.archive_size) + ") cannot be mapped: " + why);
+            std::lock_guard lock(cache_mutex_);
+            ++stats_.failures;
+            stats_.last_failure = entry.display + ": " + why;
+            return nullptr;
+        }
+        bool first = false;
+        {
+            std::lock_guard lock(cache_mutex_);
+            ++stats_.mappings;
+            entry.live = mapped;
+            keep_mapping(entry, mapped);
+            first = !entry.map_logged;
+            entry.map_logged = true;
+        }
+        if (first && options_.log && entry.archive_size >= options_.log_min_bytes)   // once per file, not on every open
+            options_.log("pack: mapped " + entry.display + " (stored, " + mib(entry.archive_size) + ") in " + std::to_string(micros_since(started) / 1000) + " ms");
+        return mapped;
+    }
+    void keep_mapping(Entry& entry, const std::shared_ptr<Blob>& blob) {   // cache_mutex_ held
+        entry.mapped = blob;
+        if (entry.map_kept) map_lru_.splice(map_lru_.end(), map_lru_, entry.map_lru);
+        else { map_lru_.push_back(&entry); entry.map_lru = std::prev(map_lru_.end()); entry.map_kept = true; }
+        while (map_lru_.size() > std::max<size_t>(1, options_.kept_mappings)) {
+            Entry* victim = map_lru_.front();
+            map_lru_.pop_front();
+            victim->mapped.reset();   // still mapped while a handle holds it (live), unmapped when the last one closes
+            victim->map_kept = false;
+        }
+    }
+
     // The game's file from its package: from the cache, or rebuilt (and cached when it fits the budget).
     std::shared_ptr<Blob> acquire(Entry& entry, std::string& why) {
+        if (entry.raw) return acquire_raw(entry, why);
         {
             std::lock_guard lock(cache_mutex_);
             if (entry.blob) { ++stats_.cache_hits; touch(entry); return entry.blob; }
@@ -579,22 +634,6 @@ private:
             if (entry.blob) { ++stats_.cache_hits; touch(entry); return entry.blob; }
         }
         const auto started = std::chrono::steady_clock::now();
-        if (entry.raw) {   // a stored file of an archive: mapped where it is, not cached (the operating system's page cache is the cache)
-            auto mapped = map_raw(entry, why);
-            if (!mapped) {
-                entry.broken = true;
-                if (options_.log) options_.log("pack: " + entry.display + " (stored, " + mib(entry.archive_size) + ") cannot be mapped: " + why);
-                std::lock_guard lock(cache_mutex_);
-                ++stats_.failures;
-                stats_.last_failure = entry.display + ": " + why;
-            } else if (options_.log && entry.archive_size >= options_.log_min_bytes) {
-                uint64_t rss = 0, peak = 0;
-                const bool known = resident_kib(rss, peak);
-                options_.log("pack: mapped " + entry.display + " (stored, " + mib(entry.archive_size) + ") in " + std::to_string(micros_since(started) / 1000) + " ms" +
-                             (known ? "; process resident " + mib(rss << 10) + ", peak " + mib(peak << 10) : std::string()));
-            }
-            return mapped;
-        }
         uint64_t rss_before = 0, peak_before = 0;
         const bool measure_memory = options_.log && resident_kib(rss_before, peak_before);
         if (measure_memory) reset_resident_peak();
@@ -685,6 +724,7 @@ private:
     std::map<std::string, std::shared_ptr<Entry>> packages_;        // folded relative path of the game's file -> its package
     std::map<std::string, std::vector<Child>> tree_;                 // folded folder -> what the packages put in it
     std::mutex cache_mutex_;
+    std::list<Entry*> map_lru_;                                      // raw entries whose mapping is kept, least recently used first
     std::list<Entry*> lru_;                                          // entries holding a blob, least recently used first
     PackStats stats_;
     std::mutex handles_mutex_;

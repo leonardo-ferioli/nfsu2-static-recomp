@@ -34,6 +34,7 @@ struct PackOptions {
     std::string game_root = "data";             // the root of the inner storage the packages stand for
     PackPolicy policy = PackPolicy::loose_first;
     bool prefer_stored = true;                  // an archive that holds both the game's own file and a package of it serves the file (mapped in place: no rebuild), the package only backs it up
+    size_t kept_mappings = 64;                  // stored files of an archive whose mapping is kept after the last handle closes (most recently used): reopening them reuses it
     uint64_t cache_bytes = 256ull << 20;        // rebuilt files kept for the next open; one bigger than this is rebuilt on every open
     // Measurements for the log (a phone's memory): every rebuild and every mapping of a stored entry at least `log_min_bytes` big is reported with its time and,
     // where the system tells it (Linux, Android), the process' resident memory and its peak during the operation. Called from the game's loader threads.
@@ -48,6 +49,7 @@ struct PackStats {
     uint64_t cached_bytes = 0, peak_cached_bytes = 0;
     uint64_t rebuild_microseconds = 0;          // all rebuilds together
     uint64_t last_rebuild_bytes = 0, last_rebuild_microseconds = 0;
+    uint64_t mappings = 0, mapping_reuses = 0;  // stored files mapped, and opens that reused a mapping that was still alive
     uint64_t failures = 0;                      // packages that could not be rebuilt (damaged, or not exportable): their files come from the inner storage
     std::string last_failure;
 };

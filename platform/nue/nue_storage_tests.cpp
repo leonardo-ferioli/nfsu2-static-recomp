@@ -449,6 +449,7 @@ void test_packages(const fs::path& work) {
 
 // ---- 3. the load order of the app: mods > packs/patch > packs/main > the user's copy
 
+size_t g_kept_mappings = 64;   // PackOptions::kept_mappings of the stacks below
 bool g_prefer_stored = false;   // PackOptions::prefer_stored of the stacks below (the older cases test the package-first behaviour)
 
 std::unique_ptr<Storage> app_stack(const fs::path& documents, const std::vector<fs::path>& pack_roots, const fs::path& mods, nue_backend::PackStorage** packs_out = nullptr) {
@@ -461,6 +462,7 @@ std::unique_ptr<Storage> app_stack(const fs::path& documents, const std::vector<
     for (const auto& r : pack_roots) o.package_roots.push_back(r.string());
     o.policy = PackPolicy::pack_first;
     o.prefer_stored = g_prefer_stored;
+    o.kept_mappings = g_kept_mappings;
     std::string error;
     auto packs = nue_backend::make_pack_storage(std::move(inner), o, &error);
     if (!packs) { std::fprintf(stderr, "make_pack_storage: %s\n", error.c_str()); return nullptr; }
@@ -825,6 +827,49 @@ void test_stored_originals_preferred(const fs::path& work) {
     check(s2 != nullptr && slurp(*s2, "data:GLOBAL/A.BUN") == bun && packs2->stats().rebuilds == 1, "prefer_stored off: the package is rebuilt");
     nue_assets_context_destroy(ctx);
 }
+
+// ---- 8. a stored file is mapped once, not on every open
+
+void test_mapping_reuse(const fs::path& work) {
+    const fs::path empty_game = work / "mr_game", obb_dir = work / "mr_obb";
+    fs::create_directories(empty_game);
+    const auto big = noise(400000, 21), other = noise(30000, 22), third = noise(5000, 23);
+    write_file(obb_dir / "main.1.org.nue.test.obb", make_zip({{"TRACKS/BIG.BUN", big}, {"SOUND/other.mus", other}, {"SOUND/third.mus", third}}));
+    nue_backend::PackStorage* packs = nullptr;
+    auto s = app_stack(empty_game, {obb_dir / "main.1.org.nue.test.obb"}, {}, &packs);
+    check(s != nullptr && packs != nullptr, "a stack over an archive of stored files");
+    if (!s) return;
+    for (int i = 0; i < 20; ++i) check(slurp(*s, "data:TRACKS/BIG.BUN") == big, "the same bytes every open");   // the game opens its streaming files over and over
+    check(packs->stats().mappings == 1 && packs->stats().mapping_reuses == 19, "twenty opens, one mapping (the handles closed in between: the kept mapping is reused)");
+    auto h1 = s->open("data:TRACKS/BIG.BUN", open_flags::read), h2 = s->open("data:TRACKS/BIG.BUN", open_flags::read);
+    check(h1 && h2 && packs->stats().mappings == 1, "two handles at once share it");
+    std::vector<std::byte> a(100), b(100);
+    size_t n = 0;
+    check(s->read_at(h1.value, 1000, a, n) == Status::ok && s->read_at(h2.value, 1000, b, n) == Status::ok && a == b && std::memcmp(a.data(), big.data() + 1000, 100) == 0, "both read the same bytes");
+    s->close(h1.value);
+    s->close(h2.value);
+    packs->drop_cache();
+    check(slurp(*s, "data:TRACKS/BIG.BUN") == big && packs->stats().mappings == 2, "after drop_cache the next open maps again");
+    // a cap of one kept mapping: opening another file lets go of the first one
+    g_kept_mappings = 1;
+    nue_backend::PackStorage* capped = nullptr;
+    auto c = app_stack(empty_game, {obb_dir / "main.1.org.nue.test.obb"}, {}, &capped);
+    g_kept_mappings = 64;
+    check(c != nullptr && capped != nullptr, "a stack with one kept mapping");
+    if (!c) return;
+    slurp(*c, "data:TRACKS/BIG.BUN");
+    slurp(*c, "data:SOUND/other.mus");
+    slurp(*c, "data:TRACKS/BIG.BUN");
+    check(capped->stats().mappings == 3 && capped->stats().mapping_reuses == 0, "with one kept mapping a second file evicts the first (three mappings, none reused)");
+    auto held = c->open("data:SOUND/third.mus", open_flags::read);   // third evicts BIG's kept mapping, which is still alive while `held` holds third's, not BIG's
+    auto big_h = c->open("data:TRACKS/BIG.BUN", open_flags::read);
+    const uint64_t before = capped->stats().mappings;
+    auto big_h2 = c->open("data:TRACKS/BIG.BUN", open_flags::read);
+    check(held && big_h && big_h2 && capped->stats().mappings == before && capped->stats().mapping_reuses >= 1, "a mapping still held by a handle is reused even when it is no longer kept");
+    if (held) c->close(held.value);
+    if (big_h) c->close(big_h.value);
+    if (big_h2) c->close(big_h2.value);
+}
 }  // namespace
 
 int main() {
@@ -845,6 +890,7 @@ int main() {
     test_expansion_files(work);
     test_whole_game_archive(work);
     test_stored_originals_preferred(work);
+    test_mapping_reuse(work);
     nue_shutdown();
     std::error_code ec;
     fs::remove_all(work, ec);
