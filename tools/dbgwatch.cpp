@@ -63,6 +63,26 @@ int main(int argc, char** argv) {
         return ok;
     };
     auto rd = [&](uint64_t a) { uint32_t v = 0; SIZE_T n; ReadProcessMemory(pi.hProcess, (LPCVOID)a, &v, 4, &n); return v; };
+    auto guest_stack = [&](const CONTEXT& c) {
+        // the guest ESP is in one of the host registers: print every register that points at a stack of return addresses
+        const DWORD64 regs[16] = {c.Rax, c.Rcx, c.Rdx, c.Rbx, c.Rsp, c.Rbp, c.Rsi, c.Rdi, c.R8, c.R9, c.R10, c.R11, c.R12, c.R13, c.R14, c.R15};
+        static const char* names[16] = {"rax","rcx","rdx","rbx","rsp","rbp","rsi","rdi","r8","r9","r10","r11","r12","r13","r14","r15"};
+        for (int i = 0; i < 16; ++i) {
+            uint32_t v = (uint32_t)regs[i];
+            if (i == 4 || v < 0x10000 || (v & 3)) continue;
+            uint32_t buf[96]; SIZE_T n = 0;
+            if (!ReadProcessMemory(pi.hProcess, (LPCVOID)(kArena + v), buf, sizeof buf, &n) || n < sizeof buf) continue;
+            int hits = 0; std::string line;
+            for (int k = 0; k < 96; ++k) {
+                uint32_t x = buf[k];
+                if (x >= 0x401005 && x < 0x783000) {
+                    uint8_t op[5]; SIZE_T m = 0;
+                    if (ReadProcessMemory(pi.hProcess, (LPCVOID)(kArena + x - 5), op, 5, &m) && m == 5 && (op[0] == 0xE8)) { char t[32]; std::snprintf(t, sizeof t, " +%d:%x", k * 4, x); line += t; ++hits; }
+                }
+            }
+            if (hits >= 2) std::fprintf(log, "          %s=%x stack:%s\n", names[i], v, line.c_str());
+        }
+    };
     int traps = 0;
     bool done = false;
     DEBUG_EVENT ev;
@@ -93,26 +113,7 @@ int main(int argc, char** argv) {
                 std::fprintf(log, "%9.3f TRAP thread %lu rip %llx dr6 %llx", now_ms(), ev.dwThreadId, (unsigned long long)c.Rip, (unsigned long long)c.Dr6);
                 for (uint64_t w : watch) std::fprintf(log, " [%llx]=%08x", (unsigned long long)(w - kArena), rd(w));
                 std::fprintf(log, "\n");
-                if (traps <= stackTraps || (stackEvery && traps % stackEvery == 0)) {
-                    // the guest ESP is in one of the host registers: print every register that points at a stack of return addresses
-                    const DWORD64 regs[16] = {c.Rax, c.Rcx, c.Rdx, c.Rbx, c.Rsp, c.Rbp, c.Rsi, c.Rdi, c.R8, c.R9, c.R10, c.R11, c.R12, c.R13, c.R14, c.R15};
-                    static const char* names[16] = {"rax","rcx","rdx","rbx","rsp","rbp","rsi","rdi","r8","r9","r10","r11","r12","r13","r14","r15"};
-                    for (int i = 0; i < 16; ++i) {
-                        uint32_t v = (uint32_t)regs[i];
-                        if (i == 4 || v < 0x10000 || (v & 3)) continue;
-                        uint32_t buf[96]; SIZE_T n = 0;
-                        if (!ReadProcessMemory(pi.hProcess, (LPCVOID)(kArena + v), buf, sizeof buf, &n) || n < sizeof buf) continue;
-                        int hits = 0; std::string line;
-                        for (int k = 0; k < 96; ++k) {
-                            uint32_t x = buf[k];
-                            if (x >= 0x401005 && x < 0x783000) {
-                                uint8_t op[5]; SIZE_T m = 0;
-                                if (ReadProcessMemory(pi.hProcess, (LPCVOID)(kArena + x - 5), op, 5, &m) && m == 5 && (op[0] == 0xE8)) { char t[32]; std::snprintf(t, sizeof t, " +%d:%x", k * 4, x); line += t; ++hits; }
-                            }
-                        }
-                        if (hits >= 2) std::fprintf(log, "          %s=%x stack:%s\n", names[i], v, line.c_str());
-                    }
-                }
+                if (traps <= stackTraps || (stackEvery && traps % stackEvery == 0)) guest_stack(c);
                 c.Dr6 = 0; c.ContextFlags = CONTEXT_DEBUG_REGISTERS; SetThreadContext(h, &c);
                 break;
             }
@@ -125,6 +126,10 @@ int main(int argc, char** argv) {
                     if (kv.first != ev.dwThreadId) SuspendThread(kv.second);
                     GetThreadContext(kv.second, &c);
                     std::fprintf(log, "          thread %lu rip %llx rsp %llx r8 %llx\n", kv.first, (unsigned long long)c.Rip, (unsigned long long)c.Rsp, (unsigned long long)c.R8);
+                }
+                {
+                    CONTEXT cf{}; cf.ContextFlags = CONTEXT_FULL;
+                    if (GetThreadContext(threads[ev.dwThreadId], &cf)) { std::fprintf(log, "          faulting thread guest stack candidates:\n"); guest_stack(cf); }
                 }
                 for (auto& kv : threads) if (kv.first != ev.dwThreadId) ResumeThread(kv.second);
                 break;

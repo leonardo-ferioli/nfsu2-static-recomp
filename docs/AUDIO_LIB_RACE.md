@@ -98,8 +98,8 @@ boot: 158 at the call that takes the library, 48 in the pump). So the race is no
 the process is the fraction of those in which the first one to leave clears the context the other is reading.
 
 **The one boot that ended with the fix** stopped about three seconds after DirectSound was created, before the first audio bank was bound
-(12 lines of output where the library's crashes have 23); none of the nine crashes with the lock off looks like that. It is a different failure (see
-"Other failures looked at"): it was looked for with `tools/dbgwatch.cpp` and the result is below.
+(12 lines of output where the library's crashes have 23); none of the nine crashes with the lock off looks like that. It is a different failure: the
+access violation at 0xAAAAAAAE in 0x465600 described under "Other failures looked at".
 
 ### What it does not do
 
@@ -114,9 +114,19 @@ the process is the fraction of those in which the first one to leave clears the 
 * **`fast64_boot`: "DIFFERENT after 57 imports"** (about one run in six). The comparison is of the sequence of imports of all threads; the audio thread
   starts to call DirectSound while the main thread is still importing, and which of the two reaches a given import first is up to the scheduler.
   That is a property of comparing two multi-threaded runs; it does not involve the library and this change does not touch it.
-* **A stop at 0x465600** seen at start (`[arg + 0xc]` = 0xAAAAAAAA, the allocator's fill): a stream object read before it was set up, a library user on
-  the same two threads. It may be the same family (two threads in the library, one of which frees or rebuilds a stream); it was not reproduced here.
-  Run the scenario again with this change and read the log: if it comes back, it is another bug.
+* **A stop at 0x465600** (the console-hub session's second form, the one that touch-screen saw at start). It is **not** the sound library and this change
+  does not touch it. It was captured twice with the fix on (1 boot of 104 in the batch above, and 2 of 121 boots run under `tools/dbgwatch.cpp`, which prints the guest stack at the fault), each on the main thread, at 2.3 s and 8.5 s into the boot in the two captured under the tool,
+  as an access violation at guest address 0xAAAAAAAE (`mov esi, [eax + 4]` at 0x46562b with `eax = [ebx + 0xc]` = 0xAAAAAAAA, the fill the game's
+  allocator gives a new block). The guest stack of the main thread at the fault, both times: `0x54c014` -> `0x6fea6d` -> `0x6fe7b8` -> ... -> `0x465546` -> `0x6f7740` ->
+  `0x6f74a0` -> `0x6f7c4a` -> `0x6f8284` -> `0x6f753d` -> `0x6f7f82` -> `0x531e72` -> `0x6fed08` -> `0x6fe9c9` -> `0x6fe8c3` (a method at 0x6fe8a6 that passes
+  its stream object, `[this + 0x30]`) -> `0x465600`.
+  What the function does: it takes the object's `STRM` header (`[obj]`, tag at +0), reads the remaining size `[obj + 8]` and the current block `[obj + 0xc]`,
+  dereferences the block (`[block + 4]`) and **only then** enters the critical section of the header (`0x6f55dd`, `EnterCriticalSection` on header + 4),
+  to subtract from `[obj + 8]`. So the block pointer is read, and used, outside the lock that guards it, in the main thread, while another thread of the game
+  (the loaders, or the audio thread) may be changing the object. It is the same family as the library's (the game reads shared state before it takes the
+  lock that guards it, and it only shows with cores to run two threads at once) but it is another piece of code, in the game's stream/chunk container, and no
+  lock word of the sound library is involved. It was not fixed here: that is a second change of the translated code (the read before the lock at 0x465627 would have
+  to move after the call at 0x465641), with its own measurement. Where it shows: about 1 boot in 100 with the padded `FrontB`, 0 of 68 with the PC's files.
 
 ## Reproducing
 
