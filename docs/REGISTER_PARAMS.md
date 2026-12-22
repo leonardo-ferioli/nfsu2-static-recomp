@@ -138,6 +138,9 @@ function or on a CRT helper, 5 are return sites), and such a block is entered fr
 * the dispatch of both hosts checks those entries (`ent_<page>`'s switch; on aarch64 also the hash table's miss path, which never puts one in the
   transfer cache), so a cache hit is never such a block;
 * a prediction (return site, jump-table block) names one only if the transfer keeps its flags.
+* a mod hook's own transfers (the return of a hook of mode `function`, a handler's redirection) keep what was live at the hooked instruction: the
+  handler is native code and leaves the flag bytes alone. The return of a function hook also tries the function's return sites first, like a
+  RETURN (a hooked function may be entered tens of thousands of times a frame).
 
 A violation stops with "dynamic transfer to 0x..., a block that reads flags the transfer did not keep" (`flag_entry_violation`, a `Fault` like the
 missing instruction), instead of running on with stale flags. Outside the image the assumption is the calling convention: code that the translation

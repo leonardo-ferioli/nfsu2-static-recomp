@@ -163,6 +163,8 @@ class Program:
         self.callind = set()       # instructions with a CALLIND
         self.branchind = set()     # instructions with a BRANCHIND
         self.flag_entries = {}     # block entry -> arithmetic flags it reads before writing them (ENTRY_CHECK)
+        self.hook_returns = set()  # function entries with a hook of mode "function" (add_external)
+        self.hook_candidates = {}  # such an entry -> likely return sites, as ret_candidates
 
     def note(self, raw):
         a, n = raw["a"], raw["n"]
@@ -213,6 +215,7 @@ class Program:
         for e in mods.get("nops", []):
             ext.add(e["insn"])
         self.mod_points = set(ext)
+        self.hook_returns = {h["begin"] for h in mods.get("hooks", []) if h.get("mode") == "function"}
         self.nop_insns = {e["insn"] for e in mods.get("nops", [])}
 
         def numbers(node):
@@ -277,9 +280,9 @@ class Program:
         self.predict_returns(manifest)
         self.block_list = sorted(self.blocks)
 
-    def predicted_returns(self, ret):
-        """The return sites a RETURN tries before the dispatch, most likely first."""
-        cands = self.ret_candidates.get(ret, [])
+    def predicted_returns(self, ret, hook=False):
+        """The return sites a RETURN (or the return of a function hook at `ret`) tries before the dispatch, most likely first."""
+        cands = (self.hook_candidates if hook else self.ret_candidates).get(ret, [])
         if not HEAT or not cands:
             return cands[:PREDICT_MAX]
         ranked = sorted(range(len(cands)), key=lambda i: (-HEAT.get(cands[i], 0), i))
@@ -349,13 +352,17 @@ class Program:
                 src = owner(a)
                 if src is not None and src != target:
                     tails.setdefault(target, set()).add(src)
+        def candidates(f):
+            return list(dict.fromkeys(sites.get(f, []) + [s for g in sorted(tails.get(f, ())) for s in sites.get(g, [])]))
         for r in self.returns:
             f = owner(r)
             if f is None:
                 continue
-            cands = list(dict.fromkeys(sites.get(f, []) + [s for g in sorted(tails.get(f, ())) for s in sites.get(g, [])]))
+            cands = candidates(f)
             if cands:
                 self.ret_candidates[r] = cands
+        # A mod hook that stands for a whole function returns to the function's callers itself (mod_prologue, mode "function").
+        self.hook_candidates = {a: candidates(a) for a in self.hook_returns if a in entries}
 
 
 def written_flags(insns):
@@ -399,6 +406,17 @@ def make(GF):
         def instruction(self, ins):
             self.cur = ins
             text = super().instruction(ins)
+            if ENTRY_CHECK and "TAIL_DYNAMIC(" in text:
+                # A mod hook's own transfers (mod_prologue: the return of a hook that stands for the function, a handler's redirection). The handler
+                # is native code and leaves the flag bytes alone, so what was live at the hooked instruction is still what the register file
+                # holds: that is what the transfer keeps. The return of a function hook tries the function's return sites like a RETURN would.
+                kept = self.prog.flag_need(ins.addr)
+                pred = ""
+                if PREDICT_MAX:
+                    for t in [t for t in self.prog.predicted_returns(ins.addr, hook=True) if not self.prog.flag_need(t) & ~kept]:
+                        self.referenced.add(t)
+                        pred += f"if(t__==0x{t:x}u)[[clang::musttail]] return blk_{t:x}(ARGS);"
+                text = text.replace("TAIL_DYNAMIC(ra_);", f"TAIL_PRED(ra_,{pred},0x{kept:x}u);").replace("TAIL_DYNAMIC(c.pc);", f"TAIL_PRED(c.pc,,0x{kept:x}u);")
             parts = text.split("SPILL();")
             if len(parts) > 1:
                 text = parts[0] + "".join(("SPILL_OUT();" if i % 2 == 0 else "SPILL_IN();") + p for i, p in enumerate(parts[1:]))
