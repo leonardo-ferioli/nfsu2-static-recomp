@@ -119,16 +119,26 @@ requires the bundle loaded, the console's loading screen up with its drawing and
 - the drawings are DYNTEX textures, which the game streams only for what its own code asks; the hub builds them into a pack of its own,
   resident in GLOBALB (`Global\ConsolePads.tpk`: the twenty drawings of the disc, pads by language and guide lines, and wheels).
 
-### Open: an occasional crash in the game's audio with a hub's FrontB (2026-12-20)
+### Open: an occasional crash in the game's audio when FrontB is a little bigger (2026-12-20, narrowed down 2026-12-21)
 
 With a hub folder in front of the game's, the headless boot (above) ends by itself in roughly one run in eleven (13 of about 140 runs
 with the hub's FrontB; 0 of 68 with the PC's), within its first 40 seconds, on the game's main thread wherever it was looked at, and always
-in its audio code. Two forms: `FUN_00739130` (from the sound update `FUN_00483b40` -> `FUN_00482350`) reading `[0x8b7bb0] + 0x38` with that global
-null, and `FUN_00465600` (a "STRM" stream's step) with `[its argument + 0xc]` holding 0xAAAAAAAA, the fill of the game's allocator.
-Narrowed down so far: it needs the hub's `FRONTEND\FrontB.lzc` only (1 of 20 with nothing else, 0 of 20 with only its GLOBALB); it happens
-with none of the module's hooks installed, and without the hub's own bundle; slowing the main thread does not bring it out. The screen up
-at that point is `MC_Bootup.fng` on both builds. Not found: what the console's front end does differently to the audio there. A crash
-at a loading screen that the user saw before these fixes had the second form.
+in its audio code. Two forms: `FUN_00739130` (from the sound update `FUN_00483b40` -> `FUN_00482350`; it calls the stream's callback
+`FUN_0046c3e0`, which services the stream through `FUN_0046c130` when the stream's byte +0x65 is set) reading `[0x8b7bb0] + 0x38` with that
+global null, and `FUN_00465600` (a "STRM" stream's step) with `[its argument + 0xc]` holding 0xAAAAAAAA, the fill the game's allocator
+gives every new block (`FUN_0043fc80`, the pool's byte +0x38, set to 1 when a pool is made: the retail game fills too).
+
+**It is not the console's screens: it is the size of the unpacked file.** The PC's own FrontB with a chunk of zeros added at its end, to
+the size of the Xbox hub's (5,969,360 -> 5,987,280 bytes, 17,920 more), does it too: 3 of 32 runs, the first form. The same PC data
+packed again by this project's compressor at its own size: 0 of 16. So neither the consoles' screens nor the packing: something in
+the game or in the port depends on where things land in the game's heap, and on timing. It needs none of the module's hooks nor the hub's
+bundle, and only FrontB (0 of 20 with the hub's GLOBALB alone, which is 190 KB bigger). The screen up at that point is `MC_Bootup.fng`.
+Not found: what reads a stream before it is set up. A crash at a loading screen that the user saw before the fixes had the second form.
+
+To try it: unpack the PC's `FRONTEND\FrontB.lzc` (tools/jdlz.py), append a chunk `00 00 00 00` + size 17,912 + that many zeros, pack it
+again, put it as `FRONTEND\FrontB.lzc` in an otherwise empty folder and give that folder to the headless boot as the hub folder, with no
+hub installed. What this means for the hub: while it replaces the game's files it moves the game's heap; with the consoles' screens in
+the module's own memory and the game's files as they are, it does not.
 
 ### The Controls screen (`UI_OptionsController.fng`)
 
