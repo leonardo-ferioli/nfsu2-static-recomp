@@ -7,7 +7,7 @@
 //
 // Acceptance (per TEXTURE: all its levels go in the store, or none and the texture stays on the layer's exact RGBA8 path, a miss that costs nothing new): every level of it has
 // (a) a largest error over R, G, B and A of at most T (--max-error, default 8), (b) the decoded alpha equal to the source's wherever that is 0 or 255, (c) no texel whose alpha, in the source
-// and after encoding, lies on two sides of a reference r for any r in the band (default 120..136: the game's alpha test reference is not known; 128 and a margin of 8; --alpha-band 128,128 = exactly 128). P8 textures are never in.
+// and after encoding, lies on two sides of a reference r for any r in the band (default 87..103: the game's only alpha test is ALPHAREF 0x5F = 95, GREATER, measured by legacy-d3d9 in three captures, plus a margin of 8; --alpha-band 128,128 = exactly 128). P8 textures are never in.
 // The report is what the encoding lost against the decoded DXT (what the game shows today): per game format the PSNR of the distinct levels (minimum, 1st percentile, median),
 // the worst error of any channel, and for the formats with an alpha channel how many texels decode to an alpha that is not exactly the source's (and how many cross the 128 of an
 // alpha test), then the ten worst textures by name. Not part of the game. The packages are game data: nothing of them is in the repository.
@@ -66,7 +66,7 @@ nue_tex_quality parse_quality(const std::string& s) {
 }
 const char* quality_name(nue_tex_quality q) { static const char* n[] = {"fastest", "fast", "normal", "high", "best"}; return n[q]; }
 
-struct Settings { nue_tex_quality quality = NUE_TEX_QUALITY_HIGH; uint32_t flags = 0; bool palette_bgr = true; int max_error = 8; bool retry = true; int band_lo = 120, band_hi = 136; };
+struct Settings { nue_tex_quality quality = NUE_TEX_QUALITY_HIGH; uint32_t flags = 0; bool palette_bgr = true; int max_error = 8; bool retry = true; int band_lo = 87, band_hi = 103; };
 
 // The game's level as RGBA8. A paletted level is expanded with its palette (B, G, R, A in the file unless settings say otherwise).
 bool decode_source(const Job& j, const Settings& s, std::vector<uint8_t>& rgba) {
