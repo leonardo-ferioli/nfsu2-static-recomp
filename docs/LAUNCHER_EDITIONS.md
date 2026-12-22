@@ -1,4 +1,12 @@
-# One launcher, three editions (design, not implemented)
+# One launcher, three editions (DISCARDED)
+
+**Discarded on 2026-12-21.** The user does not want the Xbox or PlayStation 2 programs to run: the game is always the PC one, with its
+graphics and everything else; what is wanted from the consoles is their menus, extra assets and the like, shown when a console's
+controller is detected and switched to quickly. That is the console hub (modules/console_hub) with a switch at run time, not an
+edition. Nothing below is to be built: no `--edition`, no per-edition cores, no change to `nfsu2_fast64` for it. Kept as a record.
+
+---
+
 
 Status: design only. Nothing here is built until a console edition boots on its own, headless (as `speed_fast64 --boot64` boots the PC
 game today). The static recompilation of the Xbox and PlayStation 2 executables is the console-recomp session's work; this
