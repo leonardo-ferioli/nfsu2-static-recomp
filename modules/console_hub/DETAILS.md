@@ -182,6 +182,29 @@ Left as the PC has them: the garage's "View Rewards" (the consoles say "View Sig
 not another name), the controller entry (`CONTROLLER_TITLE_PS2` reads the same), and the entries the consoles add (split screen, their
 video options, another game's demo).
 
+### What a console's class does that the PC's does not (read in the code, 2026-12-22; nothing of it done yet)
+
+The consoles' screens run with the PC's classes, so whatever a console's class fills and the PC's leaves alone stays as the package has
+it. From the comparison of the three executables (console_recomp, out of the repository: `compare\DIFERENCIAS_CODIGO_PANTALLAS.md`,
+`CLASES_DE_PANTALLAS.md`), read in the code and not tried in the game:
+
+- **The race's HUD** (HUD_SingleRace, HUD_Drag, HUD_Drift, HUD_Short_Track): the same objects are named in the three; the only thing the
+  consoles add is the pad's texture in the three engage widgets, which the module already answers. **The pause menu and the results**:
+  nothing the consoles fill and the PC does not.
+- **UI_ReplayControl** (PC `FUN_004c0aa0`): the PC hides objects 0x7139516D and 0x5497B9BF; the consoles give the first its animation and
+  `UI_START`, the second `UI_REPLAY_SELECT_XBOX` or, on the PlayStation 2, `UI_REPLAY_SELECT` (0x93243268).
+- **MC_Bootup / MC_Main**: the title is `SAVELOAD_TITLE_XBOX` / `_PS2` where the PC pushes `_PC` (`FUN_004bebe0`); the consoles also dim
+  and restore the background (object 0x47FF4E7C).
+- **Prompts the PC moved to its help bar or to `UI_PC_Generic_Button_*`**, so the console's own object is left unfilled: UI_QRCarSelect
+  (`FilterType`; the PC fills `PC_FilterType` and its trigger icons), UI_InGame_WorldMap (0x21FFE496, 0xCBBC3F1A with `ACTIVATE_GPS` /
+  `DEACTIVATE_GPS`, 0x632B4FA8, 0xE8CA2E25; the PC's are in `FUN_0052d330`), UI_ChooseVinylLayer (`CUSTOMIZE`, `JOY_EVENT_CUSTOMIZE`,
+  0x76BD10F1), UI_Showcase_Preview (three buttons, 0xD0E625F2..F4 and 0x609FF3E8..EA).
+- **The Controls screen** has no class on the PC at all (Xbox `f6b30` / `e6b50` / `f6c90`, PlayStation 2 `204820` / `204cf8` / `2049e8`; the
+  callouts are written by `b6020` / `204ea8`).
+- **Only the Xbox**: a dialog when the pad in use is unplugged (`c18e0`, `ERROR_UNPLUGGED_CONTROLLER`).
+- Not wanted (the user's decisions, through the coordinating session): the consoles' video options and the other game's demo. Split
+  screen: not decided.
+
 ### Open: an occasional crash in the game's audio, which is not the hub's (2026-12-20 to 21)
 
 The headless boot (above) sometimes ends by itself within its first 40 seconds, on the game's main thread wherever it was looked at, in
