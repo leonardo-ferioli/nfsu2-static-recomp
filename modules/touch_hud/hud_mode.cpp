@@ -71,4 +71,22 @@ void set_current_hud_mode(HudMode mode) {
         g_generation.fetch_add(1, std::memory_order_acq_rel);
 }
 
+void HudModeNotifier::set(Sink sink, HudMode now) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    sink_ = std::move(sink);
+    told_ = false;
+    if (!sink_) return;
+    sink_(now);
+    told_ = true;
+    last_ = now;
+}
+
+void HudModeNotifier::changed(HudMode now) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!sink_ || (told_ && last_ == now)) return;
+    sink_(now);
+    told_ = true;
+    last_ = now;
+}
+
 }  // namespace nfsu2::hud

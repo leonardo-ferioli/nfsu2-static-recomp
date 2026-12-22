@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <string_view>
+#include <vector>
 
 using namespace nfsu2::hud;
 using nfsu2::platform::InputEvent;
@@ -108,6 +109,25 @@ int main() {
     check(hud_mode_generation() == g0 + 1, "the same mode again is not a change");
     set_current_hud_mode(HudMode::classic);
     check(current_hud_mode() == HudMode::classic && hud_mode_generation() == g0 + 2, "published: classic");
+
+    // ---- telling a listener (the console hub: the race HUD it gives the game follows whether the touch HUD is in use)
+    {
+        HudModeNotifier notifier;
+        std::vector<HudMode> told;
+        notifier.changed(HudMode::touch);
+        check(told.empty(), "no listener yet: nothing told");
+        notifier.set([&told](HudMode m) { told.push_back(m); }, HudMode::touch);
+        check(told.size() == 1 && told[0] == HudMode::touch, "a new listener is told the current mode at once");
+        notifier.changed(HudMode::touch);
+        check(told.size() == 1, "the same mode again is not told");
+        notifier.changed(HudMode::classic);
+        check(told.size() == 2 && told[1] == HudMode::classic, "a gamepad connected: told classic");
+        notifier.changed(HudMode::touch);
+        check(told.size() == 3 && told[2] == HudMode::touch, "the gamepad gone: told touch");
+        notifier.set(nullptr, HudMode::touch);
+        notifier.changed(HudMode::classic);
+        check(told.size() == 3, "the listener removed: nothing more told");
+    }
 
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
     std::printf("PASS hud_mode\n");

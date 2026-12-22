@@ -48,6 +48,15 @@ public:
     using PadSink = std::function<void(const PadOutput& state)>;
     void set_pad_sink(PadSink sink);
 
+    // Whether the touch HUD is in use now: true while the HUD is touch (no hardware keyboard and no gamepad connected, or hud=touch), false
+    // while it is classic. Safe from any thread.
+    bool touch_in_force() const;
+    // Told whether the touch HUD is in use: once at once (with touch_in_force()), then whenever it changes (a keyboard or a gamepad connected or
+    // disconnected). Called on the thread that pumps the input (the game's window thread) or, the first time, on the caller's; under a lock, so
+    // it must not call set_mode_sink itself. An empty function stops the calls. For the console hub: a gamepad -> the console's race HUD.
+    using ModeSink = std::function<void(bool touch_in_force)>;
+    void set_mode_sink(ModeSink sink);
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

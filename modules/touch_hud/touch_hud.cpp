@@ -343,6 +343,7 @@ struct TouchHud::Impl {
     fs::path assets_dir;                       // the touch assets folder ([touch] hud_layout's layout is there too)
     PadSink pad_sink;
     PadOutput last_output;
+    hud::HudModeNotifier mode_notifier;      // set_mode_sink's listener
 
     void publish() {   // under touch_mutex
         const PadOutput now = controls.output();
@@ -469,6 +470,7 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
         if (!m.feed.feed(e)) return;
         hud::set_current_hud_mode(m.selector.mode());
         m.report("");
+        m.mode_notifier.changed(m.selector.mode());
     });
 
     // The touch controls over the game: the user's images, drawn while the HUD is touch and a race or free roam is on screen; the layout from
@@ -569,6 +571,13 @@ platform::Input& TouchHud::game_input() {
 void TouchHud::set_pad_sink(PadSink sink) {
     std::lock_guard<std::mutex> lock(impl_->touch_mutex);
     impl_->pad_sink = std::move(sink);
+}
+
+bool TouchHud::touch_in_force() const { return hud::current_hud_mode() == hud::HudMode::touch; }
+
+void TouchHud::set_mode_sink(ModeSink sink) {
+    if (!sink) { impl_->mode_notifier.set(nullptr, hud::current_hud_mode()); return; }
+    impl_->mode_notifier.set([sink = std::move(sink)](hud::HudMode mode) { sink(mode == hud::HudMode::touch); }, hud::current_hud_mode());
 }
 
 uint32_t TouchHud::gfx_flags() const {

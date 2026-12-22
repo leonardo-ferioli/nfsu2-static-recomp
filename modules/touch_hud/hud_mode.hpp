@@ -14,6 +14,8 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
+#include <mutex>
 #include <string_view>
 
 namespace nfsu2::hud {
@@ -56,5 +58,19 @@ private:
 HudMode current_hud_mode();
 uint32_t hud_mode_generation();
 void set_current_hud_mode(HudMode mode);
+
+// Tells one listener the HUD mode: once with the current mode when the listener is set, then on every change. Thread-safe: set() and changed()
+// may run on different threads; the listener is called under a lock, so it must not call set() (it may read current_hud_mode()).
+class HudModeNotifier {
+public:
+    using Sink = std::function<void(HudMode mode)>;
+    void set(Sink sink, HudMode now);   // an empty sink stops the calls
+    void changed(HudMode now);          // a mode the listener was already told is not told again
+private:
+    std::mutex mutex_;
+    Sink sink_;
+    bool told_ = false;
+    HudMode last_ = HudMode::classic;
+};
 
 }  // namespace nfsu2::hud
