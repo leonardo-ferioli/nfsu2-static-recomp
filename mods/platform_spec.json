@@ -4,6 +4,8 @@
  "hooks": [
   {"name": "audio_bank_loader", "begin": 7475941, "end": null, "mode": "before", "pop": 0},
   {"name": "snd_lib_select", "begin": 7583264, "end": null, "mode": "function", "pop": 0, "comment": "0x73b620: the sound library's 'take the library / select a context'. audio_lib_claim.hpp makes the call that takes the library atomic (the game's check and set are two steps and two threads call the library)"},
-  {"name": "snd_pump_take", "begin": 7584046, "end": 7584056, "mode": "replace", "pop": 0, "comment": "0x73b92e: the audio thread's pump takes the library by storing -1 in the lock word; audio_lib_claim.hpp does it with a compare-exchange"}
+  {"name": "snd_pump_take", "begin": 7584046, "end": 7584056, "mode": "replace", "pop": 0, "comment": "0x73b92e: the audio thread's pump takes the library by storing -1 in the lock word; audio_lib_claim.hpp does it with a compare-exchange"},
+  {"name": "stream_queue_add", "begin": 4608190, "end": null, "mode": "before", "pop": 0, "comment": "0x4650be: the stream container's writer is about to add to a queue's count; stream_queue.hpp stores the chunk first when the queue is empty (the reader follows it without the lock)"},
+  {"name": "stream_queue_read", "begin": 4609575, "end": null, "mode": "before", "pop": 0, "comment": "0x465627: the reader has seen the count and loads the chunk; a load fence there"}
  ]
 }

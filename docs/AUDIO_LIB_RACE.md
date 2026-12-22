@@ -137,6 +137,16 @@ access violation at 0xAAAAAAAE in 0x465600 described under "Other failures looke
   itself (the guest stack at the fault passes through the game's own call-backs, `0x531e72`, called from inside the `STRM` code) running at a moment that varies with timing.
   Not explained; kept for its own session.
 
+  **Explained and closed (2026-12-22, `stream_queue.hpp`).** It was a second thread after all, on the two words the watchpoint did not cover. The container's
+  queues (0x10 bytes each, made by `0x477500`) hold the bytes waiting at +8 and the chunk to read next at +0xc, and `0x477500` never initialises +0xc. The
+  writer (`0x464fc0`) adds to +8 at 0x4650c7 and only then, when the queue was empty, stores +0xc at 0x4650d0. It is inside the critical section; the
+  reader (`0x465600`) looks at both before it enters it. Between the two stores it sees bytes waiting and follows 0xAAAAAAAA (or, later in the queue's
+  life, a chunk already given back). Moving the reader's load behind the lock would not be enough by itself for `0x47fc50`, which reads the pair the same way,
+  so the fix is in the writer: the hook `stream_queue_add` (before 0x4650be) stores the chunk first when the queue is empty.
+  `NFSU2_STREAM_QUEUE_ORDER=0` leaves the game's own order.
+  Measured with a test-only hook at 0x4650cc that sleeps 20 ms between the two stores (not in the repository): the game's order stops in 3 of 3 boots,
+  right after the third audio bank is bound, where the user's launcher run of build 00ff45e stopped; with the fix 0 of 3. No batch without the delay was run.
+
 ## Reproducing
 
 `tools/dbgwatch.cpp` (`clang++ -O1 tools/dbgwatch.cpp -o dbgwatch.exe`) runs a program under the debug API and arms a write watchpoint on guest
