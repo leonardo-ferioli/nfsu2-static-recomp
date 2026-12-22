@@ -2,6 +2,8 @@
  "comment": "Not a mod: hooks the platform needs in the translated code. audio_bank_loader runs when the game's audio-bank loader (0x7212e5) starts, while the bank is still as in the file, so the platform binds the bank's translated code (audio_banks.hpp, docs/AUDIO_MODULES_TRANSLATION.md).",
  "vars": [],
  "hooks": [
-  {"name": "audio_bank_loader", "begin": 7475941, "end": null, "mode": "before", "pop": 0}
+  {"name": "audio_bank_loader", "begin": 7475941, "end": null, "mode": "before", "pop": 0},
+  {"name": "snd_lib_select", "begin": 7583264, "end": null, "mode": "function", "pop": 0, "comment": "0x73b620: the sound library's 'take the library / select a context'. audio_lib_claim.hpp makes the call that takes the library atomic (the game's check and set are two steps and two threads call the library)"},
+  {"name": "snd_pump_take", "begin": 7584046, "end": 7584056, "mode": "replace", "pop": 0, "comment": "0x73b92e: the audio thread's pump takes the library by storing -1 in the lock word; audio_lib_claim.hpp does it with a compare-exchange"}
  ]
 }

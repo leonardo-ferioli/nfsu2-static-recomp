@@ -1,6 +1,7 @@
 #include "platform64.hpp"
 #include "atomic_ref_compat.hpp"
 #include "audio_banks.hpp"
+#include "audio_lib_claim.hpp"
 #include "frame_trace.hpp"
 #include "host_os.hpp"
 #include "speed.hpp"
@@ -85,6 +86,7 @@ void Platform64::load_image(){
     install_exception_imports();
     g_current=this;
     GuestPlatform::set_active(this);
+    audio_lib::attach();      // the sound library's lock taken atomically (audio_lib_claim.hpp)
     apply_speed_settings();   // NFSU2_SPEED=0 / NFSU2_SPEED_NATIVE_CALLS=0 keep every call on the loop (the comparison run)
     g_native_hook=speed_settings().native_calls?&native_call_hook:nullptr;
 }
@@ -102,6 +104,7 @@ Platform64::~Platform64(){
     stopping_=true;
     g_native_hook=nullptr;
     g_current=nullptr;
+    audio_lib::detach();     // the guest threads have stopped; it logs through the active platform, so before that is cleared
     if(GuestPlatform::active()==this)GuestPlatform::set_active(nullptr);
     if(trace_)trace_<<"AUDIO BANKS bound="<<audio_banks::banks_bound()<<" entries into their translated code="<<audio_banks::entries()<<std::endl;
     audio_banks::detach();   // the guest threads have stopped (the layers above wait for them before the platform goes)
@@ -336,6 +339,7 @@ uint32_t Platform64::execute(Cpu& c,uint32_t stop,uint64_t budget){
             audio_banks::bank_loader_starts(c);
         }
         if(stopping_)throw Fault("the platform is stopping");
+        if(audio_lib::run_reference(c))continue;                                          // the reference engine reaches the sound library's lock here (the fast one: its hooks)
         if(dispatch(c))continue;
         step(c);
     }
