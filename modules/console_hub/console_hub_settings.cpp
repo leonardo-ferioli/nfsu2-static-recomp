@@ -1,5 +1,7 @@
 #include "console_hub_settings.hpp"
 
+#include <fstream>
+
 #include <algorithm>
 #include <cctype>
 
@@ -86,6 +88,39 @@ std::vector<std::string> apply_section(ConsoleHubSettings& settings, std::string
         }
     }
     return complaints;
+}
+
+bool load_chosen_profile(const std::string& file, ConsoleHubSettings& settings) {
+    std::ifstream in(file);
+    std::string line;
+    while (std::getline(in, line)) {
+        const size_t equals = line.find('=');
+        if (equals == std::string::npos || !equal_ignoring_case(trim(std::string_view(line).substr(0, equals)), "profile")) continue;
+        ConsoleHubSettings read = settings;
+        std::string complaint;
+        if (!apply_setting(read, "profile", std::string_view(line).substr(equals + 1), complaint)) return false;
+        settings.profile_setting = read.profile_setting;
+        settings.profile = read.profile;
+        return true;
+    }
+    return false;
+}
+
+bool save_chosen_profile(const std::string& file, ProfileSetting chosen) {
+    std::ofstream out(file, std::ios::trunc);
+    out << "; The console hub's front end as chosen in the game (auto follows the pad or keyboard in use).\nprofile=" << name(chosen) << "\n";
+    return bool(out);
+}
+
+uint32_t switch_scancode(const ConsoleHubSettings& settings) {
+    const std::string_view key = trim(settings.switch_key);
+    if (key.size() < 2 || (key[0] != 'F' && key[0] != 'f')) return 0;
+    int number = 0;
+    for (char c : key.substr(1)) {
+        if (c < '0' || c > '9') return 0;
+        number = number * 10 + (c - '0');
+    }
+    return number >= 1 && number <= 12 ? 0x3Au + uint32_t(number - 1) : 0;   // F1 is usage 0x3A
 }
 
 std::string describe(const ConsoleHubSettings& settings) {

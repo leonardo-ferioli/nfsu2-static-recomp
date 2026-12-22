@@ -104,6 +104,20 @@ LOAD_GLOBALA = "6A 00 6A 00 6A 00 6A 01 68 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 14 6
 LOAD_CHUNKS = "8B 44 24 08 56 8B 74 24 08 57 8D 3C 06 3B F7 73 22 E8 ?? ?? ?? ?? 56 E8"
 LOAD_ONE_CHUNK = "57 8B 7C 24 08 8B 07 85 C0 75 07 B8 01 00 00 00 5F C3 50 E8 ?? ?? ?? ?? 83 C4 04 85 C0 74 0B 8B 40 08 57 FF D0"
 CONSOLE_ONLY_HIDER = "8B 54 24 04 F6 42 1C 40 74 22 52 E8"
+# Titles the PC's code names where a console's names another (a language key, PUSH imm32), from the comparison of the three executables
+# (console_recomp, out of the repository). Each is a mod variable the module sets to the key of the front end in force; the keys are all
+# in the PC's language files. (variable, the PC's key, the bytes from the PUSH on, how many places have them, which one.)
+#   the title screen, FUN_004a90f0: after TITLE_SCREEN_START_PROMPT the PC sets TITLE_SCREEN_START_PROMPT_PC ("Press Enter Key") on the
+#     same text; the Xbox, TITLE_SCREEN_START_PROMPT_XBOX; the PlayStation 2 leaves the first;
+#   the options menu, FUN_004b6230: OPT_DISPLAY with the icon 0x8A006328, which the consoles title OPT_VIDEO. The pause's options
+#     (FUN_004c3000, further on) push the same pair with the same bytes around; the consoles have no such entry there and it is left;
+#   the two players' screen, FUN_004b2890: PLAYER_ONE / PLAYER_TWO_PRESS_START, which the PlayStation 2 names with _PS2.
+MENU_TEXTS = [
+    ("console_hub_text_title_prompt", 0x1F182080, "68 80 20 18 1F 68 ?? ?? ?? ?? E8", 1, 0),
+    ("console_hub_text_options_display", 0x4204D527, "68 27 D5 04 42 68 28 63 00 8A", 2, 0),
+    ("console_hub_text_player_one", 0xFC6731A6, "68 A6 31 67 FC EB 05 68 1E BC C4 5B", 1, 0),
+    ("console_hub_text_player_two", 0x5BC4BC1E, "68 1E BC C4 5B E8 ?? ?? ?? ?? 50 68", 1, 0),
+]
 # FUN_0051bb70: the front end's record of a loaded package, by name (thiscall on its list at 0x8637b0, the name; ret 4): the name's last
 # path part is hashed (FUN_00505450) and the list walked for a 0x00030203 chunk whose PkHd name hashes alike, or a 0x00030210 one with
 # that hash; the one found moves to the list's front. Every use of a screen by name starts here (59 call sites), so this is where the
@@ -208,6 +222,11 @@ def build():
     if rdata_string(pushed(globala + 8)) != b"GLOBAL\\GLOBALA.BUN\0":
         raise ValueError(f"{globala:#x} does not load GLOBAL\\GLOBALA.BUN")
     s.function_hook("console_hub_load_globala", globala, 0)
+    for var, key, pattern, places, which in MENU_TEXTS:
+        site = P.get(pattern, count=places, index=which)
+        if int.from_bytes(P.text()[site + 1 - P.TEXT_BASE: site + 5 - P.TEXT_BASE], "little") != key:
+            raise ValueError(f"{site:#x} does not push {key:#x}")
+        s.immediate(site + 1, var, "a title the consoles name otherwise")
     s.function_hook("console_hub_find_package", P.get(FIND_PACKAGE, count=1), 4)
     s.named_address("fn_console_hub_package_record", P.get(PACKAGE_RECORD, count=1))
     load_chunks = P.get(LOAD_CHUNKS, count=1)

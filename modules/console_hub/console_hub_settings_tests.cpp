@@ -2,6 +2,7 @@
 #include "console_hub_settings.hpp"
 
 #include <cstdio>
+#include <filesystem>
 #include <string>
 
 using namespace nfsu2::consolehub;
@@ -71,6 +72,26 @@ int main() {
     on.profile = ConsolePlatform::ps2;
     on.profile_setting = ProfileSetting::ps2;
     check(describe(on).find("PlayStation 2") != std::string::npos, "encendido nombra el perfil");
+
+    // ---- the choice made in the game is kept in its own file and read back; the key is F1..F12
+    {
+        const std::string file = (std::filesystem::temp_directory_path() / "console_hub_settings_tests_chosen.ini").string();
+        std::remove(file.c_str());
+        ConsoleHubSettings kept;
+        check(!load_chosen_profile(file, kept) && kept.profile_setting == ProfileSetting::automatic, "sin fichero no cambia nada");
+        check(save_chosen_profile(file, ProfileSetting::ps2), "se guarda");
+        check(load_chosen_profile(file, kept) && kept.profile_setting == ProfileSetting::ps2 && kept.profile == ConsolePlatform::ps2, "y se lee: ps2");
+        check(save_chosen_profile(file, ProfileSetting::automatic) && load_chosen_profile(file, kept) && kept.profile_setting == ProfileSetting::automatic, "y auto");
+        std::remove(file.c_str());
+        ConsoleHubSettings keys;
+        check(switch_scancode(keys) == 0x42, "F9 por defecto");
+        keys.switch_key = "f12";
+        check(switch_scancode(keys) == 0x45, "F12");
+        keys.switch_key = "";
+        check(switch_scancode(keys) == 0, "vacia: ninguna");
+        keys.switch_key = "Tab";
+        check(switch_scancode(keys) == 0, "otra tecla: ninguna");
+    }
 
     if (failures == 0) std::printf("console_hub_settings: todo pasa\n");
     return failures == 0 ? 0 : 1;

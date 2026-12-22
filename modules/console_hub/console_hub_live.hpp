@@ -47,6 +47,12 @@ public:
     // A device was used on purpose (the listener calls it for a key, a mouse button, a pad's button or hat, a stick pushed well off its
     // centre): with profile=auto the front end follows it. True when the profile changed.
     bool used(UsedDevice device, int64_t time_ns);
+    // The key of [console_hub] switch_key was pressed (the listener calls it), or the options row was moved: the front end's setting goes
+    // to the next one (auto -> pc -> xbox -> ps2 -> auto) and whoever asked to be told (on_chosen) is, to keep it between runs.
+    ProfileSetting choose_next();
+    using Chosen = std::function<void(ProfileSetting)>;
+    void on_chosen(Chosen told);
+    ProfileSetting setting() const;
 
 private:
     void publish();
@@ -54,6 +60,8 @@ private:
     GlyphSet glyphs_now() const;             // under the lock
 
     ProfileChooser profile_;
+    uint32_t switch_scancode_ = 0;
+    Chosen chosen_;
     std::map<platform::GamepadId, PadFamily> families_;   // of the pads connected now
     platform::Input& input_;
     Log log_;

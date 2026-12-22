@@ -45,6 +45,22 @@
    "default": 0
   },
   {
+   "name": "console_hub_text_title_prompt",
+   "default": 521674880
+  },
+  {
+   "name": "console_hub_text_options_display",
+   "default": 1107612967
+  },
+  {
+   "name": "console_hub_text_player_one",
+   "default": 4234621350
+  },
+  {
+   "name": "console_hub_text_player_two",
+   "default": 1539619870
+  },
+  {
    "name": "hook_console_hub_find_package",
    "default": 0
   }
@@ -196,6 +212,34 @@
    "value": 8021044,
    "var": "console_hub_loading_world",
    "note": "HUD_World_Loading.fng's name, which the module sets to the console's screen"
+  },
+  {
+   "insn": 4887014,
+   "byte": 4887015,
+   "value": 521674880,
+   "var": "console_hub_text_title_prompt",
+   "note": "a title the consoles name otherwise"
+  },
+  {
+   "insn": 4940465,
+   "byte": 4940466,
+   "value": 1107612967,
+   "var": "console_hub_text_options_display",
+   "note": "a title the consoles name otherwise"
+  },
+  {
+   "insn": 4925653,
+   "byte": 4925654,
+   "value": 4234621350,
+   "var": "console_hub_text_player_one",
+   "note": "a title the consoles name otherwise"
+  },
+  {
+   "insn": 4925660,
+   "byte": 4925661,
+   "value": 1539619870,
+   "var": "console_hub_text_player_two",
+   "note": "a title the consoles name otherwise"
   }
  ],
  "addresses": [],

@@ -59,6 +59,11 @@ int main() {
         check(chooser.on_setting(ProfileSetting::automatic) && chooser.profile() == ConsolePlatform::pc, "en automatico, lo que estaba en uso: el teclado");
         check(chooser.on_setting(ProfileSetting::ps2) && chooser.profile() == ConsolePlatform::ps2, "y fijado otra vez");
     }
+    {   // The round a key goes: every setting once, and back.
+        ProfileSetting at = ProfileSetting::automatic;
+        const ProfileSetting round[] = {ProfileSetting::pc, ProfileSetting::xbox, ProfileSetting::ps2, ProfileSetting::automatic};
+        for (ProfileSetting want : round) { at = next_setting(at); check(at == want, "la vuelta de la tecla"); }
+    }
     if (failures == 0) std::printf("profile_chooser: todo pasa\n");
     return failures == 0 ? 0 : 1;
 }

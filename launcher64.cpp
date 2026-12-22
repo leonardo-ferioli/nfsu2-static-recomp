@@ -125,6 +125,7 @@ struct Config {
     DetailSettings detail;
     nfsu2::touchhud::TouchHudSettings touch;                          // [touch], --hud, --touch-assets, --hud-lab* (the touch HUD module)
     nfsu2::consolehub::ConsoleHubSettings console_hub;                // [console_hub], --console-hub (the console hub module)
+    bool console_hub_forced = false;                                  // --console-hub / --xbox / --playstation / --pc: this run only, over what the player chose
     std::vector<std::string> notes;   // [launcher] keys of the 32-bit launcher that this one does not use (written to the log)
 };
 
@@ -264,6 +265,7 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         std::string complaint;
         if (!nfsu2::consolehub::apply_setting(config.console_hub, "profile", console_hub_profile, complaint)) throw std::runtime_error("--console-hub: " + complaint);
         config.console_hub.enabled = true;
+        config.console_hub_forced = true;
     }
     return config;
 }
@@ -656,7 +658,15 @@ int run(int argc, char** argv) {
                 say("console hub: off, no files of the consoles in the folder \"" + config.console_hub.folder + "\" (the game's own front end)");
             } else {
                 for (const std::string& line : missing) say("console hub: " + line);
+                // The front end the player chose in the game (the switch key) is kept next to the game's saved settings and wins over
+                // launcher.ini; the command line wins over both for this run and is not kept.
+                const std::string chosen_file = saves::utf8(registry_file.parent_path() / "console_hub_profile.ini");
+                if (!config.console_hub_forced && ch::load_chosen_profile(chosen_file, config.console_hub))
+                    say(std::string("console hub: profile ") + ch::name(config.console_hub.profile_setting) + ", as chosen in the game (" + chosen_file + ")");
                 console_pads = std::make_unique<ch::LivePads>(config.console_hub, *services.input, say);
+                console_pads->on_chosen([chosen_file](ch::ProfileSetting chosen) {
+                    if (!ch::save_chosen_profile(chosen_file, chosen)) logger.info("console hub: the chosen profile could not be kept in " + chosen_file);
+                });
                 say(std::string("console hub: profile ") + ch::name(config.console_hub.profile_setting) + ", front end " + ch::display_name(console_pads->profile()) +
                     ", icons " + ch::name(console_pads->glyphs()) + ", scheme " + std::string(console_pads->scheme().key));
                 say(install_console_hub_details(ch::console_hub_answers(own)));

@@ -12,6 +12,13 @@
 
 namespace nfsu2::consolehub {
 
+// The game's hash of a label or a name: 0xFFFFFFFF, then h * 33 + c.
+constexpr uint32_t hash_of(const char* text) {
+    uint32_t h = 0xFFFFFFFFu;
+    for (; *text; ++text) h = h * 33u + uint8_t(*text);
+    return h;
+}
+
 // Everything the consoles change, following the profile and the pad in force (set_detail_state, set_glyph_state) while the game runs:
 // the icons, the screens, the loading screen, the help bar. `files` are the module's own (own_files); their paths are kept here.
 inline nfsu2raw::ConsoleHubAnswers console_hub_answers(const std::vector<OwnFile>& files) {
@@ -29,6 +36,17 @@ inline nfsu2raw::ConsoleHubAnswers console_hub_answers(const std::vector<OwnFile
         answers.bundles[answers.bundle_count++] = {paths.back().c_str(), screen_set(file.console), file.screens, file.race};
         if (!file.screens) answers.loading_screens[screen_set(file.console)] = loading_controller_screen(file.console);
     }
+    // The titles a console's code names otherwise, by set (ps2 = 1, xbox = 2): the keys are the hashes of the labels, all of them in
+    // the PC's own language files (DETAILS.md).
+    static const nfsu2raw::ConsoleHubAnswers::MenuText texts[] = {
+        {"console_hub_text_title_prompt", {0, 0xEEEB248Eu, 0x45A6A9CEu, 0}},      // TITLE_SCREEN_START_PROMPT / ..._XBOX for the PC's ..._PC
+        {"console_hub_text_options_display", {0, 0xE8E24508u, 0xE8E24508u, 0}},   // OPT_VIDEO for OPT_DISPLAY
+        {"console_hub_text_player_one", {0, hash_of("PLAYER_ONE_PRESS_START_PS2"), 0, 0}},
+        {"console_hub_text_player_two", {0, hash_of("PLAYER_TWO_PRESS_START_PS2"), 0, 0}},
+    };
+    static_assert(screen_set(ConsolePlatform::ps2) == 1 && screen_set(ConsolePlatform::xbox) == 2);
+    answers.menu_texts = texts;
+    answers.menu_text_count = int(std::size(texts));
     answers.fill_loading_screen = [](int language, nfsu2raw::LoadingScreenFill& out) {
         // Away from the free roam the consoles mark four callouts "Not Used"; which mode the PC is in is not read yet, so the callouts
         // keep their free-roam meaning.

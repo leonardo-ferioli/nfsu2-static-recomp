@@ -47,13 +47,14 @@ public:
     }
     size_t listeners() const { return listeners_.size(); }
     void press(platform::GamepadId id, int64_t time_ns) { tell(platform::InputEventKind::pad_button, id, 1, time_ns); }
-    void key(int64_t time_ns) { tell(platform::InputEventKind::key, 0, 1, time_ns); }
+    void key(int64_t time_ns, uint32_t code = 4) { tell(platform::InputEventKind::key, 0, 1, time_ns, code); }
 
 private:
-    void tell(platform::InputEventKind kind, platform::GamepadId id, int32_t value = 0, int64_t time_ns = 0) {
+    void tell(platform::InputEventKind kind, platform::GamepadId id, int32_t value = 0, int64_t time_ns = 0, uint32_t code = 0) {
         platform::InputEvent event;
         event.kind = kind;
         event.pad = id;
+        event.code = code;
         event.value = value;
         event.time_ns = time_ns;
         for (auto& [_, listener] : listeners_) listener(event);
@@ -161,6 +162,22 @@ int main() {
         input.unplug(ps);
         input.unplug(xb);
         check(live.profile() == ConsolePlatform::pc, "sin mandos sigue en PC");
+
+        // The switch key (F9) goes round the settings, tells whoever keeps them, and is not a use of the keyboard.
+        std::vector<ProfileSetting> told;
+        live.on_chosen([&](ProfileSetting chosen) { told.push_back(chosen); });
+        const auto pad = input.plug(0x045E, kXboxOne, "Xbox One Controller", true);
+        input.press(pad, 20'000'000'000);
+        check(live.profile() == ConsolePlatform::xbox, "con el mando en uso: Xbox");
+        input.key(21'000'000'000, 0x42);
+        check(live.setting() == ProfileSetting::pc && live.profile() == ConsolePlatform::pc && live.glyphs() == GlyphSet::xbox, "F9: fijado en PC (los iconos, los del mando)");
+        input.key(22'000'000'000, 0x42);
+        check(live.setting() == ProfileSetting::xbox && live.profile() == ConsolePlatform::xbox, "F9 otra vez: Xbox");
+        input.key(23'000'000'000, 0x42);
+        check(live.setting() == ProfileSetting::ps2 && live.profile() == ConsolePlatform::ps2, "otra: PlayStation 2");
+        input.key(24'000'000'000, 0x42);
+        check(live.setting() == ProfileSetting::automatic && live.profile() == ConsolePlatform::xbox, "otra: automatico, y manda el mando que estaba en uso");
+        check(told.size() == 4 && told[0] == ProfileSetting::pc && told[3] == ProfileSetting::automatic, "y cada eleccion se avisa");
     }
 
     if (failures == 0) std::printf("console_hub_live: todo pasa\n");

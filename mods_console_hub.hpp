@@ -51,6 +51,15 @@ struct ConsoleHubAnswers {
     // above carries, and what to put in it, asked each time it comes up with the game's language id.
     const char* loading_screens[4] = {};
     bool (*fill_loading_screen)(int language, LoadingScreenFill& out) = nullptr;
+    // Titles the PC's code names where a console's names another: the mod variable of the PC's PUSH (tools/mods/console_hub.py,
+    // MENU_TEXTS) and the language key to push with each set in force (index 0 unused; 0 keeps the PC's). A menu takes the titles of the
+    // set in force when it is built.
+    struct MenuText {
+        const char* variable = nullptr;
+        uint32_t key[4] = {};
+    };
+    const MenuText* menu_texts = nullptr;
+    int menu_text_count = 0;
     // With a console's set in force: keep the PC's own help bar (UI_PC_Help_Bar.fng, mouse buttons) hidden, so the console's bar the
     // screens carry shows, and keep the objects only the consoles show.
     bool hide_pc_help_bar = false;

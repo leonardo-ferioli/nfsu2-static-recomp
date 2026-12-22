@@ -35,12 +35,13 @@ constexpr int32_t kStickPushed = 16000;   // of 32767: a stick this far off its 
 
 LivePads::LivePads(const ConsoleHubSettings& settings, platform::Input& input, Log log)
     : profile_(settings.profile_setting), input_(input), log_(std::move(log)), glyphs_(settings.glyphs, glyphs_of(settings.profile)),
-      scheme_(settings.profile) {
+      scheme_(settings.profile), switch_scancode_(switch_scancode(settings)) {
     refresh();
     publish();   // even when nothing changed from the defaults: the hooks start from what is here
     listener_ = input_.add_listener([this](const platform::InputEvent& event) {
         using Kind = platform::InputEventKind;
         if (event.kind == Kind::pad_added || event.kind == Kind::pad_removed) { refresh(); return; }
+        if (event.kind == Kind::key && event.value == 1 && switch_scancode_ && event.code == switch_scancode_) { choose_next(); return; }
         if ((event.kind == Kind::key || event.kind == Kind::mouse_button) && event.value == 1) { used(UsedDevice::keyboard, event.time_ns); return; }
         const bool pad_used = (event.kind == Kind::pad_button && event.value == 1) || (event.kind == Kind::pad_hat && event.value != 0) ||
                               (event.kind == Kind::pad_axis && (event.value > kStickPushed || event.value < -kStickPushed));
@@ -90,6 +91,35 @@ bool LivePads::profile_changed(const char*) {
     glyphs_.on_fallback(glyphs_of(profile_.profile()));
     scheme_.on_profile(profile_.profile());
     return true;
+}
+
+ProfileSetting LivePads::setting() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return profile_.setting();
+}
+
+void LivePads::on_chosen(Chosen told) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    chosen_ = std::move(told);
+}
+
+ProfileSetting LivePads::choose_next() {
+    ProfileSetting chosen;
+    Chosen told;
+    std::string note;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        chosen = next_setting(profile_.setting());
+        profile_.on_setting(chosen);
+        profile_changed("chosen");
+        told = chosen_;
+        note = std::string("console hub: profile ") + name(chosen) + " chosen; front end " + display_name(profile_.profile()) + ", icons " + name(glyphs_now()) +
+               ", scheme " + std::string(scheme_.scheme().key);
+    }
+    publish();
+    if (log_) log_(note);
+    if (told) told(chosen);
+    return chosen;
 }
 
 bool LivePads::used(UsedDevice device, int64_t time_ns) {

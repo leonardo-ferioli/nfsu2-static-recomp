@@ -304,7 +304,22 @@ void loading_screen_name(bool game_running = true) {
     g_loading_filled = false;
 }
 
+// The titles the PC's code names follow the set in force too (MenuText): each variable holds the key its PUSH pushes.
+std::vector<uint32_t> g_menu_text_default;          // the PC's keys, as the variables start
+int g_menu_text_set = -1;
+void menu_texts() {
+    const int set = set_now();
+    if (set == g_menu_text_set) return;
+    g_menu_text_set = set;
+    for (int i = 0; i < g_answers.menu_text_count; ++i) {
+        const ConsoleHubAnswers::MenuText& text = g_answers.menu_texts[i];
+        const uint32_t key = set > 0 && set < int(std::size(text.key)) ? text.key[set] : 0;
+        set_var(text.variable, key ? key : g_menu_text_default[size_t(i)]);
+    }
+}
+
 void loading_screen_frame() {
+    menu_texts();
     loading_screen_name();
     if (!g_loading_name) return;
     const bool up = (call_function("fn_console_hub_screen_up", 0, 0, {g_loading_name}) & 0xff) != 0;
@@ -378,6 +393,13 @@ std::string install_console_hub_details(const ConsoleHubAnswers& answers) {
         if (screens) install_hook("console_hub_find_package", find_package);
         done += std::string(done.empty() ? "" : "; ") + std::to_string(answers.bundle_count) + " bundles of the hub load after GLOBALA into the module's memory"
             + (screens ? ", the consoles' screens among them (handed to the front end by name; the game's files stay as they are)" : "");
+    }
+    if (answers.menu_texts && answers.menu_text_count > 0) {
+        for (int i = 0; i < answers.menu_text_count; ++i) g_menu_text_default.push_back(get_var(answers.menu_texts[i].variable));
+        menu_texts();   // the set in force at the start: the title screen is built before the first frame
+        ensure_frame_events();
+        if (!answers.fill_loading_screen) events().process.push_back(menu_texts);
+        done += std::string(done.empty() ? "" : "; ") + std::to_string(answers.menu_text_count) + " titles the consoles name otherwise follow the set in force";
     }
     if (answers.fill_loading_screen) {
         static std::string names[std::size(g_loading_names)];   // the 32-bit host hands the guest these very strings: keep them alive

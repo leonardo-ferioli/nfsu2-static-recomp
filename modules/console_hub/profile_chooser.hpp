@@ -23,6 +23,9 @@ const char* name(ProfileSetting);
 // "auto", "pc", "ps2" (or "playstation"), "xbox" (case-insensitive, spaces around it allowed); false for anything else.
 bool parse_profile_setting(std::string_view text, ProfileSetting& out);
 
+// The setting after this one for a key or a menu row that goes round them: auto -> pc -> xbox -> ps2 -> auto.
+ProfileSetting next_setting(ProfileSetting);
+
 // A device somebody used on purpose: a key or a mouse button, or a pad's button, hat or a stick pushed well off its centre.
 enum class UsedDevice : uint8_t { none, keyboard, playstation_pad, xbox_pad };
 // A pad of a family as a used device; a pad of an unknown family counts as an Xbox one (most pads that are neither report like one).

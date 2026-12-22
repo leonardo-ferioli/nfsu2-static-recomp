@@ -164,6 +164,24 @@ when the pad in force is unplugged, the newest that is left, or the keyboard. A 
 stick pushed well off its centre. `profile=pc|ps2|xbox`, or `--pc`, `--playstation`, `--xbox` for one run, hold one. The module is on by
 default and installs nothing when the hubs folder has none of its files.
 
+By hand: the key of `[console_hub] switch_key` (F9) goes round the settings, auto -> pc -> xbox -> ps2 -> auto, while the game runs, and is
+not counted as a use of the keyboard. What is chosen that way is kept next to the game's saved settings (`console_hub_profile.ini`, one
+line) and wins over launcher.ini at the next start; the command line wins over both for one run and is never kept.
+
+Titles. A menu's titles are named by its class, not by its package, so the consoles' screens come up with the PC's. Where a console's
+code names another language key (from the comparison of the three executables, console_recomp), the PC's `PUSH` reads the key from a mod
+variable the module sets for the set in force (tools/mods/console_hub.py `MENU_TEXTS`; the keys are all in the PC's language files):
+
+| where | the PC | Xbox | PlayStation 2 |
+| --- | --- | --- | --- |
+| the title screen, FUN_004a90f0, 0x4a91e6 | TITLE_SCREEN_START_PROMPT_PC, "Press Enter Key" | ..._XBOX, "Please press START to begin" | TITLE_SCREEN_START_PROMPT, "Press START button" |
+| the options menu, FUN_004b6230, 0x4b62b1 | OPT_DISPLAY, "Display" | OPT_VIDEO, "Video" | OPT_VIDEO |
+| two players, FUN_004b2890, 0x4b28d5 / 0x4b28dc | PLAYER_ONE / TWO_PRESS_START | the same | ..._PS2, "... Press START button" |
+
+Left as the PC has them: the garage's "View Rewards" (the consoles say "View Signed Sponsors" there, but it is another screen behind it,
+not another name), the controller entry (`CONTROLLER_TITLE_PS2` reads the same), and the entries the consoles add (split screen, their
+video options, another game's demo).
+
 ### Open: an occasional crash in the game's audio, which is not the hub's (2026-12-20 to 21)
 
 The headless boot (above) sometimes ends by itself within its first 40 seconds, on the game's main thread wherever it was looked at, in

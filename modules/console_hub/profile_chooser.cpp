@@ -40,6 +40,16 @@ bool parse_profile_setting(std::string_view text, ProfileSetting& out) {
     return true;
 }
 
+ProfileSetting next_setting(ProfileSetting setting) {
+    switch (setting) {
+        case ProfileSetting::automatic: return ProfileSetting::pc;
+        case ProfileSetting::pc: return ProfileSetting::xbox;
+        case ProfileSetting::xbox: return ProfileSetting::ps2;
+        case ProfileSetting::ps2: break;
+    }
+    return ProfileSetting::automatic;
+}
+
 UsedDevice used_device_of(PadFamily family) { return family == PadFamily::playstation ? UsedDevice::playstation_pad : UsedDevice::xbox_pad; }
 
 ConsolePlatform platform_of(UsedDevice device) {

@@ -42,6 +42,15 @@ bool apply_setting(ConsoleHubSettings& settings, std::string_view key, std::stri
 // Applies every line of a [console_hub] section (comments with ; or # and blank lines ignored). Returns the complaints, empty when all was understood.
 std::vector<std::string> apply_section(ConsoleHubSettings& settings, std::string_view text);
 
+// The front end chosen while the game ran (the key that goes round them, the options row), kept between runs in a file of its own next to
+// the game's saved settings: one line, `profile=auto|pc|ps2|xbox`. It is the player's choice, so it wins over launcher.ini; the command
+// line wins over both for one run and is never saved.
+// Reads it into `settings`; false (and nothing changes) when there is no such file or it does not say.
+bool load_chosen_profile(const std::string& file, ConsoleHubSettings& settings);
+bool save_chosen_profile(const std::string& file, ProfileSetting chosen);
+// The scancode (USB HID usage) of `switch_key`: "F1".."F12"; 0 for none or anything else.
+uint32_t switch_scancode(const ConsoleHubSettings&);
+
 // One line for the log: what the module will do with these settings.
 std::string describe(const ConsoleHubSettings&);
 
