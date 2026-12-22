@@ -128,6 +128,11 @@ def x86(folder):
     rows.sort()
     known = {r[0] for r in rows}
     entries = {f["entry"] for f in manifest["functions"]} | {int(t[5:], 16) for _, t in rows if t.startswith("CALL 0x")}
+    # methods that only a table of the data points to: Ghidra disassembles them without making them functions
+    before = {b[0]: a[1].split()[0] for a, b in zip(rows, rows[1:])}
+    for start, _, data, code in image.blocks:
+        if not code:
+            entries |= {w for w in struct.unpack_from(f"<{len(data) // 4}I", data) if before.get(w) in ("RET", "JMP", "NOP", "INT3")}
     entries = sorted(e for e in entries if e in known)
     entry_set = set(entries)
     functions, k, current = [], -1, None

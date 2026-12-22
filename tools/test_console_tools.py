@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "console_export"))
+import console_differences  # noqa: E402
 import console_match  # noqa: E402
 import console_model  # noqa: E402
 import console_packages  # noqa: E402
@@ -157,8 +158,21 @@ class Inventory(unittest.TestCase):
         package = bytes(8) + chunk(b"Obj\xcc", one + two)
         found = list(console_packages.packages(struct.pack("<II", 0x30210, len(package)) + package))
         self.assertEqual(found, [package])
+        self.assertEqual(list(console_packages.packages(struct.pack("<II", 0x30203, len(package)) + package)), [package])
         got = console_packages.objects(found[0])
         self.assertEqual([(h, kind, {s: n for s, (n, _) in scripts.items()}) for h, kind, scripts, _ in got], [(0x1234, 2, {0xAAAA: 30}), (0x5678, 5, {})])
+
+    def test_differences(self):
+        function = lambda a, *seq: {"a": a, "seq": [list(s) for s in seq]}  # noqa: E731
+        models = {"pc": {"functions": [function(1, ("c", 2), ("s", "Only_PC")), function(2, ("k", 0x12345678))]},
+                  "xbox": {"functions": [function(11, ("k", 0x12345678), ("s", "Button"), ("k", 0x40A00000))]},
+                  "ps2": {"functions": [function(21, ("k", 0x12345678), ("s", "Button"))]}}
+        rows = [{"pc": 1, "xbox": 11, "ps2": 21, "conf_xbox": "high", "conf_ps2": "high"}]
+        got = console_differences.differences(models, rows, {})
+        # the constant is in what the PC's function calls; the 5.0 is only the Xbox's
+        self.assertEqual(got, [{"pc": 1, "xbox": 11, "ps2": 21, "seen_in": ["xbox", "ps2"], "console": ["Button"], "only_pc": ["Only_PC"]}])
+        rows[0]["conf_ps2"] = "low"
+        self.assertEqual(console_differences.differences(models, rows, {})[0]["console"], ["5f", "Button"])
 
     def test_name_hash(self):
         self.assertEqual(console_textures.name_hash(""), 0xFFFFFFFF)

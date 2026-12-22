@@ -88,6 +88,8 @@ object, 0. PC 0x7f7dc8 (180 records), Xbox 0x3a13f0 (173), PlayStation 2 0x5121f
 | `console_packages.py R/compare/packages.json <Labels.bin> pc=<folder> ... -- <programs>` | the objects and animations inside the screens all of them have |
 | `console_labels.py R/compare <Labels.bin> ...` | the texts each version's code names: a function that fills a menu names the title of each entry, so its difference is the menu's. Run it again after `console_table.py` and before the page below, which shows labels by name (`constants.json`) |
 
+| `console_differences.py R/compare [FIRST-LAST ...]` | what the code of the consoles names (texts, objects of a screen, textures, numbers) that its twin on the PC does not, nor what the twin calls: the "changes" above without the inlining. Run it after `console_table.py` |
+
 A name's hash is the same everywhere (labels, textures, screen objects, files): from 0xFFFFFFFF, `h = h * 33 + letter`, in capitals.
 
 ## Reading them side by side

@@ -2,7 +2,7 @@
 
     python tools/console_packages.py <output .json> <Labels.bin> <version>=<game folder> ... -- [<program> ...]
 
-A package (chunk 0x30210, JDLZ) is a tree of tagged chunks: `FObj` objects with `ObjD` (tags `Oh` the hash of its name, `Ot` its type) and `Scrp`
+A package (chunk 0x30210, a hash and JDLZ, or 0x30203, plain) is a tree of tagged chunks: `FObj` objects with `ObjD` (tags `Oh` the hash of its name, `Ot` its type) and `Scrp`
 animations (tag `Sh`: hash of the name, length). A name's hash is the one of the game's strings, so the names come from the programs given and from
 the labels. The first version is the one compared against. An object or animation without a known name is written #hash."""
 import json
@@ -27,7 +27,9 @@ def packages(data):
         if size <= 0 or i + 8 + size > len(data):
             i += 8
             continue
-        if kind == 0x30210:
+        if kind == 0x30203:                                   # as it is, without its hash in front
+            yield data[i + 8:i + 8 + size]
+        elif kind == 0x30210:
             body = data[i + 8:i + 8 + size]
             if body[4:8] != b"HUFF":                          # a few of the smallest; not read
                 body = body[4:] if is_jdlz(body, 4) else body
