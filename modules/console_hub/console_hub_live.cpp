@@ -29,13 +29,30 @@ std::vector<PadDescription> connected_pads(platform::Input& input) {
 }
 }  // namespace
 
+namespace {
+constexpr int32_t kStickPushed = 16000;   // of 32767: a stick this far off its centre is somebody using it, not its rest position
+}
+
 LivePads::LivePads(const ConsoleHubSettings& settings, platform::Input& input, Log log)
-    : profile_(settings.profile), input_(input), log_(std::move(log)), glyphs_(settings.glyphs, glyphs_of(settings.profile)),
+    : profile_(settings.profile_setting), input_(input), log_(std::move(log)), glyphs_(settings.glyphs, glyphs_of(settings.profile)),
       scheme_(settings.profile) {
     refresh();
     publish();   // even when nothing changed from the defaults: the hooks start from what is here
     listener_ = input_.add_listener([this](const platform::InputEvent& event) {
-        if (event.kind == platform::InputEventKind::pad_added || event.kind == platform::InputEventKind::pad_removed) refresh();
+        using Kind = platform::InputEventKind;
+        if (event.kind == Kind::pad_added || event.kind == Kind::pad_removed) { refresh(); return; }
+        if ((event.kind == Kind::key || event.kind == Kind::mouse_button) && event.value == 1) { used(UsedDevice::keyboard, event.time_ns); return; }
+        const bool pad_used = (event.kind == Kind::pad_button && event.value == 1) || (event.kind == Kind::pad_hat && event.value != 0) ||
+                              (event.kind == Kind::pad_axis && (event.value > kStickPushed || event.value < -kStickPushed));
+        if (!pad_used) return;
+        PadFamily family = PadFamily::unknown;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto found = families_.find(event.pad);
+            if (found == families_.end()) return;   // a pad that is gone, or one not listed yet
+            family = found->second;
+        }
+        used(used_device_of(family), event.time_ns);
     });
 }
 
@@ -43,9 +60,20 @@ LivePads::~LivePads() {
     if (listener_) input_.remove_listener(listener_);
 }
 
+ConsolePlatform LivePads::profile() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return profile_.profile();
+}
+
+GlyphSet LivePads::glyphs_now() const {
+    // With the profile following the device in use and the glyphs left to follow too, the icons are that device's: the keyboard's none.
+    if (profile_.setting() == ProfileSetting::automatic && glyphs_.setting() == GlyphSetting::automatic) return glyphs_of(profile_.profile());
+    return glyphs_.glyphs();
+}
+
 GlyphSet LivePads::glyphs() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return glyphs_.glyphs();
+    return glyphs_now();
 }
 
 const ControlScheme& LivePads::scheme() const {
@@ -58,19 +86,50 @@ PadFamily LivePads::family() const {
     return glyphs_.family();
 }
 
+bool LivePads::profile_changed(const char*) {
+    glyphs_.on_fallback(glyphs_of(profile_.profile()));
+    scheme_.on_profile(profile_.profile());
+    return true;
+}
+
+bool LivePads::used(UsedDevice device, int64_t time_ns) {
+    std::string note;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!profile_.on_used(device, time_ns)) return false;
+        profile_changed("used");
+        note = std::string("console hub: front end ") + display_name(profile_.profile()) + " (" + profile_.reason() + "); icons " + name(glyphs_now()) +
+               ", scheme " + std::string(scheme_.scheme().key);
+    }
+    publish();
+    if (log_) log_(note);
+    return true;
+}
+
 bool LivePads::refresh() {
+    std::vector<platform::GamepadInfo> infos = input_.gamepads();
+    std::sort(infos.begin(), infos.end(), [](const platform::GamepadInfo& a, const platform::GamepadInfo& b) { return a.id < b.id; });
     const std::vector<PadDescription> pads = connected_pads(input_);
     bool changed;
     std::string note;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        families_.clear();
+        std::vector<PadFamily> families;   // oldest first, as the pads
+        for (const platform::GamepadInfo& info : infos) {
+            if (!info.connected) continue;
+            families_[info.id] = family_of(describe(info));
+            families.push_back(families_[info.id]);
+        }
+        const bool profile = profile_.on_pads(families);
+        if (profile) profile_changed("pads");
         const bool glyphs = glyphs_.on_pads(pads);
         const bool scheme = scheme_.on_pads(pads);
-        changed = glyphs || scheme;
+        changed = profile || glyphs || scheme;
         if (changed) {
-            note = std::string("console hub: ") + std::to_string(pads.size()) + " pad(s), " + name(glyphs_.family()) + "; icons " +
-                   name(glyphs_.glyphs()) + " (" + glyphs_.reason() + "), scheme " + std::string(scheme_.scheme().key) + " (" +
-                   scheme_.reason() + ")";
+            note = std::string("console hub: ") + std::to_string(pads.size()) + " pad(s), " + name(glyphs_.family()) + "; front end " +
+                   display_name(profile_.profile()) + " (" + profile_.reason() + "), icons " + name(glyphs_now()) + " (" + glyphs_.reason() +
+                   "), scheme " + std::string(scheme_.scheme().key) + " (" + scheme_.reason() + ")";
         }
     }
     if (changed) {
@@ -82,9 +141,9 @@ bool LivePads::refresh() {
 
 void LivePads::publish() {
     std::lock_guard<std::mutex> lock(mutex_);
-    set_glyph_state(glyphs_.glyphs());
+    set_glyph_state(glyphs_now());
     const int type = scheme_.scheme().control_type;
-    set_detail_state(profile_, type >= 0 ? type : 0);   // the PC scheme has no control type: the consoles' first
+    set_detail_state(profile_.profile(), type >= 0 ? type : 0);   // the PC scheme has no control type: the consoles' first
 }
 
 }  // namespace nfsu2::consolehub

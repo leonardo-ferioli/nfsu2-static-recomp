@@ -14,10 +14,15 @@ void check(bool ok, const char* what) {
 }  // namespace
 
 int main() {
-    // ---- off by default: without asking for it the game keeps its own frontend
+    // ---- on by default, following the device in use: with the keyboard the game keeps its own frontend
     ConsoleHubSettings settings;
-    check(!settings.enabled, "apagado por defecto");
-    check(settings.profile == ConsolePlatform::pc, "perfil pc por defecto");
+    check(settings.enabled, "encendido por defecto");
+    check(settings.profile_setting == ProfileSetting::automatic, "perfil automatico por defecto");
+    check(settings.profile == ConsolePlatform::pc, "que arranca en pc");
+    ConsoleHubSettings chosen;
+    std::string said;
+    check(apply_setting(chosen, "profile", "xbox", said) && chosen.profile_setting == ProfileSetting::xbox && chosen.profile == ConsolePlatform::xbox, "profile=xbox lo fija");
+    check(apply_setting(chosen, "profile", "auto", said) && chosen.profile_setting == ProfileSetting::automatic && chosen.profile == ConsolePlatform::pc, "profile=auto lo suelta");
     check(settings.glyphs == GlyphSetting::automatic, "glifos automaticos por defecto");
 
     std::string complaint;
@@ -55,14 +60,16 @@ int main() {
     ConsoleHubSettings broken;
     const auto broken_complaints = apply_section(broken, "enabled=quizas\nperfil=ps2\nsin igual\n");
     check(broken_complaints.size() == 3, "tres lineas malas, tres quejas");
-    check(!broken.enabled, "y nada cambia");
+    check(broken.enabled && broken.profile_setting == ProfileSetting::automatic, "y nada cambia");
 
     // ---- the line for the log says what will happen
     ConsoleHubSettings off;
+    off.enabled = false;
     check(describe(off).find("apagado") != std::string::npos, "apagado se dice");
     ConsoleHubSettings on;
     on.enabled = true;
     on.profile = ConsolePlatform::ps2;
+    on.profile_setting = ProfileSetting::ps2;
     check(describe(on).find("PlayStation 2") != std::string::npos, "encendido nombra el perfil");
 
     if (failures == 0) std::printf("console_hub_settings: todo pasa\n");

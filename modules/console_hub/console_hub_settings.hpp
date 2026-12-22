@@ -20,11 +20,15 @@
 
 #include "console_profile.hpp"
 #include "pad_family.hpp"
+#include "profile_chooser.hpp"
 
 namespace nfsu2::consolehub {
 
 struct ConsoleHubSettings {
-    bool enabled = false;
+    bool enabled = true;                       // on: with the keyboard in use (and with no hub folder) the game is as it is
+    // The front end: the device in use picks it (automatic, the default), or it is one, held (profile_chooser.hpp). `profile` is the
+    // one to start in, and the one held when it is not automatic.
+    ProfileSetting profile_setting = ProfileSetting::automatic;
     ConsolePlatform profile = ConsolePlatform::pc;
     GlyphSetting glyphs = GlyphSetting::automatic;
     std::string language;                      // empty: leave the game's own choice alone

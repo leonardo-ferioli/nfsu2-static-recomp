@@ -46,12 +46,16 @@ public:
         tell(platform::InputEventKind::pad_removed, id);
     }
     size_t listeners() const { return listeners_.size(); }
+    void press(platform::GamepadId id, int64_t time_ns) { tell(platform::InputEventKind::pad_button, id, 1, time_ns); }
+    void key(int64_t time_ns) { tell(platform::InputEventKind::key, 0, 1, time_ns); }
 
 private:
-    void tell(platform::InputEventKind kind, platform::GamepadId id) {
+    void tell(platform::InputEventKind kind, platform::GamepadId id, int32_t value = 0, int64_t time_ns = 0) {
         platform::InputEvent event;
         event.kind = kind;
         event.pad = id;
+        event.value = value;
+        event.time_ns = time_ns;
         for (auto& [_, listener] : listeners_) listener(event);
     }
     uint8_t keys_[platform::kScancodeCount] = {};
@@ -68,7 +72,8 @@ constexpr uint16_t kXboxOne = 0x02EA;
 int main() {
     ConsoleHubSettings settings;
     settings.enabled = true;
-    settings.profile = ConsolePlatform::xbox;   // the Xbox skin
+    settings.profile = ConsolePlatform::xbox;   // the Xbox skin, held
+    settings.profile_setting = ProfileSetting::xbox;
 
     {
         FakeInput input;
@@ -127,10 +132,35 @@ int main() {
     {
         ConsoleHubSettings pc = settings;
         pc.profile = ConsolePlatform::pc;
+        pc.profile_setting = ProfileSetting::pc;
         FakeInput input;
         LivePads live(pc, input);
         check(live.scheme().control_type == -1, "el de PC no tiene tipo");
         check(engage_dpad_now() == 0, "y en el perfil PC el gancho no toca nada");
+    }
+
+    // profile=auto: the front end, the icons and the hooks follow the device in use, not the one plugged in last.
+    {
+        ConsoleHubSettings automatic;
+        FakeInput input;
+        LivePads live(automatic, input);
+        check(live.profile() == ConsolePlatform::pc && screen_set_now() == 0 && live.glyphs() == GlyphSet::pc, "auto, sin nada: PC");
+        const auto xb = input.plug(0x045E, kXboxOne, "Xbox One Controller", true);
+        check(live.profile() == ConsolePlatform::xbox && screen_set_now() == screen_set(ConsolePlatform::xbox), "se conecta un mando de Xbox: Xbox");
+        check(live.glyphs() == GlyphSet::xbox, "con sus iconos");
+        input.press(xb, 1'000'000'000);
+        const auto ps = input.plug(0x054C, kDualShock4, "Wireless Controller");
+        check(live.profile() == ConsolePlatform::xbox, "conectar otro mando con el primero en uso no cambia nada");
+        input.press(ps, 1'500'000'000);
+        check(live.profile() == ConsolePlatform::xbox, "ni usarlo enseguida");
+        input.press(ps, 4'000'000'000);
+        check(live.profile() == ConsolePlatform::ps2 && live.glyphs() == GlyphSet::playstation && screen_set_now() == screen_set(ConsolePlatform::ps2),
+              "dos segundos despues, manda el de PlayStation");
+        input.key(7'000'000'000);
+        check(live.profile() == ConsolePlatform::pc && live.glyphs() == GlyphSet::pc && screen_set_now() == 0, "y con el teclado, el PC");
+        input.unplug(ps);
+        input.unplug(xb);
+        check(live.profile() == ConsolePlatform::pc, "sin mandos sigue en PC");
     }
 
     if (failures == 0) std::printf("console_hub_live: todo pasa\n");

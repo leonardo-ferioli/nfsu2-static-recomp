@@ -43,8 +43,12 @@ bool apply_setting(ConsoleHubSettings& settings, std::string_view key, std::stri
         return false;
     }
     if (equal_ignoring_case(name, "profile")) {
-        if (parse_platform(text, settings.profile)) return true;
-        complaint = "profile=" + std::string(text) + ": se espera pc, ps2 o xbox";
+        if (parse_profile_setting(text, settings.profile_setting)) {
+            settings.profile = settings.profile_setting == ProfileSetting::ps2 ? ConsolePlatform::ps2
+                               : settings.profile_setting == ProfileSetting::xbox ? ConsolePlatform::xbox : ConsolePlatform::pc;
+            return true;
+        }
+        complaint = "profile=" + std::string(text) + ": se espera auto, pc, ps2 o xbox";
         return false;
     }
     if (equal_ignoring_case(name, "glyphs")) {
@@ -87,7 +91,7 @@ std::vector<std::string> apply_section(ConsoleHubSettings& settings, std::string
 std::string describe(const ConsoleHubSettings& settings) {
     if (!settings.enabled) return "hub de consola: apagado (el juego usa su propio frontend)";
     std::string out = "hub de consola: perfil ";
-    out += display_name(settings.profile);
+    out += settings.profile_setting == ProfileSetting::automatic ? "automatico (el del mando o teclado en uso)" : display_name(settings.profile);
     out += ", glifos ";
     out += name(settings.glyphs);
     if (!settings.language.empty()) out += ", idioma " + settings.language;

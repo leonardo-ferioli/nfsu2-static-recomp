@@ -8,6 +8,7 @@
 //
 // The pads are the platform's own (platform::Input, real devices), not the touch controls' virtual pad, which is no console's.
 #pragma once
+#include <map>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -16,6 +17,7 @@
 
 #include "console_hub_settings.hpp"
 #include "control_scheme.hpp"
+#include "profile_chooser.hpp"
 #include "pad_family.hpp"
 #include "platform/input.hpp"
 
@@ -34,17 +36,25 @@ public:
     LivePads(const LivePads&) = delete;
     LivePads& operator=(const LivePads&) = delete;
 
+    // The front end in force: the setting's, or with profile=auto the console of the device in use (profile_chooser.hpp).
+    ConsolePlatform profile() const;
     GlyphSet glyphs() const;
     const ControlScheme& scheme() const;
     PadFamily family() const;
 
     // Reads the pads again and publishes the outcome; the listener calls it when a pad arrives or leaves. True when something changed.
     bool refresh();
+    // A device was used on purpose (the listener calls it for a key, a mouse button, a pad's button or hat, a stick pushed well off its
+    // centre): with profile=auto the front end follows it. True when the profile changed.
+    bool used(UsedDevice device, int64_t time_ns);
 
 private:
     void publish();
+    bool profile_changed(const char* how);   // the choosers and the hooks follow the profile; under the lock
+    GlyphSet glyphs_now() const;             // under the lock
 
-    ConsolePlatform profile_;
+    ProfileChooser profile_;
+    std::map<platform::GamepadId, PadFamily> families_;   // of the pads connected now
     platform::Input& input_;
     Log log_;
     mutable std::mutex mutex_;

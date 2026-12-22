@@ -156,6 +156,14 @@ same screen holds too, on both consoles. The set in force is asked every time (`
 screen's name, the PC's help bar and the console-only objects follow it too, so the profile can change while the game runs: the icons at
 once, the loading screen at the next load, each menu the next time it opens.
 
+Which front end is in force (profile_chooser.hpp, console_hub_live.hpp): with `[console_hub] profile=auto`, the default, the console of the
+device in use: an Xbox pad the Xbox's, a PlayStation pad the PlayStation 2's (a pad of neither counts as an Xbox one), the keyboard or the
+mouse the PC's. The device used last decides, not the one plugged in last, and another device takes over only once the one in force has
+been quiet for two seconds, so two used in turn do not make the menus flicker; before anything is used, the newest pad connected says;
+when the pad in force is unplugged, the newest that is left, or the keyboard. A use is a key, a mouse button, a pad's button or hat, or a
+stick pushed well off its centre. `profile=pc|ps2|xbox`, or `--pc`, `--playstation`, `--xbox` for one run, hold one. The module is on by
+default and installs nothing when the hubs folder has none of its files.
+
 ### Open: an occasional crash in the game's audio, which is not the hub's (2026-12-20 to 21)
 
 The headless boot (above) sometimes ends by itself within its first 40 seconds, on the game's main thread wherever it was looked at, in

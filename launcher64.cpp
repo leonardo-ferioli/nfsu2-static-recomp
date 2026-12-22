@@ -88,7 +88,8 @@ const char* usage_text =
     "  --windowed           abre el juego en una ventana con borde (1280x720 salvo que se indique otra con --width/--height)\n"
     "  --hud auto|classic|touch          HUD de carrera: auto = clasico con teclado o mando conectado, tactil sin ninguno\n"
     "  --touch-assets CARPETA            imagenes de los controles tactiles (arrows/, pedals/...; por defecto touch junto al programa)\n"
-    "  --console-hub pc|ps2|xbox         menus y HUD de carrera de PlayStation 2 o Xbox, de la carpeta [console_hub] folder (console hubs)\n"
+    "  --console-hub auto|pc|ps2|xbox    menus y HUD de carrera: auto (por defecto) sigue al mando o teclado en uso; pc, ps2 o xbox lo fijan en\n"
+    "                                    esta partida (tambien --pc, --playstation, --xbox). De la carpeta [console_hub] folder (console hubs)\n"
     "  --xbox, --playstation (--ps2), --pc  lo mismo, abreviado: fuerza el frontend de Xbox, de PlayStation 2 o el del PC\n"
     "  --hud-lab            laboratorio de HUD: edita el HUD de carrera en vivo con comandos de texto (modules/touch_hud/tools/hudlab.py); ver modules/touch_hud/HUD_LAB.md\n"
     "  --hud-lab-dir CARPETA  carpeta del laboratorio (disposiciones .ini, cmd.txt/reply.txt, capturas; por defecto hud_lab)\n"
@@ -641,20 +642,25 @@ int run(int argc, char** argv) {
         // The end-of-frame wait (mods_pacing.hpp): NUE's precise sleep (an OS sleep for most of it, then a short spin) instead of the game's loop on
         // QueryPerformanceCounter, which keeps a core busy for the whole wait.
         say(install_frame_wait(config.frame_wait_sleep ? +[](int64_t ns) { nue_sleep_ns(ns, NUE_SLEEP_PRECISE); } : nullptr));
-        // The console hub module: the details the console's code picks (DETAILS.md), answered for the profile in force. The pads are followed
-        // while the game runs (console_hub_live.hpp): the texts' button icons are the connected pad's ([console_hub] glyphs=auto; the profile's
-        // own with none) and the control scheme its console's, so plugging another pad in changes them at once.
+        // The console hub module: the game's own files and code stay the PC's; what a console changes (its menus, its race HUD, its loading
+        // screen, its button icons) is the module's, from its own files of both consoles, and follows the front end in force while the
+        // game runs. With [console_hub] profile=auto (the default) that is the console of the device in use: an Xbox pad, a PlayStation
+        // pad, or the keyboard and the mouse for the PC's (console_hub_live.hpp); --xbox, --playstation and --pc hold one for this run.
+        // Without the module's files (no "console hubs" folder) nothing is installed: the game as it is.
         std::unique_ptr<nfsu2::consolehub::LivePads> console_pads;
         if (config.console_hub.enabled) {
             namespace ch = nfsu2::consolehub;
-            console_pads = std::make_unique<ch::LivePads>(config.console_hub, *services.input, say);
-            say(std::string("console hub: icons ") + ch::name(console_pads->glyphs()) + ", scheme " + std::string(console_pads->scheme().key));
-            // The module's own files of both consoles (the profile can change while the game runs): their loading screens, icons and screens.
             std::vector<std::string> missing;
             const std::vector<ch::OwnFile> own = ch::own_files(config.console_hub, program_dir, game, &missing);
-            for (const std::string& line : missing) say("console hub: " + line);
-            const nfsu2raw::ConsoleHubAnswers answers = ch::console_hub_answers(own);
-            say(install_console_hub_details(answers));
+            if (own.empty()) {
+                say("console hub: off, no files of the consoles in the folder \"" + config.console_hub.folder + "\" (the game's own front end)");
+            } else {
+                for (const std::string& line : missing) say("console hub: " + line);
+                console_pads = std::make_unique<ch::LivePads>(config.console_hub, *services.input, say);
+                say(std::string("console hub: profile ") + ch::name(config.console_hub.profile_setting) + ", front end " + ch::display_name(console_pads->profile()) +
+                    ", icons " + ch::name(console_pads->glyphs()) + ", scheme " + std::string(console_pads->scheme().key));
+                say(install_console_hub_details(ch::console_hub_answers(own)));
+            }
         }
 
         const fs::path trace = config.trace ? config.log_dir / "native_trace.log" : fs::path();
