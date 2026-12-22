@@ -186,6 +186,7 @@ PURE_USEROPS = {
     "paddsb": "paddsb", "paddsw": "paddsw", "paddusb": "paddusb", "paddusw": "paddusw",
     "psubsb": "psubsb", "psubsw": "psubsw", "psubusb": "psubusb", "psubusw": "psubusw",
     "pmulhw": "pmulhw", "pmaddwd": "pmaddwd", "psllw": "psllw", "psraw": "psraw",
+    "pmulhuw": "pmulhuw", "minps": "minps", "maxps": "maxps", "pshufw": "pshufw",   # Xbox executable (Pentium III); not in the PC game
     "packssdw": "packssdw", "packsswb": "packsswb", "movdq2q": "movdq2q",
     "rcpps": "rcpps", "rcpss": "rcpss", "rsqrtss": "rsqrtss",
     "fsin": "fsin", "fcos": "fcos", "f2xm1": "f2xm1", "fptan": "fptan", "fpatan": "fpatan", "fscale": "fscale", "log2": "log2",
@@ -532,8 +533,8 @@ class Emitter:
         space, off, size = vn(node)
         if space == "const":
             offset = off
-            if offset & (1 << 63):
-                offset -= 1 << 64
+            if offset & (1 << (8 * size - 1)):     # BSF loops back with a 4-byte offset; the others are 8 bytes
+                offset -= 1 << (8 * size)
             target = idx + offset
             if not 0 <= target <= count:
                 raise ValueError(f"invalid P-code branch at {ins.addr:x}: {target}")
@@ -589,9 +590,9 @@ class Emitter:
         labels = set()
         for i, op in enumerate(ops):
             if op[0] in ("BRANCH", "CBRANCH") and op[2][0] == "const":
-                off = int(op[2][1], 16)
-                if off & (1 << 63):
-                    off -= 1 << 64
+                off, bits = int(op[2][1], 16), 8 * op[2][2]
+                if off & (1 << (bits - 1)):
+                    off -= 1 << bits
                 labels.add(i + off)
         a = ins.addr
         out.append(self.head(a))
@@ -768,6 +769,8 @@ class Emitter:
     def callother(self, ins, dest, args, um):
         self.userop_sites += 1
         name = USEROP_NAMES.get(args[0][1])
+        if name == "pshufw" and dest and len(args) == 4:
+            return "{" + self.wrv(dest, f"uo::pshufw<8>({','.join(self.rdv(x, um) for x in args[1:])})", um) + "}"
         if name in PURE_USEROPS and dest and len(args) in (2, 3):
             # Pure operations are called directly: no register-file barrier, no string dispatch.
             b = self.rdv(args[2], um) if len(args) == 3 else "V(0)"
@@ -964,6 +967,16 @@ def emit_page(page, insns, live_out=None):
     return head.getvalue() + "".join(body) + tail
 
 
+def flat_code(manifest, export):
+    """(first address, bytes) of all code sections of a program as one image, zero between them (--program)."""
+    blocks = [(b["start"], (export / b["file"]).read_bytes()) for b in manifest["memory"] if b["execute"]]
+    lo, hi = min(s for s, _ in blocks), max(s + len(d) for s, d in blocks)
+    image = bytearray(hi - lo)
+    for start, data in blocks:
+        image[start - lo:start - lo + len(data)] = data
+    return lo, bytes(image)
+
+
 def write_if_changed(path, text):
     if not path.exists() or path.read_text(encoding="utf-8") != text:
         # Windows sometimes refuses to reopen a file for a moment (a scanner or indexer holding it): EINVAL / permission errors.
@@ -1085,6 +1098,10 @@ def main():
     parser.add_argument("--export-only", action="store_true",
                         help="check the exported image blocks against generated/platform_image.inc instead of against binaries/SPEED2.EXE and data/text.bin "
                              "(CI and machines without the game)")
+    parser.add_argument("--program", default=None, metavar="DIR",
+                        help="translate another x86 program: the folder of its export (tools/console_export, docs/CONSOLE_RECOMP.md) instead of the PC game's "
+                             "export/. No mods and none of the PC sources' entry points; its jump tables are read from DIR/static_jump_tables.json")
+    parser.add_argument("--original", default=None, help="with --program: the file the export was made from; its SHA-256 must be the export's")
     parser.add_argument("--source-root", default=None,
                         help="folder holding binaries/SPEED2.EXE and data/text.bin (default: the parent of raw_recomp; a git worktree passes the main one)")
     parser.add_argument("--predict", type=int, default=None, metavar="N",
@@ -1121,8 +1138,8 @@ def main():
     MEMORY_REGS = not args.local_regs
     TRACK_PC = args.track_pc
     only = {int(x, 16) for x in args.pages.split(",")} if args.pages else None
-    export = ROOT / "export"
-    out = ROOT / args.out
+    export = Path(args.program) if args.program else ROOT / "export"
+    out = ROOT / args.out     # an absolute --out stays as it is
     out.mkdir(exist_ok=True)
     manifest = json.loads((export / "manifest.json").read_text())
     set_userops(manifest)
@@ -1130,7 +1147,12 @@ def main():
     span = max(r["offset"] + r["size"] for r in manifest["registers"])
     if span > 0x2400:
         raise ValueError(f"guest registers end at {span:#x}, beyond guest_register_span (runtime.hpp)")
-    if args.export_only:
+    if args.program:
+        args.use_mods = False
+        actual = manifest["input_sha256"].lower()
+        if args.original and hashlib.sha256(Path(args.original).read_bytes()).hexdigest() != actual:
+            raise ValueError("Ghidra program SHA-256 does not match the source binary")
+    elif args.export_only:
         # CI and machines without the game: the exported image blocks are checked against the SHA-256 the platform verifies at run time
         # (generated/platform_image.inc, written from the original SPEED2.EXE by tools/platform_metadata.py) instead of against SPEED2.EXE itself.
         table = re.findall(r'\{0x([0-9a-f]+),\s*(\d+),\s*"([^"]+)",\s*"([0-9a-f]{64})"\}', (ROOT / "generated/platform_image.inc").read_text())
@@ -1150,7 +1172,11 @@ def main():
         if (export / "memory_401000.bin").read_bytes() != (source_root / "data/text.bin").read_bytes():
             raise ValueError("Ghidra .text has been patched: export the original instruction stream")
     global TEXT, X87_PASSTHROUGH, TAIL_CALLS
-    TEXT = (export / "memory_401000.bin").read_bytes()
+    if args.program:
+        global TEXT_BASE
+        TEXT_BASE, TEXT = flat_code(manifest, export)
+    else:
+        TEXT = (export / "memory_401000.bin").read_bytes()
     X87_PASSTHROUGH = X87_MODE == "host"
     global X87_PRECISE
     X87_PRECISE = args.x87_operands == "precise"
@@ -1162,6 +1188,8 @@ def main():
         import gen_regs
         regs = gen_regs
         gen_regs.set_target(args.reg_params)
+        if args.program:
+            gen_regs.TEXT_LO, gen_regs.TEXT_HI = TEXT_BASE, TEXT_BASE + len(TEXT)
         if args.predict is not None:
             gen_regs.PREDICT_MAX = args.predict
         TAIL_CALLS = True
@@ -1191,8 +1219,8 @@ def main():
         live_out, rounds = flaglive.solve(info)
         print(f"Flag liveness solved over {len(info)} instructions in {rounds} rounds", flush=True)
         if regs:
-            tables = json.loads((ROOT / "tools/static_jump_tables.json").read_text())
-            program.add_external(ROOT, specs, MODS or {})
+            tables = json.loads((export / "static_jump_tables.json" if args.program else ROOT / "tools/static_jump_tables.json").read_text())
+            program.add_external(None if args.program else ROOT, specs, MODS or {})
             program.finish(manifest, tables, info, live_out, ALL_PAGES, export)
             program.live_out, program.hook_addrs = live_out, set(MOD_HOOKS)
             reg_emitter = regs.make(sys.modules[__name__])

@@ -7,6 +7,7 @@ The C++ harness (optests_main.cpp) runs both on identical random and boundary re
 compares the full register file, the returned PC, faults, and the memory arena.
 """
 from pathlib import Path
+import argparse
 import collections
 import gzip
 import json
@@ -27,9 +28,9 @@ SKIP = {"CALLOTHER", "CALLIND", "BRANCHIND", "RETURN"}
 USEROP_SHAPES = collections.OrderedDict()   # (userop id, destination width, operand widths) seen in the game
 
 
-def collect_signatures():
+def collect_signatures(export):
     sigs = collections.OrderedDict()
-    with gzip.open(ROOT / "export/instructions.jsonl.gz", "rt", encoding="utf-8") as source:
+    with gzip.open(export / "instructions.jsonl.gz", "rt", encoding="utf-8") as source:
         for line in source:
             ins = json.loads(line)
             for op in ins["p"]:
@@ -105,10 +106,15 @@ def pseudo_cases(sigs):
 
 
 def main():
-    out = ROOT / "generated_optests"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--program", default=str(ROOT / "export"), help="export folder of the program whose operations are tested (default: the PC game's)")
+    parser.add_argument("--out", default=str(ROOT / "generated_optests"))
+    args = parser.parse_args()
+    out, export = Path(args.out), Path(args.program)
     out.mkdir(exist_ok=True)
-    fast.set_userops(json.loads((ROOT / "export/manifest.json").read_text()))
-    sigs = collect_signatures()
+    fast.TAIL_CALLS = False                       # each case is a page of its own: nothing to jump to
+    fast.set_userops(json.loads((export / "manifest.json").read_text()))
+    sigs = collect_signatures(export)
     cases = list(pseudo_cases(sigs))
     ref_lines = ['#include "runtime.hpp"', "namespace nfsu2raw {"]
     fast_text = ['#include "fast.hpp"', "namespace nfsu2raw {"]

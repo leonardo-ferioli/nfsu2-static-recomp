@@ -36,8 +36,8 @@ def write(node, value):
 def branch(node, index, count, address):
     if node[0] == "const":
         offset = number(node)
-        if offset & (1 << 63):
-            offset -= 1 << 64
+        if offset & (1 << (8 * node[2] - 1)):
+            offset -= 1 << (8 * node[2])
         target = index + offset
         if not 0 <= target <= count:
             raise ValueError(f"invalid P-code branch at {address:x}: {target}")
@@ -56,8 +56,8 @@ def lower(ins, spaces):
     for i, op in enumerate(ops):
         if op[0] in ("BRANCH", "CBRANCH") and op[2][0] == "const":
             off = number(op[2])
-            if off & (1 << 63):
-                off -= 1 << 64
+            if off & (1 << (8 * op[2][2] - 1)):
+                off -= 1 << (8 * op[2][2])
             labels.add(i + off)
     lines = [f"case 0x{address:x}:{{ // {ins['asm']}"]
     FPU_CONTROL, MXCSR = (0x10a0, 2), (0x1094, 4)

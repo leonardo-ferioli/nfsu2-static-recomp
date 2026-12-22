@@ -34,6 +34,7 @@ V user_op(Cpu& c,unsigned id,std::initializer_list<V> input){
     const unsigned width=id>>16;id&=0xffff;
     const std::string name=user_name(id);auto it=input.begin();
     const V a=input.size()>0?*it++:0,b=input.size()>1?*it++:0;
+    if(name=="pshufw")return uo::pshufw<8>(a,b,input.size()>2?*it:0);   // the third operand is the order
     if(name=="cpuid" || name.starts_with("cpuid_")){
 #ifdef NFSU2_NATIVE32
         c.map(0,4096);const uint32_t scratch=c.memory.back().base;
@@ -68,6 +69,7 @@ V user_op(Cpu& c,unsigned id,std::initializer_list<V> input){
         if(name=="psubusb")return std::bit_cast<V>(_mm_subs_epu8(x,y));
         if(name=="psubusw")return std::bit_cast<V>(_mm_subs_epu16(x,y));
         if(name=="pmulhw")return std::bit_cast<V>(_mm_mulhi_epi16(x,y));
+        if(name=="pmulhuw")return std::bit_cast<V>(_mm_mulhi_epu16(x,y));
         if(name=="pmaddwd")return std::bit_cast<V>(_mm_madd_epi16(x,y));
         if(name=="psllw")return std::bit_cast<V>(_mm_sll_epi16(x,y));
         if(name=="psraw")return std::bit_cast<V>(_mm_sra_epi16(x,y));
@@ -86,6 +88,9 @@ V user_op(Cpu& c,unsigned id,std::initializer_list<V> input){
     if(name=="pmulhw")return bits(_mm_mulhi_pi16(mm(a),mm(b)));
     if(name=="psllw")return bits(_mm_sll_pi16(mm(a),mm(b)));
     if(name=="psraw")return bits(_mm_sra_pi16(mm(a),mm(b)));
+    if(name=="pmulhuw")return bits(_mm_mulhi_pu16(mm(a),mm(b)));
+    if(name=="minps")return bits(_mm_min_ps(simd(a),simd(b)));
+    if(name=="maxps")return bits(_mm_max_ps(simd(a),simd(b)));
     if(name=="rcpps")return bits(_mm_rcp_ps(simd(b)));
     if(name=="rcpss")return (a&~mask(4))|(bits(_mm_rcp_ss(simd(b)))&mask(4));
     if(name=="rsqrtss")return (a&~mask(4))|(bits(_mm_rsqrt_ss(simd(b)))&mask(4));
@@ -112,6 +117,7 @@ V user_op(Cpu& c,unsigned id,std::initializer_list<V> input){
             {"psubsb",uo::psubsb<8>,uo::psubsb<16>},{"psubsw",uo::psubsw<8>,uo::psubsw<16>},
             {"psubusb",uo::psubusb<8>,uo::psubusb<16>},{"psubusw",uo::psubusw<8>,uo::psubusw<16>},
             {"pmaddwd",uo::pmaddwd<8>,uo::pmaddwd<16>},{"pmulhw",uo::pmulhw<8>,uo::pmulhw<16>},
+            {"pmulhuw",uo::pmulhuw<8>,uo::pmulhuw<16>},{"minps",uo::minps<16>,uo::minps<16>},{"maxps",uo::maxps<16>,uo::maxps<16>},
             {"psllw",uo::psllw<8>,uo::psllw<16>},{"psraw",uo::psraw<8>,uo::psraw<16>},
             {"movdq2q",uo::movdq2q<8>,uo::movdq2q<8>},{"rcpps",uo::rcpps<16>,uo::rcpps<16>},
             {"rcpss",uo::rcpss<16>,uo::rcpss<16>},{"rsqrtss",uo::rsqrtss<16>,uo::rsqrtss<16>},

@@ -113,7 +113,8 @@ class Program:
     def add_external(self, root, spec_paths, mods):
         """Entry points that code outside the translation names: the mod patch points (a hook range ends, a retarget or a forced
         jump lands, a skipped instruction continues, a hook handler redirects c.pc) and every code address written as a literal
-        in the native sources (call_guest targets, callbacks, tables) or as a number in the mod specifications."""
+        in the native sources (call_guest targets, callbacks, tables) or as a number in the mod specifications. No root: a program
+        whose native code does not exist yet (generate_fast.py --program)."""
         ext = set()
         for h in mods.get("hooks", []):
             ext.add(h["begin"])
@@ -145,7 +146,7 @@ class Program:
         for path in spec_paths:
             ext |= {v for v in numbers(json.loads(Path(path).read_text())) if TEXT_LO <= v < TEXT_HI}
         for pattern in ("mods*.cpp", "mods*.inc", "mods*.hpp", "launcher.cpp", "native32.cpp", "dynamic_code.cpp", "userops.cpp"):
-            for f in Path(root).glob(pattern):
+            for f in Path(root).glob(pattern) if root else ():
                 for m in re.finditer(r"0x([0-9a-fA-F]{6,8})", f.read_text(errors="replace")):
                     v = int(m.group(1), 16)
                     if TEXT_LO <= v < TEXT_HI:

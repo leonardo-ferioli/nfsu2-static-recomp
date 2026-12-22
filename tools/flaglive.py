@@ -77,9 +77,9 @@ def analyze(raw):
         name = op[0]
         if name in ("BRANCH", "CBRANCH") and op[2][0] == "const":
             intra = True
-            off = int(op[2][1], 16)
-            if off & (1 << 63):
-                off -= 1 << 64
+            off, bits = int(op[2][1], 16), 8 * op[2][2]
+            if off & (1 << (bits - 1)):
+                off -= 1 << bits
             labels.add(i + off)
         elif name in BRANCHING and i != len(ops) - 1:
             mid_branch = True

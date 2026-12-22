@@ -19,6 +19,18 @@ static void sse2_width_cases(Cpu& c){
     check(operation("pmaddwd",lanes(std::array<int16_t,8>{1,2,300,-400,INT16_MIN,INT16_MIN,7,-8}),lanes(std::array<int16_t,8>{3,4,2,2,INT16_MIN,INT16_MIN,-2,1}))==
           lanes(std::array<int32_t,4>{11,-200,INT32_MIN,-22}),"SSE2 word multiply-add high lanes and signed wraparound");
 }
+// SSE1 operations that only the Xbox executable uses; expected values from Intel's definitions.
+static void xbox_sse_cases(Cpu& c){
+    auto wide=[&](const char* name,V a,V b){return user_op(c,op_id(name)|(16u<<16),{a,b});};
+    auto narrow=[&](const char* name,uint64_t a,uint64_t b){return uint64_t(user_op(c,op_id(name)|(8u<<16),{a,b}));};
+    check(narrow("pmulhuw",0xffff800000020001ull,0xffff000280000001ull)==0xfffe000100010000ull,"PMULHUW keeps the unsigned high halves");
+    const float nan=std::bit_cast<float>(0x7fc00000u);using F4=std::array<float,4>;
+    const V x=lanes(F4{1.0f,-2.0f,nan,-0.0f}),y=lanes(F4{2.0f,-3.0f,5.0f,0.0f});
+    check(wide("minps",x,y)==lanes(F4{1.0f,-3.0f,5.0f,0.0f}),"MINPS takes the source for a NaN and for equal zeros");
+    check(wide("maxps",x,y)==lanes(F4{2.0f,-2.0f,5.0f,0.0f}),"MAXPS takes the source for a NaN and for equal zeros");
+    check(uint64_t(user_op(c,op_id("pshufw")|(8u<<16),{V(0),V(0x4444333322221111ull),V(0x1b)}))==0x1111222233334444ull,"PSHUFW reverses the words with 0x1B");
+    check(uint64_t(user_op(c,op_id("pshufw")|(8u<<16),{V(0),V(0x4444333322221111ull),V(0xaa)}))==0x3333333333333333ull,"PSHUFW repeats one word with 0xAA");
+}
 // Expected values below are written out by hand from the AMD 3DNow! definitions, independent of userops_pure.hpp.
 static uint64_t pair(float lo,float hi){return uint64_t(std::bit_cast<uint32_t>(lo))|(uint64_t(std::bit_cast<uint32_t>(hi))<<32);}
 static uint64_t pair_bits(uint32_t lo,uint32_t hi){return uint64_t(lo)|(uint64_t(hi)<<32);}
@@ -75,5 +87,6 @@ int main(){try{
     check(actual>0.84147f && actual<0.84148f,"x87 sine with extended storage");
     sse2_width_cases(c);
     three_dnow_cases(c);
+    xbox_sse_cases(c);
     std::cout<<"PASS CPUID, timestamp, MMX, SSE, x87 and 3DNow! userops\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

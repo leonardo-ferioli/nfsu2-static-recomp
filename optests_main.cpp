@@ -1,4 +1,7 @@
 #include "optests.hpp"
+#ifndef NFSU2_GUEST_IDENTITY
+#include "guest_arena.hpp"
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -41,6 +44,11 @@ static bool both_nan(const std::string& name,const uint8_t* x,const uint8_t* y,u
 }
 int main(int argc,char** argv){
     const unsigned iterations=argc>1?unsigned(std::atoi(argv[1])):20000;
+#ifndef NFSU2_GUEST_IDENTITY
+    // A 64-bit host reaches guest memory through the arena: the reference and the fast code both need one.
+    const auto space=nfsu2::guest::create_arena(nfsu2::guest::arena_config(0x100000000ull));
+    if(!space){std::printf("no address space for the guest's memory\n");return 2;}
+#endif
     Cpu a,b;a.map(0,0x4000);
     const uint32_t arena=a.memory.back().base,arena_size=0x4000;
     const bool self_check=GetEnvironmentVariableA("NFSU2_OPTEST_SELFCHECK",nullptr,0)!=0;const unsigned self_check_case=7;
@@ -64,7 +72,7 @@ int main(int argc,char** argv){
             b.regs=a.regs;a.pc=b.pc=c.pc;
             // Memory cases touch at most 16 bytes at the chosen pointer; only that window is randomized and compared.
             uint32_t window=0;if(c.ptr_count){std::memcpy(&window,a.regs.data()+c.ptr_regs[0],4);}
-            auto* arena_window=reinterpret_cast<uint8_t*>(uintptr_t(window));
+            auto* arena_window=nfsu2::guest::ptr<uint8_t>(window);
             uint8_t original_window[32],ref_window[32];
             if(c.ptr_count){for(auto& v:original_window)v=uint8_t(rng());std::memcpy(arena_window,original_window,32);}
             bool ref_fault=false,fast_fault=false;uint32_t ref_pc=0,fast_pc=0;

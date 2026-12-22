@@ -44,6 +44,21 @@ template<unsigned W> inline V psubsw(V a,V b){return lanes<W,s16_t>(a,b,[](int x
 template<unsigned W> inline V psubusb(V a,V b){return lanes<W,uint8_t>(a,b,[](int x,int y){return usat8(x-y);});}
 template<unsigned W> inline V psubusw(V a,V b){return lanes<W,uint16_t>(a,b,[](int x,int y){return usat16(x-y);});}
 template<unsigned W> inline V pmulhw(V a,V b){return lanes<W,s16_t>(a,b,[](int x,int y){return (x*y)>>16;});}
+template<unsigned W> inline V pmulhuw(V a,V b){return lanes<W,uint16_t>(a,b,[](int x,int y){return int((uint32_t(x)*uint32_t(y))>>16);});}
+// PSHUFW mm, mm/m64, imm8: SLEIGH passes the destination too, which the instruction does not read.
+template<unsigned W> inline V pshufw(V,V b,V order){
+    const uint64_t y=u64v(b);const unsigned o=unsigned(u64v(order));uint64_t r=0;
+    for(unsigned i=0;i<4;++i)r|=((y>>(16*((o>>(2*i))&3)))&0xffff)<<(16*i);
+    return V(r);
+}
+// MINPS/MAXPS: the second operand when either is a NaN or both are zeros, as the instructions do.
+template<class F> inline V lanes_ps(V a,V b,F f){
+    float x[4],y[4],r[4];std::memcpy(x,&a,16);std::memcpy(y,&b,16);
+    for(unsigned i=0;i<4;++i)r[i]=f(x[i],y[i])?x[i]:y[i];
+    V o=0;std::memcpy(&o,r,16);return o;
+}
+template<unsigned W> inline V minps(V a,V b){return lanes_ps(a,b,[](float x,float y){return x<y;});}
+template<unsigned W> inline V maxps(V a,V b){return lanes_ps(a,b,[](float x,float y){return x>y;});}
 template<unsigned W> inline V pmaddwd(V a,V b){
     // Sum in unsigned arithmetic: 0x8000*0x8000*2 wraps to INT32_MIN exactly as the hardware does.
     constexpr unsigned n=W/4;int16_t x[W/2],y[W/2];uint32_t r[n];
