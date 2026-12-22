@@ -2,12 +2,12 @@
 // content of the level. The levels come from the `source` entries of the game's packages (tools/make_nuepack.py): the game's own bytes, level by level. Each distinct level
 // (game format, size, bytes) is decoded to RGBA8 and encoded ONCE with NUE's ASTC encoder; the store is checked by reading every level back through the reader.
 //
-//   make_astc_store <package dir> --out FILE [--max-error T] [--quality fastest|fast|normal|high|best] [--threads N] [--report FILE] [--csv FILE] [--flags perceptual,alpha]
+//   make_astc_store <package dir> --out FILE [--max-error T] [--alpha-band LO,HI] [--no-retry] [--quality fastest|fast|normal|high|best] [--threads N] [--report FILE] [--csv FILE] [--flags perceptual,alpha]
 //   make_astc_store <package dir> --bench [--threads N]        time and error of each quality preset on a spread of levels (nothing written)
 //
 // Acceptance (per TEXTURE: all its levels go in the store, or none and the texture stays on the layer's exact RGBA8 path, a miss that costs nothing new): every level of it has
 // (a) a largest error over R, G, B and A of at most T (--max-error, default 8), (b) the decoded alpha equal to the source's wherever that is 0 or 255, (c) no texel whose alpha, in the source
-// and after encoding, lies on two sides of a reference r for any r in 120..136 (the game's alpha test reference is not known: 128 and a margin of 8). P8 textures are never in.
+// and after encoding, lies on two sides of a reference r for any r in the band (default 120..136: the game's alpha test reference is not known; 128 and a margin of 8; --alpha-band 128,128 = exactly 128). P8 textures are never in.
 // The report is what the encoding lost against the decoded DXT (what the game shows today): per game format the PSNR of the distinct levels (minimum, 1st percentile, median),
 // the worst error of any channel, and for the formats with an alpha channel how many texels decode to an alpha that is not exactly the source's (and how many cross the 128 of an
 // alpha test), then the ten worst textures by name. Not part of the game. The packages are game data: nothing of them is in the repository.
@@ -52,6 +52,8 @@ struct Job {
     bool exact_ok = true;                       // decoded alpha == source alpha wherever the source alpha is 0 or 255
     bool band_cross = false;                    // some texel's alpha, source and decoded, lies on two sides of a reference in 120..136
     bool in_store = false;
+    bool retried_ok = false;                    // the plain encoding was not accepted, an alpha-weighted one was
+    uint32_t flags_used = 0;
     bool failed = false;
 };
 
@@ -64,7 +66,7 @@ nue_tex_quality parse_quality(const std::string& s) {
 }
 const char* quality_name(nue_tex_quality q) { static const char* n[] = {"fastest", "fast", "normal", "high", "best"}; return n[q]; }
 
-struct Settings { nue_tex_quality quality = NUE_TEX_QUALITY_HIGH; uint32_t flags = 0; bool palette_bgr = true; };
+struct Settings { nue_tex_quality quality = NUE_TEX_QUALITY_HIGH; uint32_t flags = 0; bool palette_bgr = true; int max_error = 8; bool retry = true; int band_lo = 120, band_hi = 136; };
 
 // The game's level as RGBA8. A paletted level is expanded with its palette (B, G, R, A in the file unless settings say otherwise).
 bool decode_source(const Job& j, const Settings& s, std::vector<uint8_t>& rgba) {
@@ -80,33 +82,61 @@ bool decode_source(const Job& j, const Settings& s, std::vector<uint8_t>& rgba) 
     return nue_tex_decode_level(nue_tex_format(j.nue_format), j.w, j.h, j.src, j.src_size, NUE_TEX_RGBA8_UNORM, rgba.data(), rgba.size(), nullptr) >= 0;
 }
 
-void encode_job(Job& j, const Settings& s, bool keep_blocks) {
-    std::vector<uint8_t> ref, back;
-    if (!decode_source(j, s, ref)) { j.failed = true; return; }
-    const uint64_t bytes = nue_tex_level_size(NUE_TEX_ASTC_4x4_UNORM, j.w, j.h, 1);
+struct Attempt {
     std::vector<uint8_t> blocks;
-    blocks.resize(size_t(bytes));
+    double psnr = 99; int max_err = 0, max_err_visible = 0; uint64_t wrong = 0, cross = 0, translucent = 0;
+    bool exact_ok = true, band_cross = false;
+};
+bool run_attempt(const Job& j, const std::vector<uint8_t>& ref, nue_tex_quality quality, uint32_t flags, int band_lo, int band_hi, Attempt& r) {
+    const uint64_t bytes = nue_tex_level_size(NUE_TEX_ASTC_4x4_UNORM, j.w, j.h, 1);
+    r.blocks.assign(size_t(bytes), 0);
     nue_tex_encode_params ep; nue_tex_encode_params_default(&ep);
-    ep.quality = s.quality; ep.flags = s.flags;
-    if (nue_tex_encode_level(NUE_TEX_ASTC_4x4_UNORM, j.w, j.h, NUE_TEX_RGBA8_UNORM, ref.data(), size_t(j.w) * 4, blocks.data(), blocks.size(), &ep) < 0) { j.failed = true; return; }
-    back.assign(ref.size(), 0);
-    if (nue_tex_decode_level(NUE_TEX_ASTC_4x4_UNORM, j.w, j.h, blocks.data(), blocks.size(), NUE_TEX_RGBA8_UNORM, back.data(), back.size(), nullptr) < 0) { j.failed = true; return; }
-    uint64_t sq = 0; int maxe = 0, maxvis = 0; uint64_t wrong = 0, cross = 0, translucent = 0;
-    j.exact_ok = true; j.band_cross = false;
+    ep.quality = quality; ep.flags = flags;
+    if (nue_tex_encode_level(NUE_TEX_ASTC_4x4_UNORM, j.w, j.h, NUE_TEX_RGBA8_UNORM, ref.data(), size_t(j.w) * 4, r.blocks.data(), r.blocks.size(), &ep) < 0) return false;
+    std::vector<uint8_t> back(ref.size(), 0);
+    if (nue_tex_decode_level(NUE_TEX_ASTC_4x4_UNORM, j.w, j.h, r.blocks.data(), r.blocks.size(), NUE_TEX_RGBA8_UNORM, back.data(), back.size(), nullptr) < 0) return false;
+    uint64_t sq = 0;
+    r.max_err = r.max_err_visible = 0; r.wrong = r.cross = r.translucent = 0; r.exact_ok = true; r.band_cross = false;
     for (size_t i = 0; i < ref.size(); i += 4) {
-        for (int c = 0; c < 4; ++c) { const int d = int(ref[i + c]) - int(back[i + c]); sq += uint64_t(d * d); maxe = std::max(maxe, std::abs(d)); if (c == 3 || ref[i + 3] != 0) maxvis = std::max(maxvis, std::abs(d)); }
-        { const int sa = ref[i + 3], da = back[i + 3]; if ((sa == 0 || sa == 255) && da != sa) j.exact_ok = false; const int lo = std::min(sa, da), hi = std::max(sa, da); if (hi > lo && hi >= 120 && lo < 136) j.band_cross = true; }
-        if (ref[i + 3] != 255) ++translucent;
-        if (ref[i + 3] != back[i + 3]) ++wrong;
-        if ((ref[i + 3] >= 128) != (back[i + 3] >= 128)) ++cross;
+        for (int c = 0; c < 4; ++c) { const int d = int(ref[i + c]) - int(back[i + c]); sq += uint64_t(d * d); r.max_err = std::max(r.max_err, std::abs(d)); if (c == 3 || ref[i + 3] != 0) r.max_err_visible = std::max(r.max_err_visible, std::abs(d)); }
+        const int sa = ref[i + 3], da = back[i + 3];
+        if ((sa == 0 || sa == 255) && da != sa) r.exact_ok = false;
+        const int lo = std::min(sa, da), hi = std::max(sa, da);
+        if (hi > lo && hi >= band_lo && lo < band_hi) r.band_cross = true;   // some reference r in band_lo..band_hi has the source on one side and the decoded alpha on the other
+        if (sa != 255) ++r.translucent;
+        if (sa != da) ++r.wrong;
+        if ((sa >= 128) != (da >= 128)) ++r.cross;
+    }
+    const double mse = double(sq) / double(ref.size());
+    r.psnr = mse <= 0 ? 99.0 : std::min(99.0, 10.0 * std::log10(255.0 * 255.0 / mse));
+    return true;
+}
+bool accepted(const Job& j, const Attempt& r, int max_error) { return !j.palette && r.exact_ok && !r.band_cross && r.max_err <= max_error; }
+
+// Encodes a level; when the plain encoding would not be accepted (settings.retry) it tries NUE's alpha-weighted encoding, and for a source whose alpha is only 0 or 255 also the punch-through
+// one (the rule of nue_pack's --astc-4x4 for DXT1), and keeps the first that is accepted; if none is, the plain one stays (the texture is rejected anyway).
+void encode_job(Job& j, const Settings& s, bool keep_blocks) {
+    std::vector<uint8_t> ref;
+    if (!decode_source(j, s, ref)) { j.failed = true; return; }
+    Attempt best;
+    if (!run_attempt(j, ref, s.quality, s.flags, s.band_lo, s.band_hi, best)) { j.failed = true; return; }
+    j.flags_used = s.flags;
+    if (s.retry && !j.palette && !accepted(j, best, s.max_error) && best.translucent) {
+        bool binary = true;
+        for (size_t i = 3; i < ref.size(); i += 4) if (ref[i] != 0 && ref[i] != 255) { binary = false; break; }
+        std::vector<uint32_t> tries{s.flags | NUE_TEX_ENC_ALPHA_WEIGHT};
+        if (binary) tries.push_back(s.flags | NUE_TEX_ENC_PUNCHTHROUGH | NUE_TEX_ENC_ALPHA_WEIGHT);
+        for (uint32_t f : tries) {
+            Attempt a;
+            if (!run_attempt(j, ref, s.quality, f, s.band_lo, s.band_hi, a)) continue;
+            if (accepted(j, a, s.max_error)) { best = std::move(a); j.flags_used = f; j.retried_ok = true; break; }
+        }
     }
     j.texels = uint64_t(j.w) * j.h;
-    const double mse = double(sq) / double(ref.size());
-    j.psnr = mse <= 0 ? 99.0 : std::min(99.0, 10.0 * std::log10(255.0 * 255.0 / mse));
-    j.max_err = maxe; j.max_err_visible = maxvis; j.alpha_wrong = wrong; j.alpha_cross = cross;
-    const bool alpha = translucent != 0;
+    j.psnr = best.psnr; j.max_err = best.max_err; j.max_err_visible = best.max_err_visible; j.alpha_wrong = best.wrong; j.alpha_cross = best.cross; j.exact_ok = best.exact_ok; j.band_cross = best.band_cross;
+    const bool alpha = best.translucent != 0;
     j.klass = j.palette ? "P8 (palettised)" : j.d3d_format == gs::kD3dDxt1 ? (alpha ? "DXT1 with 1-bit alpha" : "DXT1 opaque") : j.d3d_format == gs::kD3dDxt3 ? (alpha ? "DXT3 with alpha" : "DXT3 opaque") : j.d3d_format == gs::kD3dDxt5 ? "DXT5" : (alpha ? "BGRA8 with alpha" : "BGRA8 opaque");
-    if (keep_blocks) j.blocks = std::move(blocks);
+    if (keep_blocks) j.blocks = std::move(best.blocks);
 }
 
 struct Texture {                                // one texture entry of one package: its levels are jobs (shared between textures)
@@ -239,6 +269,7 @@ std::string make_report(std::vector<Job>& jobs, const Settings& s, double second
     std::map<std::string, std::vector<Job*>> by_class;
     for (Job& j : jobs) if (!j.failed) by_class[j.klass].push_back(&j);
     line("ASTC 4x4 UNORM, encoder quality %s, flags %u (%s), %zu distinct levels, %u thread(s), %.0f s", quality_name(s.quality), s.flags, s.flags ? "see make_astc_store.cpp" : "none: plain error, no perceptual weights, no alpha weights", jobs.size(), threads, seconds);
+    { size_t retried = 0, punch = 0; for (const Job& j : jobs) if (j.retried_ok) { ++retried; if (j.flags_used & NUE_TEX_ENC_PUNCHTHROUGH) ++punch; } line("%zu levels were not accepted with the plain encoding and are with an alpha-weighted one (%zu of them punch-through + alpha weight); the others use the plain encoding", retried, punch); }
     line("Each level is compared as decoded RGBA8 against the DXT / BGRA8 / palette-expanded source (what the game shows today). PSNR over the 4 channels, 99 = identical.");
     line("%-24s %7s %12s %8s %8s %8s %8s  %-28s", "game format", "levels", "texels", "PSNR min", "p1", "median", "max err", "alpha texels not equal / crossing 128");
     for (auto& kv : by_class) {
@@ -428,7 +459,9 @@ int main(int argc, char** argv) {
         const std::string a = argv[i];
         if (a == "--out" && i + 1 < argc) out = argv[++i];
         else if (a == "--quality" && i + 1 < argc) settings.quality = parse_quality(argv[++i]);
-        else if (a == "--max-error" && i + 1 < argc) max_error = std::max(0, std::atoi(argv[++i]));
+        else if (a == "--max-error" && i + 1 < argc) { max_error = std::max(0, std::atoi(argv[++i])); settings.max_error = max_error; }
+        else if (a == "--no-retry") settings.retry = false;
+        else if (a == "--alpha-band" && i + 1 < argc) { std::sscanf(argv[++i], "%d,%d", &settings.band_lo, &settings.band_hi); }
         else if (a == "--threads" && i + 1 < argc) threads = unsigned(std::max(1, std::atoi(argv[++i])));
         else if (a == "--report" && i + 1 < argc) report = argv[++i];
         else if (a == "--csv" && i + 1 < argc) csv = argv[++i];
