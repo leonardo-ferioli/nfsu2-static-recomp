@@ -163,8 +163,9 @@ class Program:
         self.callind = set()       # instructions with a CALLIND
         self.branchind = set()     # instructions with a BRANCHIND
         self.flag_entries = {}     # block entry -> arithmetic flags it reads before writing them (ENTRY_CHECK)
-        self.hook_returns = set()  # function entries with a hook of mode "function" (add_external)
-        self.hook_candidates = {}  # such an entry -> likely return sites, as ret_candidates
+        self.hook_points = {}      # hooked instruction -> the hook's mode (add_external)
+        self.hook_candidates = {}  # hooked function entry -> the return sites of its callers, as ret_candidates
+        self.hook_sites = {}       # hooked instruction that is called -> every return site of its callers (hook_flag_report)
 
     def note(self, raw):
         a, n = raw["a"], raw["n"]
@@ -215,7 +216,7 @@ class Program:
         for e in mods.get("nops", []):
             ext.add(e["insn"])
         self.mod_points = set(ext)
-        self.hook_returns = {h["begin"] for h in mods.get("hooks", []) if h.get("mode") == "function"}
+        self.hook_points = {h["begin"]: h.get("mode") for h in mods.get("hooks", [])}
         self.nop_insns = {e["insn"] for e in mods.get("nops", [])}
 
         def numbers(node):
@@ -361,8 +362,30 @@ class Program:
             cands = candidates(f)
             if cands:
                 self.ret_candidates[r] = cands
-        # A mod hook that stands for a whole function returns to the function's callers itself (mod_prologue, mode "function").
-        self.hook_candidates = {a: candidates(a) for a in self.hook_returns if a in entries}
+        # A mod hook at a function entry may return to the function's callers itself (mod_prologue: mode "function", or a handler that sets
+        # c.pc to the return address).
+        self.hook_candidates = {a: candidates(a) for a in self.hook_points if a in entries}
+        # For hook_flag_report: every return site of a direct call to a hooked instruction (or to a function that tail-jumps to it), whatever
+        # pages are being generated.
+        callers = {}
+        for a, ret, target in self.calls:
+            callers.setdefault(target, []).append(ret)
+        self.hook_sites = {a: list(dict.fromkeys(callers.get(a, []) + [s for g in sorted(tails.get(a, ())) for s in callers.get(g, [])]))
+                           for a in self.hook_points if a in callers or a in tails}
+
+    def hook_flag_report(self):
+        """(hooked entry, mode, return site, flags the site reads, flags the hook's return keeps) for every return site of a direct caller of a
+        hooked function that reads an arithmetic flag the hook's own return does not keep: a handler that returns for the function there would
+        stop at the entry check (ENTRY_CHECK) at run time. Indirect callers need no look: no return site of an indirect call reads one
+        (generate_fast.py refuses that)."""
+        out = []
+        for a, sites in sorted(self.hook_sites.items()):
+            kept = self.flag_need(a)
+            for site in sites:
+                need = self.flag_need(site) if site in self.live_in else 0
+                if need & ~kept:
+                    out.append((a, self.hook_points[a], site, need, kept))
+        return out
 
 
 def written_flags(insns):
@@ -409,14 +432,15 @@ def make(GF):
             if ENTRY_CHECK and "TAIL_DYNAMIC(" in text:
                 # A mod hook's own transfers (mod_prologue: the return of a hook that stands for the function, a handler's redirection). The handler
                 # is native code and leaves the flag bytes alone, so what was live at the hooked instruction is still what the register file
-                # holds: that is what the transfer keeps. The return of a function hook tries the function's return sites like a RETURN would.
+                # holds: that is what the transfer keeps. At a function entry the transfer tries the function's return sites like a RETURN would
+                # (a hook of mode "function" returns there; so does a handler that does the function's work and sets c.pc to the return address).
                 kept = self.prog.flag_need(ins.addr)
                 pred = ""
                 if PREDICT_MAX:
                     for t in [t for t in self.prog.predicted_returns(ins.addr, hook=True) if not self.prog.flag_need(t) & ~kept]:
                         self.referenced.add(t)
                         pred += f"if(t__==0x{t:x}u)[[clang::musttail]] return blk_{t:x}(ARGS);"
-                text = text.replace("TAIL_DYNAMIC(ra_);", f"TAIL_PRED(ra_,{pred},0x{kept:x}u);").replace("TAIL_DYNAMIC(c.pc);", f"TAIL_PRED(c.pc,,0x{kept:x}u);")
+                text = text.replace("TAIL_DYNAMIC(ra_);", f"TAIL_PRED(ra_,{pred},0x{kept:x}u);").replace("TAIL_DYNAMIC(c.pc);", f"TAIL_PRED(c.pc,{pred},0x{kept:x}u);")
             parts = text.split("SPILL();")
             if len(parts) > 1:
                 text = parts[0] + "".join(("SPILL_OUT();" if i % 2 == 0 else "SPILL_IN();") + p for i, p in enumerate(parts[1:]))

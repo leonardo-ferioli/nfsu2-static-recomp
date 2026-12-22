@@ -1161,6 +1161,9 @@ def main():
     parser.add_argument("--heat", default=None, metavar="FILE",
                         help="register-parameter shape on a 64-bit host: block heat from a profile, to order the predicted return sites "
                              "(default tools/block_heat.json; 'none' for the order of the call sites)")
+    parser.add_argument("--hook-flags", choices=("warn", "error"), default="warn",
+                        help="--entry-flags checked: what to do when a caller of a hooked function reads an arithmetic flag right after the call, which a "
+                             "native handler that returns for the function cannot supply (the run-time entry check would stop there): list them, or fail")
     parser.add_argument("--entry-flags", choices=("all", "checked"),
                         help="register-parameter shape: what a dynamic transfer keeps of the arithmetic flags. all: every one (the 32-bit output, always); "
                              "checked (default on the 64-bit hosts): the ones read afterwards by the call/return structure, with the block entries that read "
@@ -1338,6 +1341,15 @@ def main():
                 kept = [bin(live_out[a] & regs.SHARP_FLAGS).count("1") for a in info if a in program.returns or a in program.callind or a in program.branchind]
                 print(f"Flags at dynamic transfers: {len(kept)} transfers keep {sum(kept)} arithmetic flags ({sum(1 for k in kept if not k)} keep none); "
                       f"{len(program.flag_entries)} block entries are checked", flush=True)
+                # A hooked function whose caller reads a flag right after the call: native code that returns for the function cannot supply it.
+                report = program.hook_flag_report()
+                for a, mode, site, need, held in report:
+                    print(f"WARNING: hook at 0x{a:x} (mode {mode}): the return site 0x{site:x} of a caller reads flags 0x{need:x} and the hook's return "
+                          f"keeps 0x{held:x}; a handler that returns there stops the program (flag_entry_violation)", flush=True)
+                print(f"Hooks at called instructions: {len(program.hook_sites)} with {sum(len(v) for v in program.hook_sites.values())} return sites of their callers, "
+                      f"{len(report)} of them read a flag the hook does not keep", flush=True)
+                if report and args.hook_flags == "error":
+                    raise ValueError(f"{len(report)} return sites of hooked functions read a flag the hook's return does not keep (--hook-flags warn to go on)")
     stats = {"ops": 0, "kept": 0}
 
     def flush():

@@ -141,6 +141,11 @@ function or on a CRT helper, 5 are return sites), and such a block is entered fr
 * a mod hook's own transfers (the return of a hook of mode `function`, a handler's redirection) keep what was live at the hooked instruction: the
   handler is native code and leaves the flag bytes alone. The return of a function hook also tries the function's return sites first, like a
   RETURN (a hooked function may be entered tens of thousands of times a frame).
+  A handler that does the function's work and sets `c.pc` to the return address (a `before` hook at a function entry) gets the same predictions.
+  What native code cannot do is hand a flag back: if a caller of a hooked function reads an arithmetic flag right after the call, the entry check
+  stops there. The generator lists those return sites when it runs (`WARNING: hook at ...`, and a count line `Hooks at called instructions:`),
+  for every direct call whatever pages are generated; `--hook-flags error` makes them fail the generation. Indirect callers need no look (no
+  return site of an indirect call reads a flag).
 
 A violation stops with "dynamic transfer to 0x..., a block that reads flags the transfer did not keep" (`flag_entry_violation`, a `Fault` like the
 missing instruction), instead of running on with stale flags. Outside the image the assumption is the calling convention: code that the translation
