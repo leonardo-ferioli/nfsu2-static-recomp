@@ -13,6 +13,9 @@ namespace nfsu2raw::stream_queue {
 namespace {
 bool g_enabled = false;
 constexpr unsigned kEax = 0, kEsp = 16;
+#ifdef NFSU2_FAST_BACKEND
+constexpr const char* kReadHooks[] = {"stream_queue_read", "stream_queue_read_2", "stream_queue_read_3"};   // at kReads, in that order
+#endif
 
 void before_add(Cpu& c) {
     const uint32_t queue = uint32_t(r<4>(c, kEax));
@@ -29,20 +32,27 @@ void attach() {
     g_enabled = host_os::environment("NFSU2_STREAM_QUEUE_ORDER") != "0";
     if (!g_enabled) { say("stream queues: NFSU2_STREAM_QUEUE_ORDER=0, the game's own order (its race stays open)"); return; }
 #ifdef NFSU2_FAST_BACKEND
-    const int add = mod_hook_index("stream_queue_add"), read = mod_hook_index("stream_queue_read");
-    if (add < 0 || read < 0) {
-        say("stream queues: the translated code has no stream_queue_add / stream_queue_read hooks (mods/platform_spec.json): its pages were generated before them, the game's race stays open");
+    const int add = mod_hook_index("stream_queue_add");
+    if (add < 0) {
+        say("stream queues: the translated code has no stream_queue_add hook (mods/platform_spec.json): its pages were generated before it, the game's race stays open");
         return;
     }
     mod_hook_table[add] = before_add;
-    mod_hook_table[read] = before_read;
+    bool all = true;
+    for (const char* name : kReadHooks) {
+        const int read = mod_hook_index(name);
+        if (read >= 0) mod_hook_table[read] = before_read;
+        else all = false;
+    }
+    if (!all) say("stream queues: the translated code lacks some of the stream_queue_read hooks: the readers are in order on x86 hosts only");
 #endif
     say("stream queues: a chunk is stored before the count that announces it (hooks stream_queue_add, stream_queue_read)");
 }
 
 void detach() {
 #ifdef NFSU2_FAST_BACKEND
-    for (const char* name : {"stream_queue_add", "stream_queue_read"})
+    if (const int i = mod_hook_index("stream_queue_add"); i >= 0) mod_hook_table[i] = nullptr;
+    for (const char* name : kReadHooks)
         if (const int i = mod_hook_index(name); i >= 0) mod_hook_table[i] = nullptr;
 #endif
 }
@@ -50,6 +60,6 @@ void detach() {
 void run_reference(Cpu& c) {
     if (!g_enabled) return;
     if (c.pc == kAdd) before_add(c);
-    else if (c.pc == kRead) before_read(c);
+    else for (uint32_t read : kReads) if (c.pc == read) before_read(c);
 }
 }  // namespace nfsu2raw::stream_queue

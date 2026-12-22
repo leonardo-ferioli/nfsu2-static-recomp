@@ -10,9 +10,12 @@
 // The fix: the chunk is stored before the count when the queue is empty. The game then stores the same value again. Nothing else changes: an
 // empty queue's +0xc has no reader, and the writer holds the critical section.
 //
-// Two hooks of the translated code (mods/platform_spec.json): "stream_queue_add", before 0x4650be (the load of the count), and
-// "stream_queue_read", before 0x465627 (the reader, past its look at the count), a load fence for hosts whose loads can pass each other
-// (aarch64). The reference engine reaches both through `run_reference`.
+// The hooks of the translated code (mods/platform_spec.json): "stream_queue_add", before 0x4650be (the load of the count), is the fix. A host
+// whose loads can pass each other (aarch64) needs the readers in order too: "stream_queue_read", "_read_2" and "_read_3" are load fences between
+// the look at the count and the load of the chunk, at the three places that do both outside the critical section (one in FUN_00465600, two in
+// FUN_0047fc50). The other code that touches a queue: FUN_00465760 loads the chunk inside the section; FUN_004656b0 and FUN_004656f0 only look at
+// the count; FUN_00477500 makes the queue and FUN_0047fe80 empties it (the count to 0, the chunk left). The reference engine reaches the hooks
+// through `run_reference`.
 #include <cstdint>
 
 namespace nfsu2raw {
@@ -20,7 +23,7 @@ struct Cpu;
 namespace stream_queue {
 
 constexpr uint32_t kAdd = 0x4650beu;     // eax = the queue, [esp + 0x14] = the chunk; the count is about to be loaded, added to and stored
-constexpr uint32_t kRead = 0x465627u;    // the reader has seen bytes waiting and is about to load the chunk
+constexpr uint32_t kReads[] = {0x465627u, 0x47fd65u, 0x47fe38u};   // a reader has seen bytes waiting and is about to load the chunk
 constexpr uint32_t kCount = 8u, kChunk = 0xcu;
 
 // Installs / removes the hooks. NFSU2_STREAM_QUEUE_ORDER=0 leaves the game's own order (the comparison run). Pages generated before the

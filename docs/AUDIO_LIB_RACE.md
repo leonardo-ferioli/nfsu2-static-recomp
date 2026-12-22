@@ -144,8 +144,18 @@ access violation at 0xAAAAAAAE in 0x465600 described under "Other failures looke
   life, a chunk already given back). Moving the reader's load behind the lock would not be enough by itself for `0x47fc50`, which reads the pair the same way,
   so the fix is in the writer: the hook `stream_queue_add` (before 0x4650be) stores the chunk first when the queue is empty.
   `NFSU2_STREAM_QUEUE_ORDER=0` leaves the game's own order.
-  Measured with a test-only hook at 0x4650cc that sleeps 20 ms between the two stores (not in the repository): the game's order stops in 3 of 3 boots,
-  right after the third audio bank is bound, where the user's launcher run of build 00ff45e stopped; with the fix 0 of 3. No batch without the delay was run.
+  A host whose loads can pass each other (aarch64) needs the readers in order too: load fences between the look at the count and the load of the chunk in
+  `0x465600` (before 0x465627) and twice in `0x47fc50` (before 0x47fd65 and 0x47fe38). `0x465760` loads the chunk inside the critical section and
+  `0x4656b0` / `0x4656f0` only look at the count. The fences do nothing on x64; they have not been run on an aarch64 host.
+  Measured (x64, null renderer) with a test-only hook at 0x4650cc that sleeps between the two stores (not in the repository):
+
+  | between the stores | the game's order | with the fix |
+  | --- | --- | --- |
+  | 20 ms | 3 of 3 boots stop | 0 of 3 |
+  | 2 ms | 7 of 7 | 0 of 7 |
+  | nothing, eight at a time | not run in this batch | 0 of 8 |
+
+  Each boot was given 14 to 20 s. With 20 ms it stops right after the third audio bank is bound, where the user's launcher run of build 00ff45e stopped.
 
 ## Reproducing
 
