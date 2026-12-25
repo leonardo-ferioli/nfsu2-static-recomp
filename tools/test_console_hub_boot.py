@@ -166,6 +166,8 @@ def judge(console: str, tour: str, output: str) -> tuple[list[str], str]:
             problems.append(f"the main menu did not open as the console's (opened as a set's: {as_set[:6]})")
         if not up:
             problems.append("the console's loading screen never came up")
+        if tour == "race_pad" and not re.search(rf"console hub: pad \d+ drives as set {SETS[console]}'s", output):
+            problems.append("the pad does not drive as the console's own table of controls says (Controls_<console>.txt in the hubs folder?)")
     elif auto_shows in ("console", "both") and not as_set:
         problems.append("with a pad in use no screen opened as a console's")
     return problems, (f"{len(opened)} screens opened, {len(as_set)} as a console's, console's loading screen up {len(up)} time(s)")

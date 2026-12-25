@@ -426,6 +426,114 @@ void prompts_frame() {
     }
 }
 
+// The pad's buttons while driving. The game has six devices of 0x370 bytes (modules/touch_hud/game_actions.hpp); each pad's has the action of each of
+// its buttons and d-pad directions, and which axes steer, accelerate and brake. A pad the game does not know gets a fixed assignment
+// (FUN_005c11a0: A brakes, B accelerates, the triggers nothing). With a console's set in force it gets the console's own instead, in the same
+// place, the two pedals put there by the function the options use when the player assigns an axis (FUN_005b8250). What the player chose in the
+// options (the game keeps it in the profile and puts it back when that loads) is neither the game's assignment nor a console's: it is left alone.
+constexpr uint32_t kDeviceSize = 0x370, kDevices = 6, kDeviceSlot = 0x230, kDeviceKind = 0x234, kKeyboard = 0x13;
+constexpr uint32_t kDeviceButtons = 0x18, kDeviceAxes = 0x344, kDeviceTaking = 0x33c;
+constexpr uint32_t kDeviceDpadToo = 0x158;          // a second action for each d-pad direction, which the options do not show: the PC's steering
+constexpr uint32_t kAxisZ = 8;                      // DIJOYSTATE2's lZ: the right trigger minus the left (legacy_win32 dinput.cpp)
+struct DeviceControls {
+    uint32_t rows[32] = {};                         // sixteen buttons, then four d-pads of down up left right
+    uint32_t axes[10] = {};                         // +0x344 .. +0x36b: the axes, their directions, which are in use
+    bool operator==(const DeviceControls&) const = default;
+};
+struct DeviceState { uint32_t dpad_too[4] = {}; bool known = false; DeviceControls sets[4]; bool has[4] = {}; };   // by set; 0: as the game assigned it
+DeviceState g_devices[kDevices];
+std::vector<GameAction> g_game_actions;
+
+DeviceControls controls_of(uint32_t device) {
+    DeviceControls out;
+    std::memcpy(out.rows, nfsu2::guest::ptr<char>(device + kDeviceButtons), sizeof out.rows);
+    std::memcpy(out.axes, nfsu2::guest::ptr<char>(device + kDeviceAxes), sizeof out.axes);
+    return out;
+}
+void put_controls(uint32_t device, const DeviceControls& controls) {
+    std::memcpy(nfsu2::guest::ptr<char>(device + kDeviceButtons), controls.rows, sizeof controls.rows);
+    std::memcpy(nfsu2::guest::ptr<char>(device + kDeviceAxes), controls.axes, sizeof controls.axes);
+}
+
+// The PC's own table of controls (FUN_00572120): an action's name and, for a plain button, the number the devices' mask knows it by.
+void read_game_actions() {
+    const uint32_t names = address_of("console_hub_event_names"), records = address_of("console_hub_event_records"), count = u32_at(address_of("console_hub_event_count"));
+    for (uint32_t i = 0; i < count && i < 0x400; ++i) {
+        const uint32_t record = records + i * 0x20, id = u32_at(record + 8), word = u32_at(record + 0x10), number = word >> 16;
+        // From 0x1b on the numbers are the menus'; the byte at +0x16 says the record is read in the menus, the replay and while paused.
+        if (!(word & 1) || !number || number >= 0x1b || (u32_at(record + 0x14) >> 16 & 0xff)) continue;
+        for (uint32_t n = 0; n < 0xdf; ++n) {
+            if (u32_at(names + 8 * n) != id) continue;
+            g_game_actions.push_back({nfsu2::guest::ptr<const char>(u32_at(names + 8 * n + 4)), number});
+            break;
+        }
+    }
+}
+
+bool console_controls(int set, const DeviceControls& game, uint32_t device, DeviceControls& out) {
+    PadControls pad;
+    if (!g_answers.pad_controls(set, g_game_actions.data(), int(g_game_actions.size()), pad)) return false;
+    const auto bound = [&](uint32_t action) {
+        for (uint32_t a : pad.buttons) if (a == action) return true;
+        for (uint32_t a : pad.dpad) if (a == action) return true;
+        return pad.left_trigger == action || pad.right_trigger == action;
+    };
+    out = game;
+    for (uint32_t i = 0; i < 16; ++i) {
+        const uint32_t console = i < 10 ? pad.buttons[i] : 0;
+        // A button the console leaves free keeps what the PC gives it if that is something the consoles have elsewhere (the stick clicks' hydraulics).
+        out.rows[i] = console ? console : i >= 8 && !bound(game.rows[i]) ? game.rows[i] : 0;
+    }
+    for (uint32_t i = 0; i < 4; ++i) out.rows[16 + i] = pad.dpad[i];
+    // The axes on a copy of the device, by the game's own function.
+    const uint32_t copy = nfsu2::guest::to_guest(guest_storage(kDeviceSize));
+    std::memcpy(nfsu2::guest::ptr<char>(copy), nfsu2::guest::ptr<char>(device), kDeviceSize);
+    put_controls(copy, out);
+    *nfsu2::guest::ptr<uint8_t>(copy + 0x367) = *nfsu2::guest::ptr<uint8_t>(copy + 0x368) = 0;   // the PC's accelerator on the left stick
+    const std::pair<uint32_t, uint32_t> pedals[] = {{pad.right_trigger, 1u}, {pad.left_trigger, 0xffffffffu}};
+    for (const auto& [action, direction] : pedals) {
+        if (action != 1 && action != 2) continue;   // the PC takes only the two pedals from an axis
+        u32_at(copy + kDeviceTaking) = action;
+        call_function("fn_console_hub_take_axis", copy, 0, {kAxisZ, direction});
+    }
+    out = controls_of(copy);
+    return true;
+}
+
+void pad_controls_frame() {
+    if (g_game_actions.empty()) read_game_actions();
+    if (*nfsu2::guest::ptr<uint8_t>(address_of("console_hub_taking_control"))) return;   // the options are waiting for a button
+    const int set = set_now();
+    for (uint32_t i = 0; i < kDevices; ++i) {
+        const uint32_t device = address_of("console_hub_devices") + i * kDeviceSize;
+        DeviceState& state = g_devices[i];
+        if (u32_at(device + kDeviceSlot) == 0xffffffffu || u32_at(device + kDeviceKind) == kKeyboard || !u32_at(device + kDeviceKind)) { state = {}; continue; }
+        const DeviceControls now = controls_of(device);
+        if (!state.known) {
+            state.known = state.has[0] = true;
+            state.sets[0] = now;
+            std::memcpy(state.dpad_too, nfsu2::guest::ptr<char>(device + kDeviceDpadToo), sizeof state.dpad_too);
+            for (int s = 1; s < int(std::size(state.sets)); ++s) state.has[s] = console_controls(s, now, device, state.sets[s]);
+        }
+        const int as = set > 0 && set < int(std::size(state.sets)) && state.has[set] ? set : 0;
+        const DeviceControls& wanted = state.sets[as];
+        // The consoles steer with the stick alone in this control type: their d-pad is for the phone, the map and the messages.
+        for (uint32_t d = 0; d < 4; ++d) u32_at(device + kDeviceDpadToo + 4 * d) = as && now == wanted ? 0 : state.dpad_too[d];
+        if (now == wanted) continue;
+        bool ours = false;
+        for (int s = 0; s < int(std::size(state.sets)); ++s) ours = ours || (state.has[s] && now == state.sets[s]);
+        if (!ours) continue;
+        put_controls(device, wanted);
+        std::string line;
+        for (uint32_t b = 0; b < 10; ++b) line += " " + std::to_string(wanted.rows[b]);
+        line += " | d-pad";
+        for (uint32_t b = 0; b < 4; ++b) line += " " + std::to_string(wanted.rows[16 + b]);
+        std::fprintf(stderr, "console hub: pad %u drives as set %d's: buttons%s | pedals on axis %u, %s\n", unsigned(i), as, line.c_str(), unsigned(wanted.axes[3]),
+                     (wanted.axes[8] >> 24) ? "together" : "apart");
+        std::fflush(stderr);
+    }
+}
+
 // FUN_0051c860, run by a package's load over each of its objects: on the PC it hides the objects flagged 0x40, those only the consoles
 // show (the screens' own bars). With a console's set in force they stay as the package has them; the visitor still answers "go on"
 // (al = 1). With the PC's, the game's own visitor runs.
@@ -557,6 +665,11 @@ std::string install_console_hub_details(const ConsoleHubAnswers& answers) {
         }
         done += std::string(done.empty() ? "" : "; ") + std::to_string(answers.bundle_count) + " bundles of the hub load after GLOBALA into the module's memory"
             + (screens ? ", the consoles' screens among them (given to the game's record of the same name when a screen opens; the game's files stay as they are)" : "");
+    }
+    if (answers.pad_controls) {
+        ensure_frame_events();
+        events().process.push_back(pad_controls_frame);
+        done += std::string(done.empty() ? "" : "; ") + "the pad drives as the console's own table of controls says";
     }
     if (answers.menu_texts && answers.menu_text_count > 0) {
         for (int i = 0; i < answers.menu_text_count; ++i) g_menu_text_default.push_back(get_var(answers.menu_texts[i].variable));

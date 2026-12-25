@@ -418,6 +418,36 @@
    "byte": 5471232
   },
   {
+   "name": "console_hub_event_names",
+   "address": 8367016,
+   "byte": 8367016
+  },
+  {
+   "name": "console_hub_event_count",
+   "address": 8382320,
+   "byte": 8382320
+  },
+  {
+   "name": "console_hub_event_records",
+   "address": 8379664,
+   "byte": 8379664
+  },
+  {
+   "name": "fn_console_hub_take_axis",
+   "address": 5997136,
+   "byte": 5997136
+  },
+  {
+   "name": "console_hub_taking_control",
+   "address": 8849256,
+   "byte": 8849256
+  },
+  {
+   "name": "console_hub_devices",
+   "address": 8866880,
+   "byte": 8866880
+  },
+  {
    "name": "fn_console_hub_token_icon",
    "address": 5290768,
    "byte": 5290768

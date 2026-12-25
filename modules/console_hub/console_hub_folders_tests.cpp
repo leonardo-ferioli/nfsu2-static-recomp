@@ -67,7 +67,7 @@ int main() {
     check(own.size() == 3 && own[0].path == xbox / "Loading_xbox.bun" && own[0].console == ConsolePlatform::xbox && !own[0].screens, "el de carga de Xbox, para el cargador del juego");
     check(own.size() == 3 && own[1].path == xbox / "Screens_xbox.bun" && own[1].screens, "las pantallas de Xbox, para el modulo");
     check(own.size() == 3 && own[2].path == ps2 / "Glyphs_ps2.bun" && own[2].console == ConsolePlatform::ps2 && !own[2].screens, "los iconos de PlayStation");
-    check(not_there.size() == 5, "y dice los cinco que faltan");
+    check(not_there.size() == 7, "y dice los siete que faltan");
     touch(ps2 / "Race_ps2.bun");
     const std::vector<OwnFile> with_race = own_files(settings, program, game);
     check(with_race.size() == 4 && with_race[3].screens && with_race[3].race && with_race[3].console == ConsolePlatform::ps2, "las pantallas de carrera, marcadas");

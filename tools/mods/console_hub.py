@@ -146,6 +146,16 @@ DRAW_OBJECT = "8B 44 24 04 56 57 8B F9 83 78 18 07 75 07 81 48 1C 00 00 00 02 8B
 # widescreen fix hooks). Hooked: the same objects take up nothing, so they are not clicked.
 OBJECT_RECTANGLE = "83 EC 18 53 55 8B 6C 24 24 85 ED 57 75 09 5F 5D 32 C0 5B 83 C4 18 C3 8B 45 18"
 
+# The PC's own table of controls: FUN_00571ad0 looks an action's id up by its name (pairs of id and name at its operand - 4), FUN_00572120 finds an
+# action's record (their count, then the records of 0x20 bytes).
+EVENT_BY_NAME = "56 57 8B 7C 24 0C 33 F6 EB 06 8D 9B 00 00 00 00 8B 04 F5 ?? ?? ?? ?? 57 50 E8"
+EVENT_RECORD = "8B 44 24 0C 8B 4C 24 08 53 55 56 57 50 51 E8 ?? ?? ?? ?? 8B 2D ?? ?? ?? ?? 83 C4 08 33 DB 85 ED 8B F8 7E 42 8B 74 24 14 B8"
+# FUN_005b8250 (thiscall on an input device, an axis' offset, its direction; ret 8): the options give the axis to the action being assigned
+# (the device's +0x33c). It ends by clearing the "waiting for a control" byte.
+TAKE_AXIS = "8B 54 24 04 53 56 57 8D B9 44 03 00 00 33 DB 33 C0 8B F7 3B 16 75 07 88 9C 08 64 03 00 00 40 83 C6 04 83 F8 04 7C EC"
+# The first of the six input devices, as the function that puts a profile's controls into them loads it (FUN_005b9570, mov ebp).
+DEVICES = "BD 40 4C 87 00"
+
 
 def rdata_address(text):
     """The address of a NUL-terminated string in the exported read-only data (it must be there once)."""
@@ -263,6 +273,19 @@ def build():
     if len(runners) != 1:
         raise ValueError(f"the function that runs a script by its name is not found once: {[hex(site) for site in runners]}")
     s.named_address("fn_console_hub_run_script", runners[0])
+    def operand(address):
+        at = address - P.TEXT_BASE
+        return int.from_bytes(P.text()[at: at + 4], "little")
+    s.named_address("console_hub_event_names", operand(P.get(EVENT_BY_NAME, count=1) + 19) - 4)
+    record = P.get(EVENT_RECORD, count=1)
+    s.named_address("console_hub_event_count", operand(record + 21))
+    s.named_address("console_hub_event_records", operand(record + 41))
+    s.named_address("fn_console_hub_take_axis", P.get(TAKE_AXIS, count=1))
+    s.named_address("console_hub_taking_control", operand(P.get(TAKE_AXIS, count=1) + 0x5D))
+    devices = {operand(site + 1) for site in P.find_all(DEVICES)}
+    if len(devices) != 1:
+        raise ValueError("the input devices are not found")
+    s.named_address("console_hub_devices", devices.pop())
     s.named_address("fn_console_hub_token_icon", P.get(TOKEN_LOOKUP, count=1))
     s.named_address("fn_console_hub_add_quad", call_target(P.get(GLYPH_QUAD, count=1) + 0x139))
     return s

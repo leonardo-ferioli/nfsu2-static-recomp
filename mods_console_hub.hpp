@@ -17,6 +17,12 @@ struct LoadingScreenFill {
     int text_count = 0;
 };
 
+// The PC game's driving actions, as its own table of controls names and numbers them (read from the game while it runs).
+struct GameAction { const char* name = nullptr; uint32_t number = 0; };
+// What a pad's buttons do while driving, in those numbers (0: nothing), in the Xbox pad's order: A B X Y LB RB Back Start L3 R3; the d-pad down up
+// left right.
+struct PadControls { uint32_t buttons[10] = {}, dpad[4] = {}, left_trigger = 0, right_trigger = 0; };
+
 // The module's answers, each asked every time on the game's thread, so they can follow a profile or a pad switched while the game runs.
 // A null one leaves its seam alone.
 struct ConsoleHubAnswers {
@@ -60,6 +66,9 @@ struct ConsoleHubAnswers {
     };
     const MenuText* menu_texts = nullptr;
     int menu_text_count = 0;
+    // What the pad's buttons do while driving with a console's set in force: that console's own assignment. False: none known, the game's stays.
+    // Asked once per set. It goes into the game's own assignment of the pad, unless the player has changed that in the options.
+    bool (*pad_controls)(int set, const GameAction* actions, int count, PadControls& out) = nullptr;
     // With a console's set in force: keep the PC's own help bar (UI_PC_Help_Bar.fng, mouse buttons) hidden, so the console's bar the
     // screens carry shows, and keep the objects only the consoles show.
     bool hide_pc_help_bar = false;

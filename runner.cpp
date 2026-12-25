@@ -77,7 +77,8 @@ int main(int argc,char** argv){
             // step before; or <package>+seconds, that long after the game next opens that screen (UI_Main.fng+2; an opening counts for one
             // wait; with the console hub, which sees the game fetch its packages; 40 s at most, and the run goes on). what: key=<name or
             // 0x usage> (enter, esc, up, down, left, right, space, f9; pressed and let go), pad=xbox|ps (a pad is plugged in; the first is
-            // pad 1), button=<pad>,<button> and hat=<pad>,<mask: 1 up, 2 right, 4 down, 8 left> (pressed and let go), unplug=<pad>. A
+            // pad 1), button=<pad>,<button> and hat=<pad>,<mask: 1 up, 2 right, 4 down, 8 left> (pressed and let go), axis=<pad>,<axis>,<value>
+            // (left there), unplug=<pad>. A
             // press may end in ><package>: it is repeated every eight seconds until the game opens that screen (a screen takes no key
             // while it comes in), ten times at most.
             // With NFSU2_BOOT64_CONSOLE_HUB=auto the front end follows them. Times alone do not hold on a busy machine: wait for screens.
@@ -188,13 +189,17 @@ int main(int argc,char** argv){
                                 info.name=ps?"Wireless Controller":"Xbox One Controller";info.vendor_id=ps?0x054C:0x045E;info.product_id=ps?0x09CC:0x02EA;info.xbox_style=!ps;
                                 info.axes=6;info.buttons=16;info.hats=1;
                                 plugged.push_back(input->add_pad(info));
-                            }else if(step.what=="button" || step.what=="hat" || step.what=="unplug"){
+                            }else if(step.what=="button" || step.what=="hat" || step.what=="axis" || step.what=="unplug"){
                                 const size_t which=size_t(std::atoi(step.value.c_str()));
                                 const size_t comma=step.value.find(',');
                                 const uint32_t number=comma==std::string::npos?0u:uint32_t(std::atoi(step.value.c_str()+comma+1));
                                 if(which>=1 && which<=plugged.size()){
                                     const nfsu2::platform::GamepadId pad=plugged[which-1];
                                     if(step.what=="unplug")input->remove_pad(pad,now_ns());
+                                    else if(step.what=="axis"){   // <pad>,<axis>,<value>: stays there until another step moves it
+                                        const size_t second=comma==std::string::npos?comma:step.value.find(',',comma+1);
+                                        if(second!=std::string::npos)input->pad_axis(pad,number,int16_t(std::atoi(step.value.c_str()+second+1)),now_ns());
+                                    }
                                     else if(step.what=="button"){input->pad_button(pad,number,true,now_ns());std::this_thread::sleep_for(std::chrono::milliseconds(150));input->pad_button(pad,number,false,now_ns());}
                                     else{input->pad_hat(pad,0,uint8_t(number),now_ns());std::this_thread::sleep_for(std::chrono::milliseconds(150));input->pad_hat(pad,0,0,now_ns());}
                                 }

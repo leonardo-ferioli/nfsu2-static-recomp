@@ -71,6 +71,7 @@ constexpr const char* hub_bundle_path(ConsolePlatform console) {
 constexpr const char* hub_glyphs_file(ConsolePlatform console) { return console == ConsolePlatform::ps2 ? "Glyphs_ps2.bun" : "Glyphs_xbox.bun"; }
 constexpr const char* hub_screens_file(ConsolePlatform console) { return console == ConsolePlatform::ps2 ? "Screens_ps2.bun" : "Screens_xbox.bun"; }
 constexpr const char* hub_race_file(ConsolePlatform console) { return console == ConsolePlatform::ps2 ? "Race_ps2.bun" : "Race_xbox.bun"; }
+constexpr const char* hub_controls_file(ConsolePlatform console) { return console == ConsolePlatform::ps2 ? "Controls_ps2.txt" : "Controls_xbox.txt"; }   // tools/console_controls_table.py
 // The front end in force as a number, the "set" of mods_console_hub.hpp: 0 the PC's (the game's own), else the console's.
 constexpr int screen_set(ConsolePlatform console) { return int(console); }
 // screen_set for the profile in force (set_detail_state): the function handed to install_console_hub_details.

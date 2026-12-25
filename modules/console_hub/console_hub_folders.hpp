@@ -38,6 +38,7 @@ struct OwnFile {
     ConsolePlatform console = ConsolePlatform::pc;
     bool screens = false;           // a bundle of screens the module keeps; else chunks for the game's loader
     bool race = false;              // the screens of a race (its HUD, pause menu, results)
+    bool controls = false;          // no bundle: the console's table of controls, as text (console_bindings.hpp)
 };
 // Those of both consoles that are there, whatever the profile (it can change while the game runs): empty with the module off. `missing`
 // gets one line per file that is not there, for the log.

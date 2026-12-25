@@ -232,6 +232,26 @@ open with a console's package, they are given what the PC's class says: from its
 code and not seen. The profile screen keeps the PC's title ("Save/Load"): the consoles' say "Xbox hard disk" and "memory card (PS2)", and the
 saves are on the PC.
 
+### What the pad's buttons do while driving (2026-12-25)
+
+The consoles' code binds each action, by name, to a place on the pad in a table looked up by action, control type and configuration (Xbox
+`FUN_0017bbc0`, the PlayStation 2's twin `FUN_002e52e8`). The PC's build has the same function (`FUN_00572120`) over a table with the same names and the PC's
+action numbers; what a pad's buttons mean is in the device object instead (0x874c40, six of 0x370 bytes: +0x18 the buttons' actions, +0x58 the d-pad's, down up left
+right, +0x344.. the axes), and a pad the game does not know gets a fixed one (`FUN_005c11a0`): A brakes, B accelerates, X looks back, Start shifts up, the triggers
+nothing. With the 8BitDo in the Xbox's order the user saw just that in the free roam.
+
+So there is no list of keys here: `tools/console_controls_table.py` reads the console's table off the user's disc into `CONSOLEHUB\Controls_<c>.txt` (the disc's data, with the
+hubs), console_bindings.hpp joins it by the actions' names with the PC's table read from the running game, and `pad_controls_frame` puts the result into the
+device object, the two pedals through the game's own function for assigning an axis (`FUN_005b8250`, what the options call). The port gives the triggers as one
+axis, right minus left, which the PC's combined pedal axis takes, so they stay analog. What the player assigned in the options is left alone: only the game's
+fixed assignment and the consoles' own are ever replaced, and with the PC's front end the game's comes back. The records read in the menus and the replay
+(their byte at +0x16) and the developers' (debug camera, editors) are left out: they share buttons with the driving ones (Start is a debug camera's too).
+
+Checked without a window with a scripted pad (runner.cpp, `axis=`) by reading the actions the game holds (0x86eaf0): Xbox type 1: A handbrake, B nitrous, X / Y shift
+up / down, LB camera, RB look back, Back reset, Start pause, the d-pad engage / statistics / map / messages; right trigger drives off through the gears, left brakes and
+reverses, half a trigger is less. PlayStation 2 type 1: cross accelerates, square brakes, R1 handbrake, L1 nitrous. Not covered: the PlayStation 2's shifts on L2 / R2 (the PC
+takes only the pedals from an axis; the gearbox is automatic by default), the other control types, and the console's hydraulics button.
+
 ### Open: an occasional crash in the game's audio, which is not the hub's (2026-12-20 to 21)
 
 The headless boot (above) sometimes ends by itself within its first 40 seconds, on the game's main thread wherever it was looked at, in

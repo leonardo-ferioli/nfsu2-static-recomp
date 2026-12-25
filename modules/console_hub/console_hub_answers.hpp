@@ -3,9 +3,12 @@
 //
 // Header only: it is the one file of the module that names the game's hooks, and the hosts that install them include it.
 #pragma once
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
+#include "console_bindings.hpp"
 #include "console_hub_details.hpp"
 #include "console_hub_folders.hpp"
 #include "mods_console_hub.hpp"
@@ -29,7 +32,14 @@ inline nfsu2raw::ConsoleHubAnswers console_hub_answers(const std::vector<OwnFile
     answers.screen_set = screen_set_now;
     answers.race_set = race_set_now;
     answers.hide_pc_help_bar = true;
+    static std::vector<ControlRecord> controls[3];   // the consoles' tables of controls, by set
+    for (auto& records : controls) records.clear();
     for (const OwnFile& file : files) {
+        if (file.controls) {
+            std::ifstream in(file.path, std::ios::binary);
+            controls[screen_set(file.console)] = read_controls(std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()));
+            continue;
+        }
         if (answers.bundle_count >= int(std::size(answers.bundles))) break;
         const std::u8string text = file.path.u8string();
         paths.emplace_back(text.begin(), text.end());
@@ -47,6 +57,18 @@ inline nfsu2raw::ConsoleHubAnswers console_hub_answers(const std::vector<OwnFile
     static_assert(screen_set(ConsolePlatform::ps2) == 1 && screen_set(ConsolePlatform::xbox) == 2);
     answers.menu_texts = texts;
     answers.menu_text_count = int(std::size(texts));
+    answers.pad_controls = [](int set, const nfsu2raw::GameAction* actions, int count, nfsu2raw::PadControls& out) {
+        if (set <= 0 || set >= int(std::size(controls)) || controls[set].empty()) return false;
+        const ConsolePlatform console = set == screen_set(ConsolePlatform::ps2) ? ConsolePlatform::ps2 : ConsolePlatform::xbox;
+        std::vector<PcAction> names;
+        for (int i = 0; i < count; ++i) names.push_back({actions[i].name, actions[i].number});
+        const PadAssignment a = assign(console, controls[set], first_configuration(console), names);
+        std::copy(std::begin(a.buttons), std::end(a.buttons), out.buttons);
+        std::copy(std::begin(a.dpad), std::end(a.dpad), out.dpad);
+        out.left_trigger = a.left_trigger;
+        out.right_trigger = a.right_trigger;
+        return a.bound > 0;
+    };
     answers.fill_loading_screen = [](int language, nfsu2raw::LoadingScreenFill& out) {
         // Away from the free roam the consoles mark four callouts "Not Used"; which mode the PC is in is not read yet, so the callouts
         // keep their free-roam meaning.
