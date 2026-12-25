@@ -1,6 +1,7 @@
 // platform/nue over NUE's null backend (no window, no device): the Window, Display and Input of the port driven by what a test injects.
 //     nue_platform_tests
 #include "platform/nue/nue_platform.hpp"
+#include "platform/nue/xbox_layout.hpp"
 #include "nue/nue.h"
 #include "nue/null_backend.h"
 #include <chrono>
@@ -215,6 +216,26 @@ int main() {
         for (const InputEvent& event : pad_events) if (event.kind == InputEventKind::pad_removed && event.pad == pad_id) removed = true;
         check(removed && input.gamepads().empty() && !input.gamepad_state(pad_id, state), "the gamepad is gone");
         input.remove_listener(pad_listener);
+
+        // ---- a pad of NUE's built-in list, in the Xbox pad's order (the null backend's pads have no ids, so the conversion alone)
+        {
+            nue_gamepad_state mapped;
+            NUE_STRUCT_INIT(&mapped);
+            const nue_gamepad_button order[] = {NUE_PAD_SOUTH, NUE_PAD_EAST, NUE_PAD_WEST, NUE_PAD_NORTH, NUE_PAD_LEFT_SHOULDER, NUE_PAD_RIGHT_SHOULDER,
+                                                NUE_PAD_BACK, NUE_PAD_START, NUE_PAD_LEFT_STICK, NUE_PAD_RIGHT_STICK};
+            bool in_order = true;
+            for (uint32_t i = 0; i < 10; ++i) {
+                mapped.buttons = 1u << order[i];
+                const GamepadState s = nfsu2::platform::nue_backend::xbox_layout(mapped);
+                in_order = in_order && s.buttons == 1u << i && s.hats[0] == 0;
+            }
+            check(in_order, "A B X Y LB RB Back Start L3 R3 are the raw buttons 0 to 9");
+            mapped.buttons = (1u << NUE_PAD_DPAD_UP) | (1u << NUE_PAD_DPAD_LEFT);
+            mapped.axes[NUE_PAD_AXIS_RIGHTX] = 1200;
+            mapped.axes[NUE_PAD_AXIS_RIGHT_TRIGGER] = 32767;
+            const GamepadState s = nfsu2::platform::nue_backend::xbox_layout(mapped);
+            check(s.buttons == 0 && s.hats[0] == (1 | 8) && s.axes[2] == 1200 && s.axes[5] == 32767 && s.axes[4] == 0, "the d-pad is the hat; the triggers are the last two axes");
+        }
 
         // ---- the window goes away
         window.destroy();

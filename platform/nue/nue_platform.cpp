@@ -1,5 +1,10 @@
 #include "platform/nue/nue_platform.hpp"
+#include "platform/nue/xbox_layout.hpp"
 #include "nue/nue.h"
+#if __has_include("internal/known_pads.h")   // NUE from 45c7038 on
+#include "internal/known_pads.h"
+#define NFSU2_NUE_KNOWN_PADS 1
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -421,6 +426,7 @@ public:
             g.id = info.id; g.name = info.name; g.vendor_id = info.vendor_id; g.product_id = info.product_id;
             g.axes = info.joystick_axes; g.buttons = info.joystick_buttons; g.hats = info.joystick_hats;
             g.xbox_style = info.type == NUE_PAD_TYPE_XBOX360 || info.type == NUE_PAD_TYPE_XBOXONE;
+            if (known_xbox_pad(info)) { g.axes = nue_backend::kXboxAxes; g.buttons = nue_backend::kXboxButtons; g.hats = nue_backend::kXboxHats; }   // see xbox_layout.hpp
             g.connected = info.connected != NUE_FALSE;
             out.push_back(std::move(g));
         }
@@ -431,6 +437,13 @@ public:
         NUE_STRUCT_INIT(&info);
         if (nue_gamepad_get_info(id, &info) < 0 || !info.connected) return false;
         out = GamepadState{};
+        if (known_xbox_pad(info)) {
+            nue_gamepad_state mapped;
+            NUE_STRUCT_INIT(&mapped);
+            if (nue_gamepad_get_state(id, &mapped) < 0) return false;
+            out = nue_backend::xbox_layout(mapped);
+            return true;
+        }
         for (uint32_t i = 0; i < 8 && i < info.joystick_axes; ++i) out.axes[i] = nue_joystick_get_axis(id, i);
         for (uint32_t i = 0; i < 32 && i < info.joystick_buttons; ++i) if (nue_joystick_get_button(id, i)) out.buttons |= 1u << i;
         for (uint32_t i = 0; i < 4 && i < info.joystick_hats; ++i) out.hats[i] = nue_joystick_get_hat(id, i);
@@ -448,6 +461,13 @@ public:
     }
 
 private:
+    static bool known_xbox_pad([[maybe_unused]] const nue_gamepad_info& info) {
+#ifdef NFSU2_NUE_KNOWN_PADS
+        return nuei::is_known_xbox_pad(info.vendor_id, info.product_id);
+#else
+        return false;
+#endif
+    }
     static std::vector<nue_gamepad_id> pad_ids() {
         nue_gamepad_id ids[16];
         uint32_t count = 0;

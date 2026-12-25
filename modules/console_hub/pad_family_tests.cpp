@@ -29,6 +29,9 @@ int main() {
     check(family_of(pad(0x2563, 0x0575, "DualShock 4 USB Adapter")) == PadFamily::playstation, "tercero por nombre");
     check(family_of(pad(0x0E6F, 0x02A4, "PDP Wired Controller", true)) == PadFamily::xbox, "tercero por estilo Xbox");
     check(family_of(pad(0x0E6F, 0x02A4, "XInput Controller")) == PadFamily::xbox, "tercero por XInput en el nombre");
+    // NUE's built-in pad list (45c7038): the 8BitDo SN30 Pro for Android is an Xbox 360 pad to it, whatever name the system gives it.
+    check(family_of(pad(0x2DC8, 0x2101, "8BitDo SN30 Pro for Android", true)) == PadFamily::xbox, "8BitDo de la lista de NUE");
+    check(family_of(pad(0x2DC8, 0x2101, "Xbox One SN30 Pro")) == PadFamily::xbox, "el mismo con un NUE anterior a la lista, por el nombre");
     check(family_of(pad(0x046D, 0xC216, "Logitech Dual Action")) == PadFamily::unknown, "un pad generico no dice de que familia es");
 
     // ---- the setting's text

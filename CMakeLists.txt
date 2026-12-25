@@ -106,6 +106,7 @@ if(NFSU2_WITH_NUE AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SO
     set_property(TARGET nfsu2_platform_nue PROPERTY INCLUDE_DIRECTORIES "")   # NUE's headers, not the in-tree copy
     target_include_directories(nfsu2_platform_nue PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/legacy/d3d9/include")   # platform/*.hpp, and nue/types.hpp that platform/types.hpp forwards to
     target_link_libraries(nfsu2_platform_nue PUBLIC nue::nue)
+    target_include_directories(nfsu2_platform_nue PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/src/core")   # internal/known_pads.h, NUE's built-in pad list
     add_executable(nue_platform_tests platform/nue/nue_platform_tests.cpp)
     set_property(TARGET nue_platform_tests PROPERTY INCLUDE_DIRECTORIES "")
     target_link_libraries(nue_platform_tests PRIVATE nfsu2_platform_nue)
