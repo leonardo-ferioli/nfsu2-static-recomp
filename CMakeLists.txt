@@ -461,6 +461,11 @@ add_executable(audio_lib_claim_tests audio_lib_claim.cpp audio_lib_claim_tests.c
 find_package(Threads REQUIRED)
 target_link_libraries(audio_lib_claim_tests PRIVATE Threads::Threads)
 add_test(NAME audio_lib_claim COMMAND audio_lib_claim_tests)
+# No place the game's code runs into without an instruction in the export (tools/export_reader.py): the translation would stop the game there.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/export/instructions.jsonl.gz")
+    add_test(NAME export_holes COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/export_reader.py" "${CMAKE_CURRENT_SOURCE_DIR}/export")
+endif()
 add_executable(guest_arena_tests guest_arena.cpp guest_arena_tests.cpp)
 add_test(NAME guest_arena COMMAND guest_arena_tests)
 add_test(NAME raw_semantics COMMAND raw_semantics_tests)

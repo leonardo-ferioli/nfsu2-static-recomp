@@ -12,6 +12,7 @@ The reference backend (generate.py) stays the oracle; this lowering never execut
 """
 from pathlib import Path
 import argparse
+import export_reader
 import gzip
 import hashlib
 import io
@@ -1172,8 +1173,8 @@ def main():
         specs = args.mods or sorted(str(f) for f in (ROOT / "mods").glob("*_spec.json"))
         if specs:
             load_mods(specs)
-    with gzip.open(export / "instructions.jsonl.gz", "rt", encoding="utf-8") as source:
-        for line in source:
+    if True:   # the export with its misread places put right (export_reader.py)
+        for line in export_reader.lines(export):
             ALL_PAGES.add(int(line[line.index('"a":') + 4:].split(",", 1)[0]) >> 12)
     if only is not None:
         ALL_PAGES.intersection_update(only)
@@ -1182,8 +1183,8 @@ def main():
     live_out = None
     info = {}
     if args.liveness:
-        with gzip.open(export / "instructions.jsonl.gz", "rt", encoding="utf-8") as source:
-            for line in source:
+        if True:   # the export with its misread places put right (export_reader.py)
+            for line in export_reader.lines(export):
                 raw = json.loads(line)
                 info[raw["a"]] = flaglive.analyze(raw)
                 if regs:
@@ -1209,8 +1210,8 @@ def main():
             pages.append(current)
         batch = []
 
-    with gzip.open(export / "instructions.jsonl.gz", "rt", encoding="utf-8") as source:
-        for line in source:
+    if True:   # the export with its misread places put right (export_reader.py)
+        for line in export_reader.lines(export):
             ins = Insn(json.loads(line))
             if MODS:
                 apply_mod_patches(ins)

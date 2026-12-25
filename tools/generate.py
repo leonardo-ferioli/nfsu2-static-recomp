@@ -5,6 +5,7 @@ are preserved. The original x86 code is never called or marked executable.
 """
 from pathlib import Path
 import collections
+import export_reader
 import gzip
 import hashlib
 import json
@@ -143,8 +144,8 @@ def main():
         if not target.exists() or target.read_text(encoding="utf-8")!=contents:
             target.write_text(contents,encoding="utf-8",newline="\n")
         stream.close()
-    with gzip.open(export / "instructions.jsonl.gz", "rt", encoding="utf-8") as source:
-        for line in source:
+    if True:   # the export with its misread places put right (export_reader.py)
+        for line in export_reader.lines(export):
             ins = json.loads(line)
             new_page = ins["a"] >> 12
             if new_page != page:
