@@ -225,6 +225,13 @@ it. From the comparison of the three executables (console_recomp, out of the rep
 - Not wanted (the user's decisions, through the coordinating session): the consoles' video options and the other game's demo. Split
   screen: not decided.
 
+Done since (2026-12-25, `prompts_frame` in mods_console_hub.cpp): the two prompts of UI_ReplayControl, the filter's name in UI_QRCarSelect, the trigger icons
+of UI_ChooseVinylLayer, the three buttons of UI_Showcase_Preview, and the filter and GPS prompts of UI_InGame_WorldMap. Each frame, while the screen is
+open with a console's package, they are given what the PC's class says: from its own objects and fields, and for the map from the help bar's mask
+(its class's +0x64; `FUN_0052d330` has the keys). Seen without a window only for UI_QRCarSelect, in both consoles; the others are read from the
+code and not seen. The profile screen keeps the PC's title ("Save/Load"): the consoles' say "Xbox hard disk" and "memory card (PS2)", and the
+saves are on the PC.
+
 ### Open: an occasional crash in the game's audio, which is not the hub's (2026-12-20 to 21)
 
 The headless boot (above) sometimes ends by itself within its first 40 seconds, on the game's main thread wherever it was looked at, in
@@ -320,10 +327,15 @@ its renderer honours it (`FUN_0051a5d0`), so the module draws the icon there as 
 (`FUN_00520070`). Also the PC adds its own bar (`UI_PC_HELP_BAR.fng`, six generic
 buttons for the mouse whose texts its code sets). Whether the PC also hides the console bars' labels is not read yet.
 
-With a console profile the module lets the PC's bar open and keeps its 39 objects far below the screen (each frame it is up: 20000 added
-to the y of each object's position, object +0x2c -> +0x20, and the object flagged changed; taken off again with the PC's set). Their
-shown/hidden flags are left to the PC's classes, which ask the bar what a button press means: with the objects hidden by the module, as
-they were until 2026-12-22, Enter did nothing in the quick race's options screen (UI_QRModeOptions) and the way into a race ended there.
+With a console profile the module lets the PC's bar open and leaves everything in it out of the drawing and of the clicks: every object of the
+front end is drawn through `FUN_005370a0` (thiscall, the object, a number; its kinds' own functions are called from there alone), and the
+test of a click asks `FUN_0051d9f0` what rectangle an object takes up. The hooks on the two answer "nothing" for the objects of the bar's screen
+(the screen on show, the record's +0x18; its first object at +0x4c, the next at an object's +4, a group's children from +0x64). The objects
+themselves are as the PC's classes leave them, because the classes ask the bar what a button press means. Tried before, and why not:
+hiding them (Enter did nothing in the quick race's options, UI_QRModeOptions); moving them 20000 down each frame (in the build c466c1c, seen by the
+user 2026-12-25: "Continue" and "Quit Game" still drawn over the console's Help; nothing without a window could show it); and finding them by
+the ids in the package (some objects are not found that way). Checked without a window by counting at the draw function: about 11,000 of the
+bar's draws left out at the main menu and 1 let through, in the frame the bar opens.
 Refusing the bar's push instead (`FUN_00555d00`, the package's name its second argument) crashed the game
 about ten seconds in, in `FUN_00542990` (a screen's show/hide walk of its widget list) on a widget list that was never made: the PC's
 screens keep calling into the bar's screen, so the bar has to exist.

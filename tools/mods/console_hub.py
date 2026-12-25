@@ -45,9 +45,9 @@ set a text's language key, set an object's texture. All are the PC twins of the 
 
 The PC's own help bar. The screens are the same on the three builds and carry the consoles' button bar ("$JOY_EVENT_FENG_HELP$ Help"),
 but the PC's classes also open UI_PC_Help_Bar.fng (its mouse buttons, "Continue", "Quit Game"), which is drawn over that bar, and ask it
-what a button press means. With a console's set in force the module keeps the bar's objects far below the screen, each frame, through
-the front end's own "find an object" (mods_console_hub.cpp, help_bar_frame); it neither refuses the package nor hides its objects (both
-were tried: the first crashed the game, the second left the keyboard's Enter dead in the quick race's options).
+what a button press means. With a console's set in force the module leaves the bar's objects out of the front end's drawing and of its clicks
+(mods_console_hub.cpp, do_without); it neither refuses the package, nor hides its objects, nor moves them (all three were tried: the
+first crashed the game, the second left the keyboard's Enter dead in the quick race's options, the third did not hold).
 """
 import json
 import sys
@@ -131,6 +131,20 @@ FETCH_PACKAGE = "8B 44 24 04 56 50 E8 ?? ?? ?? ?? 8B F0 85 F6 74 40 8B 46 10 8B 
 # FUN_0051bb30: the record that holds a chunk (thiscall on the same list, the chunk; ret 4), asked by FUN_00542530 alone, when the game
 # unloads the chunk's file. Hooked: a record that holds a console's chunk takes its own back first (record_of_chunk).
 RECORD_OF_CHUNK = "8B 41 04 85 C0 8D 51 04 74 05 83 C0 FC EB 02 33 C0 56 8B 74 24 08 85 D2 74 05 8D 4A FC EB 02 33 C9 3B C1 74 15 39 70 10 74 12"
+
+# FUN_00537b80 and FUN_00537c00 (cdecl, the package's name, an object's id first): print a text into a text object (a format and one
+# argument), and run an object's script by its name (and 1). They differ in what follows the same lookup. The module only calls them.
+PRINT_TEXT = "56 8B 74 24 08 85 F6 57 8B 7C 24 10 74 19 56 E8 ?? ?? ?? ?? 83 C4 04 85 C0 74 0C 57 8B C8 E8 ?? ?? ?? ?? 85 C0 75 17 A1 ?? ?? ?? ?? 85 C0 74 2A 8B 48 08 56 57 E8 ?? ?? ?? ?? 85 C0 74 1C 83 78 18 02 75 16 8B 54 24 14"
+RUN_SCRIPT = "56 8B 74 24 08 85 F6 57 8B 7C 24 10 74 19 56 E8 ?? ?? ?? ?? 83 C4 04 85 C0 74 0C 57 8B C8 E8 ?? ?? ?? ?? 85 C0 75 17 A1 ?? ?? ?? ?? 85 C0 74 0C 8B 48 08 56 57 E8 ?? ?? ?? ?? EB 02 33 C0 8B 4C 24 18 8B 54 24 14 51 52 50 E8"
+# FUN_0051cf70, the script by its name (it hashes it); RUN_SCRIPT's twin FUN_00537c60 calls FUN_0051cfe0 instead, by the hash.
+SCRIPT_BY_NAME = "57 8B 7C 24 08 85 FF 74 56 55 56 8B 77 4C 85 F6 74 4B 8B 6C 24 14 55 E8"
+
+# FUN_005370a0 (thiscall, the object, a number; ret 8): draws one object of the front end; the four kinds' own functions are called from here
+# alone. Hooked: the objects of the PC's a console's screen does without are not drawn.
+DRAW_OBJECT = "8B 44 24 04 56 57 8B F9 83 78 18 07 75 07 81 48 1C 00 00 00 02 8B 35"
+# FUN_0051d9f0 (cdecl, the object, room for a rectangle; al = 0 when it takes up nothing): asked by the test of a click (FUN_0052d020, which the
+# widescreen fix hooks). Hooked: the same objects take up nothing, so they are not clicked.
+OBJECT_RECTANGLE = "83 EC 18 53 55 8B 6C 24 24 85 ED 57 75 09 5F 5D 32 C0 5B 83 C4 18 C3 8B 45 18"
 
 
 def rdata_address(text):
@@ -220,6 +234,8 @@ def build():
     s.named_address("fn_console_hub_set_text_key", call_target(labels + 45))
     s.named_address("fn_console_hub_set_texture", call_target(STATE3_TARGETS[0] + 11))
     s.function_hook("console_hub_console_only_objects", P.get(CONSOLE_ONLY_HIDER, count=1), 4)
+    s.function_hook("console_hub_draw_object", P.get(DRAW_OBJECT, count=1), 8)
+    s.function_hook("console_hub_object_rectangle", P.get(OBJECT_RECTANGLE, count=1), 0)
     s.hook("console_hub_token_draw", P.get(TOKEN_SKIP, count=1) + 2, mode="before")
     globala = P.get(LOAD_GLOBALA, count=1)
     if rdata_string(pushed(globala + 8)) != b"GLOBAL\\GLOBALA.BUN\0":
@@ -241,6 +257,12 @@ def build():
     if call_target(load_chunks + 23) != P.get(LOAD_ONE_CHUNK, count=1):
         raise ValueError(f"{load_chunks:#x} does not hand each chunk to the chunk loader (the handler's +8)")
     s.named_address("fn_console_hub_load_chunks", load_chunks)
+    s.named_address("fn_console_hub_print_text", P.get(PRINT_TEXT, count=1))
+    by_name = P.get(SCRIPT_BY_NAME, count=1)
+    runners = [site for site in P.find_all(RUN_SCRIPT) if call_target(site + len(RUN_SCRIPT.split()) - 1) == by_name]
+    if len(runners) != 1:
+        raise ValueError(f"the function that runs a script by its name is not found once: {[hex(site) for site in runners]}")
+    s.named_address("fn_console_hub_run_script", runners[0])
     s.named_address("fn_console_hub_token_icon", P.get(TOKEN_LOOKUP, count=1))
     s.named_address("fn_console_hub_add_quad", call_target(P.get(GLYPH_QUAD, count=1) + 0x139))
     return s

@@ -1,6 +1,7 @@
 #include "mods_console_hub.hpp"
 #include "mods_internal.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -11,6 +12,7 @@
 #include <mutex>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <string>
 
 namespace nfsu2raw {
@@ -188,6 +190,7 @@ std::mutex g_opened_mutex;
 std::unordered_map<uint32_t, int> g_opened;                // by the hash of a package's name: the times the game fetched it
 std::unordered_map<uint32_t, uint32_t> g_own_chunk;   // the records now holding a console's chunk: record -> the game's own
 int g_packages_logged = 0;
+uint32_t g_package_list = 0;                        // the front end's list of loaded packages, as the last fetch gave it
 
 // +0x10 the chunk and +0xc its package, as the record's constructor (FUN_0051b8e0) leaves them.
 void put_chunk(uint32_t record, uint32_t chunk) {
@@ -197,6 +200,7 @@ void put_chunk(uint32_t record, uint32_t chunk) {
 
 void fetch_package(Cpu& c) {
     const uint32_t name = argument(c, 0), list = reg(c, ECX);
+    g_package_list = list;
     // NFSU2_CONSOLE_HUB_TRACE=1: every package the game fetches, in the log; the way a run takes through the screens can be read from it
     // (tools/test_console_hub_boot.py plays a keyboard into a run with no window and checks that way).
     static const bool trace = std::getenv("NFSU2_CONSOLE_HUB_TRACE") != nullptr;
@@ -260,36 +264,165 @@ void show(uint32_t object) { if (object) call_function("fn_console_hub_show", 0,
 // The PC's help bar (UI_PC_Help_Bar.fng) under a console profile: it opens as on the PC, because the PC's screens keep using its screen
 // object (refusing the push left them showing a screen that was never made, and the game crashed in FUN_00542990), and its objects stay
 // shown or hidden as the PC's classes leave them, because the classes ask the bar what a button press means (hidden by the module, as
-// they were at first, the keyboard's Enter did nothing in the quick race's options: seen with NFSU2_BOOT64_INPUT). Each frame it is up
-// with a console's set in force, every object of its package is moved far below the screen instead, so only the console screens' own
-// bar is drawn and the mouse finds nothing to click; with the PC's set they move back.
+// they were at first, the keyboard's Enter did nothing in the quick race's options: seen with NFSU2_BOOT64_INPUT). With a console's set in
+// force they are neither drawn nor clicked, so only the console screens' own bar shows.
 constexpr const char* kPcHelpBar = "UI_PC_Help_Bar.fng";
-// Every object of UI_PC_Help_Bar.fng (FOb chunks, field Oh) of the PC's FrontB.
-constexpr uint32_t kPcHelpBarObjects[] = {
-    0x47ff4e7c, 0xb8a7c6cf, 0x62376d1b, 0xb8a7c6ce, 0x62376d1a, 0x62376d19, 0xb8a7c6cd, 0xb8a7c6cc, 0x62376d18, 0xb8a7c6d0,
-    0x62376d1c, 0x62376d1d, 0xb8a7c6d1, 0xa444d171, 0xa444d172, 0xa444d170, 0xa444d16f, 0xa444d16e, 0xe0ae8220, 0xa22ed3b7,
-    0x2bac0cee, 0xe8e1e298, 0xe8e1e29a, 0xe8e1e297, 0x12df3004, 0x5145a2bf, 0x5145a2bd, 0x5145a2bc, 0x3b949cd0, 0x84eb1500,
-    0xeb406fec, 0xeb3a688a, 0x2253bc50, 0xa67c3fe2, 0x6d2a1ae9, 0xd253b8f3, 0x0894449b, 0x22534096, 0xd6b3da2d,
-};
 uint32_t g_help_bar_name = 0;                       // kPcHelpBar as a guest string
 constexpr uint32_t kObjectFlags = 0x1c;             // a front end object: its flags (0x400000: changed, lay it out again)
-constexpr uint32_t kObjectData = 0x2c;              // its colour, pivot, position (+0x1c: x, y, z), rotation and size (FUN_0050cb00 sets the size, +0x38)
-constexpr uint32_t kDataY = 0x20;
-constexpr float kOutOfSight = 20000.0f;
+constexpr uint32_t kScreenObjects = 0x4c;           // a screen on show: its first object; the next is at an object's +4 (FUN_00504880 walks them)
+constexpr uint32_t kObjectKind = 0x18, kGroup = 5;  // its kind; a group has the count of its children at +0x60, the first at +0x64, the next at a child's +4
 
-void help_bar_frame() {
-    if (!(call_function("fn_console_hub_screen_up", 0, 0, {g_help_bar_name}) & 0xff)) return;
-    const bool away = set_now() != 0;
-    for (uint32_t id : kPcHelpBarObjects) {
-        const uint32_t object = call_function("fn_console_hub_find_object", 0, 0, {g_help_bar_name, id});
-        const uint32_t data = object ? u32_at(object + kObjectData) : 0;
-        if (!data) continue;
-        float y;
-        std::memcpy(&y, nfsu2::guest::ptr<char>(data + kDataY), 4);
-        if ((y > kOutOfSight / 2) == away) continue;   // where it should be (a script that moved it back is undone the next frame)
-        y += away ? kOutOfSight : -kOutOfSight;
-        std::memcpy(nfsu2::guest::ptr<char>(data + kDataY), &y, 4);
-        u32_at(object + kObjectFlags) |= 0x400000u;
+// The objects of the PC's that a console's screen does without: not drawn and not to be clicked, and otherwise as the PC's classes leave them.
+// Every object of the front end is drawn through one function (FUN_005370a0) and every click asks one other what it takes up (FUN_0051d9f0). Hiding the objects
+// instead left the keyboard's Enter dead (above), and moving them away each frame showed in the game that the screens' scripts put them back
+// before they are drawn. Collected anew each frame, so no address outlives its screen by more than a frame.
+std::unordered_set<uint32_t> g_not_drawn;
+void do_without(uint32_t object) {
+    if (!object) return;
+    g_not_drawn.insert(object);
+    if (u32_at(object + kObjectKind) != kGroup) return;
+    uint32_t child = u32_at(object + 0x64);
+    for (uint32_t left = (std::min)(u32_at(object + 0x60), 256u); left && child; --left, child = u32_at(child + 4)) do_without(child);
+}
+
+// FUN_005370a0 (thiscall on the renderer, the object, its place in the list; ret 8): draws one object.
+void draw_object(Cpu& c) {
+    if (!g_not_drawn.empty() && g_not_drawn.count(argument(c, 0))) return;
+    set_reg(c, EAX, call_original("console_hub_draw_object", reg(c, ECX), reg(c, EDX), {argument(c, 0), argument(c, 1)}));
+}
+// FUN_0051d9f0 (cdecl, the object, room for a rectangle): what it takes up on the screen; al = 0: nothing. The test of a click
+// (FUN_0052d020, which the widescreen fix hooks) asks it.
+void object_rectangle(Cpu& c) {
+    if (!g_not_drawn.empty() && g_not_drawn.count(argument(c, 0))) { set_reg(c, EAX, reg(c, EAX) & ~0xffu); return; }
+    set_reg(c, EAX, call_original("console_hub_object_rectangle", reg(c, ECX), reg(c, EDX), {argument(c, 0), argument(c, 1)}));
+}
+
+void help_bar_frame() {   // the first of the frame's functions that says what is not drawn
+    g_not_drawn.clear();
+    if (!set_now() || !g_package_list) return;
+    const uint32_t record = call_function("fn_console_hub_find_package", g_package_list, 0, {g_help_bar_name});
+    const uint32_t screen = record ? u32_at(record + kRecordOnShow) : 0;
+    // Its objects one by one, not by their ids: some of the bar's share one id, and the lookup by id gives the first.
+    if (screen) for (uint32_t object = u32_at(screen + kScreenObjects), left = 4096; object && left; --left, object = u32_at(object + 4)) do_without(object);
+}
+
+// The prompts a console's class fills and the PC's does not (DETAILS.md). The PC's class moved them to its help bar or to buttons of its
+// own, so with a console's screen open they would keep the package's placeholder ("Filter type goes here", "blah"). Each frame, while
+// one of these screens is open with a console's package, they are given what the PC's class says now, read from its own objects and from
+// the help bar's; the PC's twin, where the package has one, is not drawn. Nothing of the class's is written.
+constexpr uint32_t kRecordClass = 0x14;             // a record's class object (FUN_0051b9d0)
+constexpr uint32_t kTextKey = 0x60;                 // a text object: its language key (FUN_0050c900 writes it)
+constexpr uint32_t kBarMask = 0x64;                 // the help bar's class: the prompts it shows (FUN_0054e6e0; the keys, FUN_0052d330)
+enum class Prompts { replay, car_filter, vinyl_layers, showcase, world_map };
+struct PromptScreen {
+    const char* name;
+    Prompts what;
+    uint32_t guest_name = 0;
+    uint32_t shown = 0;                             // the screen on show when last looked at: a new one starts over
+    uint32_t state = 0xffffffffu;                   // what was last given, for the log and to write only changes
+};
+PromptScreen g_prompt_screens[] = {
+    {"ui_ReplayControl.fng", Prompts::replay}, {"UI_QRCarSelect.fng", Prompts::car_filter}, {"UI_ChooseVinylLayer.fng", Prompts::vinyl_layers},
+    {"UI_Showcase_Preview.fng", Prompts::showcase}, {"UI_InGame_WorldMap.fng", Prompts::world_map},
+};
+uint32_t g_text_show = 0, g_text_select = 0, g_text_cancel = 0;   // guest strings of the three below
+const std::string kShowScript = "SHOW", kSelectIcon = "$JOY_EVENT_FENG_SELECT$", kCancelIcon = "$JOY_EVENT_FENG_CANCEL$";
+
+uint32_t open_class(uint32_t name, uint32_t* on_show, bool consoles_only) {
+    if (!g_package_list) return 0;
+    const uint32_t record = call_function("fn_console_hub_find_package", g_package_list, 0, {name});
+    if (!record || (consoles_only && !g_own_chunk.count(record))) return 0;
+    if (on_show) *on_show = u32_at(record + kRecordOnShow);
+    return u32_at(record + kRecordOnShow) ? u32_at(record + kRecordClass) : 0;
+}
+
+void prompts_frame() {
+    if (g_own_chunk.empty()) return;
+    for (PromptScreen& screen : g_prompt_screens) {
+        uint32_t on_show = 0;
+        const uint32_t self = open_class(screen.guest_name, &on_show, true);
+        if (!self) { screen.shown = 0; continue; }
+        const bool fresh = screen.shown != on_show;
+        screen.shown = on_show;
+        const auto object = [&](uint32_t id) { return call_function("fn_console_hub_find_object", 0, 0, {screen.guest_name, id}); };
+        const auto text = [&](uint32_t id, uint32_t key) {
+            const uint32_t o = call_function("fn_console_hub_find_text", 0, 0, {screen.guest_name, id});
+            if (o) call_function("fn_console_hub_set_text_key", 0, 0, {o, key});
+        };
+        const auto show_or_hide = [&](uint32_t id, bool shown) { shown ? show(object(id)) : hide(object(id)); };
+        uint32_t state = 0;
+        switch (screen.what) {
+        case Prompts::replay:   // the PC's constructor (FUN_004c0aa0) hides both; the consoles run their SHOW and name them
+            state = uint32_t(set_now() == 2 ? 2 : 1);
+            if (!fresh) continue;
+            for (uint32_t id : {0x7139516du, 0x5497b9bfu}) {
+                show(object(id));
+                call_function("fn_console_hub_run_script", 0, 0, {screen.guest_name, id, g_text_show, 1});
+            }
+            text(0x7139516du, 0xd461c58au);                                        // UI_START
+            text(0x5497b9bfu, state == 2 ? 0xc5146fe8u : 0x93243268u);             // UI_REPLAY_SELECT_XBOX, UI_REPLAY_SELECT
+            break;
+        case Prompts::car_filter: {   // FUN_004b2310 names the filter in PC_FilterType
+            const uint32_t pc = object(0x3e81de59u);
+            state = pc ? u32_at(pc + kTextKey) : 0;
+            do_without(pc);
+            if (!state || (!fresh && state == screen.state)) continue;
+            text(0xd999b6e7u, state);
+            break;
+        }
+        case Prompts::vinyl_layers: {   // FUN_005535d0 shows or hides "Reorder Layers"; its two trigger icons go with it
+            const uint32_t reorder = object(0xd999b6e7u);
+            state = reorder && !(u32_at(reorder + kObjectFlags) & 1) ? 1 : 0;
+            if (!fresh && state == screen.state) continue;
+            show_or_hide(0x76bd10f1u, state != 0);
+            show_or_hide(0x00480e37u, state != 0);
+            break;
+        }
+        case Prompts::showcase: {   // the PC's class: three buttons' ids at +0xbc, their texts' at +0xc8, what each sends at +0xd8, in use at +0xd4
+            const auto in_use = [&](int i) { return ((u32_at(self + 0xd4) >> (8 * i)) & 0xff) != 0; };
+            const bool accepts = in_use(2) && u32_at(self + 0xe0) == 0x406415e3u, both = in_use(1) && accepts;
+            state = both ? 3 : accepts ? 2 : in_use(2) ? 1 : 0;                    // confirm, look through the covers, one enlarged, none
+            for (uint32_t i = 0; i < 3; ++i) {
+                do_without(object(u32_at(self + 0xbc + 4 * i)));
+                do_without(object(u32_at(self + 0xc8 + 4 * i)));
+            }
+            if (!fresh && state == screen.state) continue;
+            show_or_hide(0xd0e625f2u, state != 0);
+            show_or_hide(0x609ff3e8u, state != 0);
+            show_or_hide(0xd0e625f3u, state == 3);
+            show_or_hide(0x609ff3e9u, state == 3);
+            show_or_hide(0xd0e625f4u, false);
+            show_or_hide(0x609ff3eau, false);
+            if (state) {
+                call_function("fn_console_hub_print_text", 0, 0, {screen.guest_name, 0xd0e625f2u, state == 1 ? g_text_cancel : g_text_select, 0});
+                text(0x609ff3e8u, state == 3 ? 0x4f876b6fu : state == 2 ? 0x79ad657fu : 0x001335f0u);   // ACCEPT, SELECT, BACK
+            }
+            if (state == 3) {
+                call_function("fn_console_hub_print_text", 0, 0, {screen.guest_name, 0xd0e625f3u, g_text_cancel, 0});
+                text(0x609ff3e9u, 0x001335f0u);
+            }
+            break;
+        }
+        case Prompts::world_map: {   // the PC names them in its help bar, by bits
+            const uint32_t bar = open_class(g_help_bar_name, nullptr, false);
+            state = bar ? u32_at(bar + kBarMask) & 0x3c000000u : 0;
+            if (!fresh && state == screen.state) continue;
+            const uint32_t filter = state & 0x04000000u ? 0x9db54a80u : state & 0x08000000u ? 0xc6b7eb02u : 0;   // FILTER_EVENT_OFF, _ON
+            const uint32_t gps = state & 0x10000000u ? 0x43512519u : state & 0x20000000u ? 0x11159f62u : 0;      // ACTIVATE_GPS, DEACTIVATE_GPS
+            show_or_hide(0x21ffe496u, filter != 0);
+            if (filter) text(0x21ffe496u, filter);
+            show_or_hide(0xcbbc3f1au, gps != 0);
+            show_or_hide(0xe8ca2e25u, gps != 0);
+            if (gps) text(0xcbbc3f1au, gps);
+            break;
+        }
+        }
+        screen.state = state;
+        if (g_packages_logged < 200) {
+            ++g_packages_logged;
+            std::fprintf(stderr, "console hub: prompts of %s given (state %#x)\n", screen.name, unsigned(state));
+            std::fflush(stderr);
+        }
     }
 }
 
@@ -402,9 +535,16 @@ std::string install_console_hub_details(const ConsoleHubAnswers& answers) {
     if (answers.hide_pc_help_bar) {
         g_help_bar_name = guest_text(kPcHelpBar);
         install_hook("console_hub_console_only_objects", console_only_objects);
+        install_hook("console_hub_draw_object", draw_object);
+        install_hook("console_hub_object_rectangle", object_rectangle);
         ensure_frame_events();
         events().process.push_back(help_bar_frame);
-        done += std::string(done.empty() ? "" : "; ") + "the PC's help bar is kept out of sight; the console-only objects (the screens' own bars) are kept";
+        for (PromptScreen& screen : g_prompt_screens) screen.guest_name = guest_text(screen.name);
+        g_text_show = guest_text(kShowScript);
+        g_text_select = guest_text(kSelectIcon);
+        g_text_cancel = guest_text(kCancelIcon);
+        events().process.push_back(prompts_frame);
+        done += std::string(done.empty() ? "" : "; ") + "the PC's help bar is not drawn; the console-only objects (the screens' own bars) are kept";
     }
     if (answers.bundle_count > 0) {
         g_first_set = answers.bundles[0].set;

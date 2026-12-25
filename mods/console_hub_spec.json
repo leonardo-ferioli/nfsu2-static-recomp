@@ -33,6 +33,14 @@
    "default": 0
   },
   {
+   "name": "hook_console_hub_draw_object",
+   "default": 0
+  },
+  {
+   "name": "hook_console_hub_object_rectangle",
+   "default": 0
+  },
+  {
    "name": "hook_console_hub_token_draw",
    "default": 0
   },
@@ -281,6 +289,20 @@
    "pop": 4
   },
   {
+   "name": "console_hub_draw_object",
+   "begin": 5468320,
+   "end": null,
+   "mode": "function",
+   "pop": 8
+  },
+  {
+   "name": "console_hub_object_rectangle",
+   "begin": 5364208,
+   "end": null,
+   "mode": "function",
+   "pop": 0
+  },
+  {
    "name": "console_hub_token_draw",
    "begin": 5358446,
    "end": null,
@@ -351,6 +373,16 @@
    "byte": 5359712
   },
   {
+   "name": "fn_console_hub_draw_object",
+   "address": 5468320,
+   "byte": 5468320
+  },
+  {
+   "name": "fn_console_hub_object_rectangle",
+   "address": 5364208,
+   "byte": 5364208
+  },
+  {
    "name": "fn_console_hub_load_globala",
    "address": 5765888,
    "byte": 5765888
@@ -374,6 +406,16 @@
    "name": "fn_console_hub_load_chunks",
    "address": 5733040,
    "byte": 5733040
+  },
+  {
+   "name": "fn_console_hub_print_text",
+   "address": 5471104,
+   "byte": 5471104
+  },
+  {
+   "name": "fn_console_hub_run_script",
+   "address": 5471232,
+   "byte": 5471232
   },
   {
    "name": "fn_console_hub_token_icon",
