@@ -30,6 +30,8 @@
 #include "platform/nue/pack_convert.hpp"
 #include "mods_pacing.hpp"
 #include "touch_hud.hpp"          // the touch HUD module (modules/touch_hud)
+#include "modules/portrait/hub_backdrop.hpp"
+#include "d3d9_in_frame.hpp"
 #include "console_hub_folders.hpp"   // the console hub module (modules/console_hub): the PlayStation / Xbox front end
 #include "pad_family.hpp"
 #include "console_hub_live.hpp"      // ...following the pads as they are plugged in and out
@@ -109,6 +111,8 @@ const char* usage_text =
     "  --no-widescreen      desactiva el parche de pantalla ancha (resolucion original 640x480)\n"
     "  --width N --height N resolucion de pantalla ancha; con estas opciones se usa siempre, aunque haya otra guardada\n"
     "  --windowed           abre el juego en una ventana con borde (1280x720 salvo que se indique otra con --width/--height)\n"
+    "  --orientation landscape|portrait  portrait (o --portrait): el juego en vertical a pantalla completa; en PC, una ventana vertical de 432x960 salvo que se indique otra ([launcher] orientation)\n"
+    "  --portrait-camera N  cuanto mas abre la camara de carrera en vertical (0.5 a 2; por defecto 1) ([launcher] portrait_camera)\n"
     "  --hud auto|classic|touch          HUD de carrera: auto = clasico con teclado o mando conectado, tactil sin ninguno\n"
     "  --touch-assets CARPETA            imagenes de los controles tactiles (arrows/, pedals/...; por defecto touch junto al programa)\n"
     "  --console-hub pc|ps2|xbox         menus y HUD de carrera de PlayStation 2 o Xbox, de la carpeta [console_hub] folder (console hubs)\n"
@@ -174,7 +178,10 @@ struct Config {
 #else
     bool d3d9_worker = false;
 #endif
-    WidescreenSettings widescreen;
+    // [launcher] orientation / --orientation: landscape or portrait (modules/portrait/portrait.hpp: the game over the whole of an upright screen).
+    // On Android PortActivity reads the same key to turn the screen; elsewhere portrait is an upright window.
+    bool portrait = false;
+    WidescreenSettings widescreen;                                   // its portrait_camera: [launcher] portrait_camera / --portrait-camera
     DetailSettings detail;
     nfsu2::touchhud::TouchHudSettings touch;                          // [touch], --hud, --touch-assets, --hud-lab* (the touch HUD module)
     nfsu2::launcher::UpscaleConfig upscale;                          // [upscale], --upscaler, --render (launcher_upscale.hpp)
@@ -238,6 +245,18 @@ void apply_setting(Config& config, const std::string& key, const std::string& va
         const std::string v = lower(value_before_comment(value));
         if (v != "sleep" && v != "spin") throw std::runtime_error(origin + ": frame_wait is sleep or spin");
         config.frame_wait_sleep = v == "sleep";
+    }
+    else if (key == "orientation") {
+        const std::string v = lower(value_before_comment(value));
+        if (v != "landscape" && v != "portrait") throw std::runtime_error(origin + ": orientation is landscape or portrait");
+        config.portrait = v == "portrait";
+    }
+    else if (key == "portrait_camera") {
+        const std::string v = value_before_comment(value);
+        char* end = nullptr;
+        const float f = std::strtof(v.c_str(), &end);
+        if (v.empty() || *end || !(f >= 0.5f && f <= 2.0f)) throw std::runtime_error(origin + ": portrait_camera is a number from 0.5 to 2");
+        config.widescreen.portrait_camera = f;
     }
     else if (key == "power") {
         const std::string v = lower(value_before_comment(value));
@@ -332,6 +351,9 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
         else if (arg == "--width") { widescreen_overrides.emplace_back("width", value()); widescreen_overrides.emplace_back("force_resolution", "on"); given_size = true; }
         else if (arg == "--height") { widescreen_overrides.emplace_back("height", value()); widescreen_overrides.emplace_back("force_resolution", "on"); given_size = true; }
         else if (arg == "--windowed") windowed_requested = true;
+        else if (arg == "--orientation") overrides["orientation"] = value();
+        else if (arg == "--portrait") overrides["orientation"] = "portrait";
+        else if (arg == "--portrait-camera") overrides["portrait_camera"] = value();
         else if (arg == "--hud") touch_overrides.emplace_back("hud", value());
         else if (arg == "--touch-assets") touch_overrides.emplace_back("assets", value());
         else if (arg == "--hud-lab") config.touch.lab = true;
@@ -358,6 +380,14 @@ Config parse_arguments(int argc, char** argv, const fs::path& program_dir) {
     else load_ini(program_dir / "launcher.ini", config, false);
     // Command-line values win over the file; relative paths there are relative to the working directory.
     for (const auto& [key, value] : overrides) apply_setting(config, key, value, fs::current_path(), "command line");
+#if !defined(__ANDROID__)
+    // Portrait on a computer: an upright window (a 9:20 phone) unless the command line gives a size.
+    if (config.portrait && !given_size) {
+        std::erase_if(widescreen_overrides, [](const auto& o) { return o.first == "width" || o.first == "height"; });   // --windowed's own size
+        widescreen_overrides.insert(widescreen_overrides.end(), {{"width", "432"}, {"height", "960"}, {"force_resolution", "on"}});
+        if (!windowed_requested) widescreen_overrides.emplace_back("windowed", "2");
+    }
+#endif
     for (const auto& [key, value] : widescreen_overrides) apply_widescreen_setting(config.widescreen, "widescreen", key, value, "command line");
     for (const auto& [key, value] : detail_overrides) apply_detail_setting(config.detail, key, value, "command line");
     for (const auto& [key, value] : touch_overrides) nfsu2::touchhud::apply_touch_setting(config.touch, key, value, "command line");
@@ -946,11 +976,37 @@ int run(int argc, char** argv) {
     // The window, its displays and input: NUE's, through the platform API the Win32 layer and the mods listen to. The game and the widescreen fix choose
     // its mode and size; it starts as a 1280x720 window.
     auto services = nfsu2::platform::nue_backend::make_services();
-    if (services.window->create("Need for Speed Underground 2", 1280, 720, nfsu2::platform::WindowMode::windowed, 0) != nfsu2::platform::Status::ok) {
+    if (services.window->create("Need for Speed Underground 2", config.portrait ? 432 : 1280, config.portrait ? 960 : 720, nfsu2::platform::WindowMode::windowed, 0) != nfsu2::platform::Status::ok) {
         report_failure(std::string("the NUE window could not be created: ") + nue_get_last_error_message());
         return Exit::stopped;
     }
     nfsu2::platform::set_services({services.display.get(), services.window.get()});
+    if (config.portrait) {
+        // The window is upright at once on a computer; a phone may still be turning (PortActivity asked for it when it started).
+        const nue_window window = nfsu2::platform::nue_backend::nue_window_of(*services.window);
+        int32_t w = 0, h = 0;
+        for (int tries = 0; tries < 150; ++tries) {
+            nue_window_get_pixel_size(window, &w, &h);
+            if (h > w && w > 0) break;
+            services.input->pump();
+            nue_sleep_ns(20'000'000, NUE_SLEEP_COARSE);
+        }
+        if (h > w && w > 0) {
+            // The camera's cutout is at the top of an upright phone: the HUD and the controls of the top start below it.
+            nue_rect_i safe{0, 0, 0, 0};
+            float inset = 0.0f;
+            if (nue_window_get_safe_area(window, &safe) == NUE_OK) inset = std::clamp(float(safe.y) * nue_window_get_pixel_density(window) / float(w), 0.0f, 0.25f);
+            config.widescreen.portrait = config.touch.portrait = true;
+            config.widescreen.portrait_top = config.touch.top_inset = inset;
+            if (!config.widescreen.force_resolution) {   // the screen's own size, unless the upscaler's plan (below) asks for less
+                config.widescreen.width = w;
+                config.widescreen.height = h;
+            }
+            logger.info("portrait: on, " + std::to_string(w) + "x" + std::to_string(h) + ", top inset " + std::to_string(int(inset * float(w))) + " px");
+        } else {
+            logger.info("portrait: the screen stayed at " + std::to_string(w) + "x" + std::to_string(h) + ": the game runs in landscape");
+        }
+    }
     // The touch HUD module (modules/touch_hud/touch_hud.hpp): the race HUD choice, the touch controls over the game and the HUD lab.
     auto touch_hud = std::make_unique<nfsu2::touchhud::TouchHud>(config.touch, *services.input, program_dir, [](const std::string& text) { logger.info(text); });
     // The mods and the Win32 layer see the window through the module: while the HUD is touch neither can show the mouse pointer (the widescreen
@@ -1042,6 +1098,21 @@ int run(int argc, char** argv) {
             nue_power_set_timer_resolution(wanted);
         };
         options.d3d9_overlay = touch_hud->overlay();   // the touch controls over the game
+        std::unique_ptr<nfsu2::portrait::HubBackdrop> backdrop;   // portrait: over the front end's 3D scene, under its menus
+        std::unique_ptr<nfsu2::portrait::TitlePicture> title_picture;   // portrait: the title's tall picture, in place of the game's own
+        if (config.widescreen.portrait) {
+            const fs::path assets = config.touch.assets.empty() ? program_dir / "touch" : config.touch.assets;
+            backdrop = std::make_unique<nfsu2::portrait::HubBackdrop>(assets / "portrait" / "hub.png", say);
+            mods::set_portrait_menu_backdrop([&backdrop] {
+                draw_in_frame([&backdrop](nue::d3d9::Device& device, uint32_t width, uint32_t height) { backdrop->draw(device, width, height); });
+            });
+            title_picture = std::make_unique<nfsu2::portrait::TitlePicture>(assets / "portrait" / "title.png", say);
+            mods::set_portrait_title_picture([&title_picture](float brightness) {
+                bool drawn = false;
+                draw_in_frame([&](nue::d3d9::Device& device, uint32_t width, uint32_t height) { drawn = title_picture->draw(device, width, height, brightness); });
+                return drawn;
+            });
+        }
         // The console hub module: the PlayStation or Xbox front end mounted in front of the game's folder, or nothing.
         const auto console_front_end = nfsu2::consolehub::choose_front_end(config.console_hub, program_dir, game);
         logger.info("console hub: " + console_front_end.reason);

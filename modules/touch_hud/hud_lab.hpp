@@ -39,7 +39,8 @@ struct Box {
 struct Override {
     float dx = 0, dy = 0, scale = 1;
     bool hidden = false;
-    bool is_default() const { return dx == 0 && dy == 0 && scale == 1 && !hidden; }
+    int edge = 0;   // "anchor": 0 none given, 1 top, 2 middle, 3 bottom: the edge of a portrait screen the piece keeps to (modules/portrait/portrait.hpp)
+    bool is_default() const { return dx == 0 && dy == 0 && scale == 1 && !hidden && edge == 0; }
 };
 
 // Screens of other shapes. The game places its HUD in a space 480 tall and as wide as the screen (480 x aspect ratio), and the widescreen fix

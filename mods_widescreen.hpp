@@ -6,6 +6,7 @@
 // running game were resolved once in the original code (tools/mods/widescreen.py) and compiled into the translated program as
 // variables and hooks (mods.hpp); the files here give them their values and handlers. No plug-in is loaded and no game code is
 // patched at run time.
+#include <functional>
 #include <string>
 
 namespace nfsu2raw {
@@ -28,6 +29,10 @@ struct WidescreenSettings {
     bool fe_anchor = true;                   // FEScaleAnchor: elements keep their screen zone (corner/edge/centre) when the interface is scaled
     bool fe_stretch_backdrops = true;        // FEStretchBackdrops: full-height 4:3 backdrops (title, loading) are widened to the whole screen
     float fe_anchor_zone = 0.30f;            // FEScaleAnchorZone: share of the screen, from each edge, that counts as an edge zone
+    // The portrait mode (modules/portrait/portrait.hpp), set by the 64-bit launcher's [launcher] orientation; it acts while the screen is taller than wide.
+    bool portrait = false;
+    float portrait_camera = 1.0f;            // how much wider the race's camera sees, over what the mode computes
+    float portrait_top = 0.0f;               // the screen's top kept free (camera cutout), as a share of its width
     // [MISC]
     bool skip_intro = true;
     int windowed_mode = 0;                   // 0 off, 1 borderless, 2 border, 3 resizable border, 4 borderless fullscreen, 5 borderless stretched
@@ -62,6 +67,11 @@ struct WidescreenSettings {
 // Needs a NativePlatform (NativePlatform::current()) whose image is mapped. Call once before the game runs.
 // Returns a multi-line description for the log.
 std::string install_widescreen(const WidescreenSettings& settings);
+namespace mods {
+bool portrait_front_end_scene();                                  // portrait: whether the front end drew its 3D scene since the last call (mods_rendering.cpp)
+void set_portrait_menu_backdrop(std::function<void()> draw);      // portrait: called after that scene and before the menus over it (mods_anchor.cpp)
+void set_portrait_title_picture(std::function<bool(float brightness)> draw);   // portrait: draws a picture in place of the title's; false: nothing drawn
+}
 
 // Frame rate the game's own frame-time constants were set for (0: unlimited), for the platform's limiter.
 unsigned widescreen_effective_fps_limit(const WidescreenSettings& settings);

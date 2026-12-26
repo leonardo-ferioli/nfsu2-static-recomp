@@ -9,6 +9,10 @@
 ; Logs where adb pull can reach them (nfsu2_launcher64.log, console.log).
 log_dir=@FILES@/logs
 
+; landscape or portrait (the game over the whole upright screen). Chosen when the game starts; a long press on the icon chooses for one start.
+orientation=landscape
+; portrait_camera=1.0   portrait: how much wider the race camera sees (0.5 to 2)
+
 [touch]
 hud=touch
 hud_layout=tactil_v1

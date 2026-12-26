@@ -28,6 +28,7 @@
 
 namespace nfsu2raw::mods {
 bool fe_in_race();                 // mods_frontend.cpp: a race or free roam is on screen (the race HUD is drawn)
+void fe_drawn_rect(float& x0, float& y0, float& x1, float& y1);   // mods_anchor.cpp: a menu rectangle (relative to the interface's origin) as drawn
 void set_touch_mode(bool on);      // mods_input.cpp: no menu cursor drawn by the game, and no gamepad texts in the menus
 }
 
@@ -277,7 +278,7 @@ struct TouchHud::Impl {
             // The game's icon bars (main menu, pause; main_menu_bar.hpp): a finger on an icon other than the selected one moves the bar to it,
             // that many steps of the game's own menu actions (its bar ignores a click there).
             if (trace) say("touch tap: " + describe_icon_bars(live_guest_reader()));
-            if (const BarStep bar = icon_bar_step(live_guest_reader()); bar.steps != 0) {
+            if (const BarStep bar = icon_bar_step(live_guest_reader(), [](const Rect& r) { Rect d = r; nfsu2raw::mods::fe_drawn_rect(d.x0, d.y0, d.x1, d.y1); return d; }); bar.steps != 0) {
                 queue_steps(bar.steps, bar.vertical);
                 if (trace) say("touch tap: the icon bar, " + std::to_string(bar.steps) + " step(s)" + (bar.vertical ? " (vertical)" : ""));
                 break;
@@ -475,7 +476,11 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
     // touch_layout.ini in the assets folder (modules/touch_hud/tools/touch_hud_editor.html, the lab's touch commands), else the built-in one.
     const fs::path assets = settings.assets.empty() ? program_dir / "touch" : settings.assets;
     m.assets_dir = assets;
-    const fs::path layout_file = assets / "touch_layout.ini";
+    // On an upright phone (the launcher's orientation=portrait) the portrait layouts, when the folder has them.
+    const auto present = [](const fs::path& file) { std::error_code ec; return fs::exists(file, ec); };
+    const bool portrait = settings.portrait && present(assets / touch_layout_file_name(RaceHud::none, true));
+    hud::set_touch_top_inset(settings.portrait ? settings.top_inset : 0.0f);
+    const fs::path layout_file = assets / touch_layout_file_name(RaceHud::none, portrait);
     std::vector<hud::TouchElement> elements = hud::movement_touch_elements();
     if (std::error_code ec; fs::exists(layout_file, ec)) {
         std::string error;
@@ -513,8 +518,8 @@ TouchHud::TouchHud(const TouchHudSettings& settings, platform::Input& input, con
     }, m.say);
     m.overlay->watch_layout(layout_file);   // edits to touch_layout.ini and to the art show at once
     // Two modes: touch_layout_drag.ini in drag races (when the file exists), touch_layout.ini in everything else (race_hud.hpp).
-    m.overlay->set_layout_chooser([assets, layout_file] {
-        const fs::path own = assets / touch_layout_file_name(active_race_hud(live_guest_reader()));
+    m.overlay->set_layout_chooser([assets, layout_file, portrait] {
+        const fs::path own = assets / touch_layout_file_name(active_race_hud(live_guest_reader()), portrait);
         std::error_code ec;
         return fs::exists(own, ec) ? own : layout_file;
     });
@@ -592,9 +597,11 @@ std::string TouchHud::install(nue_gfx gfx) {
     if (!s.lab && !s.hud_layout.empty()) {
         // [touch] hud_layout: the layout from the touch assets folder, applied while playing (the lab's tools are there but nobody calls them).
         const std::string folder = reinterpret_cast<const char*>(impl_->assets_dir.u8string().c_str());
-        const std::string error = hudlab::install_hud_lab(folder, s.hud_layout, gfx);
-        if (!error.empty()) return "HUD layout " + s.hud_layout + ": not applied: " + error;
-        return "HUD layout: " + s.hud_layout + " from " + impl_->assets_dir.string() + " (the game's HUD moved for touch; the touch controls wait for it)";
+        std::string layout = s.hud_layout;
+        if (std::error_code ec; s.portrait && fs::exists(impl_->assets_dir / (layout + "_portrait.ini"), ec)) layout += "_portrait";
+        const std::string error = hudlab::install_hud_lab(folder, layout, gfx);
+        if (!error.empty()) return "HUD layout " + layout + ": not applied: " + error;
+        return "HUD layout: " + layout + " from " + impl_->assets_dir.string() + " (the game's HUD moved for touch; the touch controls wait for it)";
     }
     if (!s.lab) return "HUD lab: off (no [touch] hud_layout: the game's HUD as it is, the touch controls show with the race)";
     // Before the widescreen layer: it installs the interface hooks the lab rides on. The game is not changed otherwise.

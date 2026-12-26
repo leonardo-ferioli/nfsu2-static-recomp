@@ -16,6 +16,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -59,7 +60,9 @@ std::vector<IconBar> icon_bars(const GuestReader& read);
 // on no icon of a bar with two icons or more, on the selected icon, on a disabled one, or when the bar takes no input. The bar is the last
 // one in the package list that has the pointer on one of its icons.
 struct BarStep { int steps = 0; bool vertical = false; };
-BarStep icon_bar_step(const GuestReader& read);
+// `drawn`: where a rectangle of the layout is on screen, in the same units (the widescreen layer scales and moves the menus in portrait); none: as laid out.
+using DrawnRect = std::function<Rect(const Rect&)>;
+BarStep icon_bar_step(const GuestReader& read, const DrawnRect& drawn = {});
 
 // NFSU2_TOUCH_TRACE: the bars as read (for checking the note against the running game), and the pointer.
 std::string describe_icon_bars(const GuestReader& read);

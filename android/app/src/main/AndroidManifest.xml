@@ -41,6 +41,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- Long press on the icon: start in portrait or in landscape (PortActivity.wantsPortrait). -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
             <meta-data android:name="org.nue.engine.target_fps" android:value="60" />
         </activity>
     </application>

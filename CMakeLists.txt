@@ -460,6 +460,10 @@ add_executable(interface_math_tests interface_math_tests.cpp)
 target_include_directories(interface_math_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME interface_math COMMAND interface_math_tests)
 
+# The portrait mode's arithmetic (modules/portrait/portrait.hpp; no game, no window).
+add_executable(portrait_tests modules/portrait/portrait_tests.cpp)
+add_test(NAME portrait COMMAND portrait_tests)
+
 # The folder of the game's saves on every host, its dated backups and the migration from the game folder (save_location.hpp; no game, no window).
 add_executable(save_location_tests save_location_tests.cpp save_location.cpp)
 add_test(NAME save_location COMMAND save_location_tests)

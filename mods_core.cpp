@@ -1,4 +1,5 @@
 #include "mods_internal.hpp"
+#include "modules/portrait/portrait.hpp"
 #include "mods_win32.hpp"
 #include <cstdlib>
 #include <map>
@@ -115,6 +116,7 @@ Events& events() {
     static Events instance;
     return instance;
 }
+bool portrait_active(const WidescreenSettings& settings) { return nfsu2::portrait::active(settings.portrait, float(cached_width), float(cached_height)); }
 float aspect_ratio() { return cached_height > 0 ? float(cached_width) / float(cached_height) : 4.0f / 3.0f; }
 void notify_resolution(int width, int height) {
     // The game asks for the size often; what depends on it is recomputed only when it changes.

@@ -44,6 +44,7 @@ std::string package_name(const GuestReader& read, uint32_t package);
 
 // The touch layout file of a race type in the touch assets folder. Two modes (the user's choice): touch_layout_drag.ini in drag races,
 // touch_layout.ini in everything else (single race, drift, short track, free roam). Drag without its own file uses touch_layout.ini.
-std::string touch_layout_file_name(RaceHud hud);
+// In portrait: touch_layout_portrait.ini and touch_layout_drag_portrait.ini.
+std::string touch_layout_file_name(RaceHud hud, bool portrait = false);
 
 }  // namespace nfsu2::touchhud

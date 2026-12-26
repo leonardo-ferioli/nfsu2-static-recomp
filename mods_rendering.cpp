@@ -1,10 +1,12 @@
 // HUD placement, field of view, rain droplets, video quad, cutscene bars, radar masks, rear-view mirror (the mod's Rendering and
 // Frontend modules, minus the front-end/video scaling in mods_frontend.cpp).
 #include "mods_internal.hpp"
+#include "modules/portrait/portrait.hpp"
 #include "x87_hooks.hpp"
 #include "mods_win32.hpp"
 #include <algorithm>
 #include <cstdio>
+#include <utility>
 #include <cmath>
 #include <optional>
 #include <vector>
@@ -65,6 +67,8 @@ void widescreen_hud(uint32_t& x_bits, uint32_t& y_bits) {
     y_bits = bits(y);
 }
 
+bool g_front_end_scene = false;   // the front end's 3D scene was drawn since portrait_front_end_scene() was last asked
+
 // Everything that depends on the output size.
 void resolution_changed(int width, int height) {
     if (width <= 0 || height <= 0) return;
@@ -94,12 +98,14 @@ void resolution_changed(int width, int height) {
         f32_at(dyno) = 79.0f + hud_offset;
         f32_at(dyno + 4) = 60.0f;
         *g_screenshot_width = uint32_t(float(height) * (4.0f / 3.0f));
+        if (portrait_active(g_settings)) *g_screenshot_width = std::min(*g_screenshot_width, uint32_t(width));   // not wider than the picture
         g_widescreen_hud_offset = -calculate_widescreen_offset(float(width), float(height), 640.0f, 480.0f);
         if (g_hud_constraint) {
             const float value = *g_hud_constraint;
             if (value < 0.0f || value > 32.0f / 9.0f) g_widescreen_hud_offset = value;
             else g_widescreen_hud_offset = -calculate_widescreen_offset(float(height) * clamp_hud_aspect_ratio(value, float(width) / float(height)), float(height), 640.0f, 480.0f);
         }
+        if (portrait_active(g_settings)) g_widescreen_hud_offset = 0.0f;   // the 4:3 layout, whole: mods_anchor.cpp gives its pieces their place
     }
 }
 
@@ -115,6 +121,23 @@ void fov_hook(Cpu& c) {
         g_fov_values[0] = hor_3d_scale;
         g_fov_values[1] = f043511;
         g_fov_values[2] = f122;
+        if (portrait_active(g_settings)) {   // both scales of the projection by the same factor: a wider angle, the picture's proportions kept
+            const float out = nfsu2::portrait::camera_zoom_out(aspect_ratio(), i32_at(address_of("game_state")) == 6, g_settings.portrait_camera);
+            g_fov_values[0] /= out;
+            g_fov_values[2] /= out;
+            // The nearest distance drawn (a local of the game's routine at 0x5c7ec0) follows: with the wider angle, the ground under a low camera (the car lot,
+            // the scenes before a race) was cut before the bottom of the screen.
+            f32_at(reg(c, ESP) + 0x18) /= std::max(out, 1.0f);
+            if (i32_at(address_of("game_state")) == 3) g_front_end_scene = true;
+            static float logged = 0.0f;   // the front end's camera, then the race's: one line each time it changes
+            if (out != logged) {
+                logged = out;
+                char line[160];
+                std::snprintf(line, sizeof line, "portrait: camera %.3f times wider (game state %d, aspect %.3f, projection factors %.3f %.3f)", out,
+                              i32_at(address_of("game_state")), aspect_ratio(), g_fov_values[0], g_fov_values[2]);
+                GuestPlatform::active()->log_line(line);
+            }
+        }
     } else if (mode > 10) {
         g_fov_values[0] = f1;
         g_fov_values[1] = 0.5f;
@@ -187,6 +210,8 @@ void stop_sign_hook(Cpu& c) {
 }
 bool g_hud_moves = false;   // the HUD hooks are installed
 }  // namespace
+
+bool portrait_front_end_scene() { return std::exchange(g_front_end_scene, false); }
 
 // For the hit test (mods_anchor.cpp): how far the HUD hook moves an element the game places at (x, y). False when it does not move it.
 bool hud_table_offset(float x, float y, float& dx, float& dy) {

@@ -20,6 +20,7 @@
 //
 // NFSU2_D3D9_TRACE=1 logs the first call of every method (what the game really uses).
 #include "win32_facade_internal.hpp"
+#include "d3d9_in_frame.hpp"
 #include "layer/formats.hpp"
 #include "nue/d3d9_layer.hpp"
 #if NFSU2_HAVE_NUE
@@ -307,8 +308,9 @@ struct D3D9Group {
     std::vector<Mode> modes;                               // the primary display's modes (D3DFMT_X8R8G8B8)
     Mode current_mode{1280, 720, 60};
 
-    explicit D3D9Group(Win32Facade::Impl& i) : impl(i) {}
-    ~D3D9Group() { if (dev) teardown_device(); }
+    explicit D3D9Group(Win32Facade::Impl& i) : impl(i) { current = this; }
+    ~D3D9Group() { if (dev) teardown_device(); if (current == this) current = nullptr; }
+    static inline D3D9Group* current = nullptr;            // for draw_in_frame (d3d9_in_frame.hpp)
 
     // ---- guest memory
     nfsu2::guest::AddressSpace& arena() {
@@ -578,12 +580,14 @@ struct D3D9Group {
 
     // Win32LayerOptions::d3d9_overlay: the host draws over the finished frame (the touch HUD), then every state it may have changed goes back to what
     // the game set (the Get* mirror of DeviceState), so the game's next frame starts from the device it left.
-    void draw_overlay(d9::Device& L) {
-        if (!impl.options.d3d9_overlay || dev->recording) return;
+    using HostDraw = std::function<void(d9::Device&, uint32_t, uint32_t)>;
+    void draw_overlay(d9::Device& L) { draw_for_host(L, impl.options.d3d9_overlay); }
+    void draw_for_host(d9::Device& L, const HostDraw& draw) {
+        if (!draw || dev->recording) return;
         DeviceState& d = *dev;
         const bool own_scene = !d.in_scene;
         if (own_scene) L.begin_scene();
-        impl.options.d3d9_overlay(L, d.pp[0], d.pp[1]);
+        draw(L, d.pp[0], d.pp[1]);
         for (uint32_t state : kOverlayRenderStates) L.set_render_state(state, d.render_state[state]);
         for (uint32_t t = 1; t < 14; ++t) L.set_sampler_state(0, t, d.sampler[0][t]);
         for (uint32_t s = 0; s < 2; ++s) for (uint32_t t = 1; t < 33; ++t) L.set_texture_stage_state(s, t, d.stage[s][t]);
@@ -869,6 +873,13 @@ struct D3D9Group {
 
     void install();
 };
+
+bool draw_in_frame(const std::function<void(d9::Device& device, uint32_t width, uint32_t height)>& draw) {
+    D3D9Group* g = D3D9Group::current;
+    if (!g || !g->dev || !g->dev->layer || g->dev->recording) return false;
+    g->draw_for_host(*g->dev->layer, draw);
+    return true;
+}
 
 void Win32Facade::Impl::install_d3d9() {
     d3d9_group = std::make_shared<D3D9Group>(*this);

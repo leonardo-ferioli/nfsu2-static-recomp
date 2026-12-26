@@ -38,6 +38,16 @@ smallest such group wins). This keeps together the parts of an instrument whose 
 Units are the interface's virtual units. `dx`/`dy` add to wherever the widescreen layer puts the group (`FEScale`, corner anchoring); `scale` is about the
 group's centre; `hide=1` collapses it. Layout files are plain text and safe to edit by hand.
 
+## Portrait
+
+With `--portrait` the launcher uses `<layout>_portrait.ini` when it is there (`tactil_v1_portrait.ini`), and `touch_layout_portrait.ini` /
+`touch_layout_drag_portrait.ini` for the controls. Two keys exist for these files:
+
+* `anchor=top|middle|bottom` in a HUD group: the edge of the upright screen the group keeps its distance from (by default, its own third). It does nothing in landscape.
+* `[screen]` with `width` and `height` in a controls file: its reference screen (1200 x 800 without it; the portrait files use 1200 x 2133).
+
+The browser editor and the command-line `touch` commands only know the landscape files; edit the portrait ones by hand (the running game reloads them).
+
 ## The touch controls
 
 The touch HUD's controls are read from `touch_layout.ini` in the touch assets folder (`--touch-assets`). The running game watches that file and

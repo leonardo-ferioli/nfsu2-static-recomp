@@ -8,19 +8,22 @@
 
 namespace nfsu2::hud {
 
+namespace { float g_top_inset = 0.0f; }
+void set_touch_top_inset(float share_of_width) { g_top_inset = std::max(share_of_width, 0.0f); }
+
 ScreenRect place_touch_element(const TouchElement& e, float width, float height, bool with_pad) {
-    const float s = std::min(width / kTouchReferenceWidth, height / kTouchReferenceHeight);
+    const float s = std::min(width / e.screen_w, height / e.screen_h);
     const float pad = with_pad ? e.pad : 0.0f;
     const float x = e.x - pad, y = e.y - pad, w = e.w + 2 * pad, h = e.h + 2 * pad;
     // Anchored by the button's centre: left half -> distance to the left edge, right half -> distance to the right edge (same for top / bottom).
     // A button centred across (its centre within half a unit of the middle) stays in the middle of any screen.
     const float centre_x = e.x + 0.5f * e.w;
-    const bool middle = std::fabs(centre_x - 0.5f * kTouchReferenceWidth) <= 0.5f;
-    const bool right = centre_x > 0.5f * kTouchReferenceWidth;
-    const bool bottom = e.y + 0.5f * e.h > 0.5f * kTouchReferenceHeight;
+    const bool middle = std::fabs(centre_x - 0.5f * e.screen_w) <= 0.5f;
+    const bool right = centre_x > 0.5f * e.screen_w;
+    const bool bottom = e.y + 0.5f * e.h > 0.5f * e.screen_h;
     ScreenRect r;
-    r.x0 = middle ? 0.5f * width - (0.5f * kTouchReferenceWidth - x) * s : right ? width - (kTouchReferenceWidth - x) * s : x * s;
-    r.y0 = bottom ? height - (kTouchReferenceHeight - y) * s : y * s;
+    r.x0 = middle ? 0.5f * width - (0.5f * e.screen_w - x) * s : right ? width - (e.screen_w - x) * s : x * s;
+    r.y0 = bottom ? height - (e.screen_h - y) * s : y * s + (height > width ? g_top_inset * width : 0.0f);
     r.x1 = r.x0 + w * s;
     r.y1 = r.y0 + h * s;
     return r;
@@ -60,6 +63,8 @@ std::string trim(std::string v) {
 bool parse_touch_layout(const std::string& text, std::vector<TouchElement>& out, std::string& error) {
     std::vector<TouchElement> list;
     TouchElement* cur = nullptr;
+    bool in_screen = false;
+    float screen_w = kTouchReferenceWidth, screen_h = kTouchReferenceHeight;
     std::istringstream in(text);
     std::string line;
     int number = 0;
@@ -71,6 +76,7 @@ bool parse_touch_layout(const std::string& text, std::vector<TouchElement>& out,
         if (line.empty()) continue;
         if (line.front() == '[') {
             cur = nullptr;
+            in_screen = line == "[screen]";
             if (line.size() > 9 && line.compare(0, 9, "[element ") == 0 && line.back() == ']') {
                 list.push_back({});
                 cur = &list.back();
@@ -79,8 +85,16 @@ bool parse_touch_layout(const std::string& text, std::vector<TouchElement>& out,
             continue;
         }
         const size_t eq = line.find('=');
-        if (!cur || eq == std::string::npos) continue;
+        if ((!cur && !in_screen) || eq == std::string::npos) continue;
         const std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
+        if (in_screen) {
+            char* end = nullptr;
+            const float v = std::strtof(value.c_str(), &end);
+            if (value.empty() || !end || *end || !(v >= 100.0f && v <= 10000.0f)) { error = "line " + std::to_string(number) + ": bad [screen] " + key; return false; }
+            if (key == "width") screen_w = v;
+            else if (key == "height") screen_h = v;
+            continue;
+        }
         if (key == "image") { cur->image = value; continue; }
         float* field = key == "x" ? &cur->x : key == "y" ? &cur->y : key == "w" ? &cur->w : key == "h" ? &cur->h : key == "pad" ? &cur->pad
                      : key == "opacity" ? &cur->opacity : nullptr;
@@ -92,6 +106,8 @@ bool parse_touch_layout(const std::string& text, std::vector<TouchElement>& out,
     }
     if (list.empty()) { error = "no [element ...] section"; return false; }
     for (TouchElement& e : list) {
+        e.screen_w = screen_w;
+        e.screen_h = screen_h;
         e.w = std::max(e.w, 1.0f);
         e.h = std::max(e.h, 1.0f);
         e.pad = std::max(e.pad, 0.0f);
@@ -103,7 +119,9 @@ bool parse_touch_layout(const std::string& text, std::vector<TouchElement>& out,
 
 std::string touch_layout_text(const std::vector<TouchElement>& elements) {
     std::ostringstream t;
-    t << "; Touch HUD layout for nfsu2_launcher64 (modules/touch_hud/tools/touch_hud_editor.html). Units: the 1200 x 800 reference screen.\n";
+    const float screen_w = elements.empty() ? kTouchReferenceWidth : elements.front().screen_w, screen_h = elements.empty() ? kTouchReferenceHeight : elements.front().screen_h;
+    t << "; Touch HUD layout for nfsu2_launcher64 (modules/touch_hud/tools/touch_hud_editor.html). Units: the " << screen_w << " x " << screen_h << " reference screen.\n";
+    if (screen_w != kTouchReferenceWidth || screen_h != kTouchReferenceHeight) t << "\n[screen]\nwidth=" << screen_w << "\nheight=" << screen_h << "\n";
     for (const TouchElement& e : elements)
         t << "\n[element " << e.id << "]\nimage=" << e.image << "\nx=" << e.x << "\ny=" << e.y << "\nw=" << e.w << "\nh=" << e.h << "\npad=" << e.pad
           << "\nopacity=" << e.opacity << "\n";

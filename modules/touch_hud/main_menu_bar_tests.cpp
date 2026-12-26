@@ -99,6 +99,7 @@ int main() {
 
         g.pointer(160, -130);
         check(icon_bar_step(g.reader()).steps == 1, "the next icon: one step");
+        check(icon_bar_step(g.reader(), [](const Rect& r) { return Rect{r.x0 + 1000, r.y0, r.x1 + 1000, r.y1}; }).steps == 0, "the bar is drawn elsewhere: nothing here");
         g.pointer(-170, -110);
         check(icon_bar_step(g.reader()).steps == -1, "the icon before: one step back");
         g.pointer(320, -150);

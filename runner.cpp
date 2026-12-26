@@ -45,6 +45,8 @@ using ActivePlatform=nfsu2raw::Platform;
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <sstream>
+#include "platform/null/null_services.hpp"
 
 using namespace nfsu2raw;
 int main(int argc,char** argv){
@@ -101,7 +103,20 @@ int main(int argc,char** argv){
             const char* hub_console=std::getenv("NFSU2_BOOT64_CONSOLE_HUB");const char* hub_dir=std::getenv("NFSU2_BOOT64_CONSOLE_HUB_DIR");
             if(hub_console && hub_dir)options.data_overlays.push_back(hub_dir);
 #endif
-            Win32Facade facade(p,options);
+            // NFSU2_BOOT64_KEYS="7:40,11:40,...": presses keys (USB HID usages; 40 is Enter, 41 Esc, 79..82 right, left, down, up) for 150 ms at those seconds
+            // of the run, to walk the menus with no window.
+            nfsu2::platform::null::NullInput scripted_input;std::jthread scripted_keys;
+            const char* keys=std::getenv("NFSU2_BOOT64_KEYS");
+            if(keys && *keys)scripted_keys=std::jthread([&scripted_input,script=std::string(keys)](std::stop_token stop){
+                const auto start=std::chrono::steady_clock::now();std::istringstream in(script);std::string item;
+                while(std::getline(in,item,',')){
+                    double at=0;unsigned key=0;if(std::sscanf(item.c_str(),"%lf:%u",&at,&key)!=2 || key>=nfsu2::platform::kScancodeCount)continue;
+                    while(!stop.stop_requested() && std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count()<at)std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    if(stop.stop_requested())return;
+                    for(const bool down:{true,false}){scripted_input.key(key,down,std::chrono::steady_clock::now().time_since_epoch().count());std::this_thread::sleep_for(std::chrono::milliseconds(150));}
+                }
+            });
+            Win32Facade facade(p,options,keys && *keys?&scripted_input:nullptr);
             // DirectSound: the NUE layer over the output the host picks (NFSU2_BOOT64_AUDIO=null|wasapi|nue|auto). Default null: headless, no sound card is opened and
             // the clock keeps real time (a frozen clock keeps the game's audio start-up waiting for ever). The guest's handles mean what the Win32 layer says.
             const nfsu2::platform::audio::GuestHandles handles{[&](uint32_t h){facade.set_event(h);},[&](uint32_t h){return facade.is_window(h);}};
@@ -120,6 +135,8 @@ int main(int argc,char** argv){
             if(const char* mods=std::getenv("NFSU2_BOOT64_MODS")){
                 WidescreenSettings settings;
                 if(std::string(mods)=="all"){settings.windowed_mode=1;settings.console_gamma=true;settings.custom_user_directory="UserFiles";}   // every mod that touches the window, the registry and the device
+                // NFSU2_BOOT64_PORTRAIT=1: the portrait mode on a 432x960 screen (modules/portrait/portrait.hpp).
+                if(const char* portrait=std::getenv("NFSU2_BOOT64_PORTRAIT");portrait && *portrait=='1'){settings.portrait=true;settings.width=432;settings.height=960;settings.force_resolution=true;}
                 // NFSU2_BOOT64_FULL_MAP=1: also the full map ([detail] full_map=on, mods_fullmap.cpp), to check that the game still starts with it.
                 DetailSettings detail;const char* full_map=std::getenv("NFSU2_BOOT64_FULL_MAP");detail.full_map=full_map && *full_map && *full_map!='0';
                 std::cout<<install_widescreen(settings)<<std::endl<<install_detail(detail)<<std::endl;

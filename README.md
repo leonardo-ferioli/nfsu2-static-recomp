@@ -109,6 +109,8 @@ The widescreen options keep the section and key names of the original fix: `[MAI
 | `--config FILE` | A configuration file (default: `launcher.ini` next to the program) |
 | `--windowed` | A bordered window, 1280x720 unless `--width/--height` say otherwise |
 | `--width N --height N` | Force a resolution |
+| `--portrait` (`--orientation portrait`) | 64-bit launcher: the game over a whole upright screen, for touch (`orientation` in `[launcher]`). On the PC it opens a 432x960 window unless `--width/--height` say otherwise. The title picture is extended above and below (`modules/portrait/title_extension.hpp`) and the menu camera opens only as far as the scenery reaches. In the menus the title and the icon bar go to the top and the buttons between the middle and the bottom, over a backdrop of their own (`touch_assets/portrait/hub.png`, `modules/portrait/hub_backdrop.hpp`); the title has a tall picture of its own too (`title.png`, same folder, not in the repository because it is made from the game's own title picture; without it, the game's picture is carried on above and below). See `modules/portrait/portrait.hpp` |
+| `--portrait-camera N` | How much the race camera opens in portrait, 0.5 to 2 (default 1; more shows more road and makes the cars smaller) |
 | `--fps-limit N` | Frame-rate cap: `0` none, `-1` the monitor's rate, `-2` double, default `60` |
 | `--vsync` | Present with the display's vertical sync |
 | `--no-state-cache` | Send every Direct3D state call, even repeated ones |

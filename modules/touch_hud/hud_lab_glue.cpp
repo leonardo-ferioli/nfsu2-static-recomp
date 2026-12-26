@@ -369,6 +369,7 @@ void lookup(const HudLabBox& first, uint16_t& key, HudLabTransform& out) {
     out.dy = o.dy;
     out.scale = o.scale;
     out.hidden = o.hidden;
+    out.edge = o.edge;
     // A scene being made: the clean frame hides every piece; then only the piece of the step shows (and a piece with a new key inside it: the
     // parts of an instrument whose key changes).
     std::lock_guard<std::mutex> lock(s.mutex);

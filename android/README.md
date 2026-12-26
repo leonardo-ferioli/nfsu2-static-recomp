@@ -33,6 +33,7 @@ install new APKs over the old one with `adb install -r`, never uninstall first).
 ```
 files/
   launcher.ini        made once from the APK's template: [launcher] game_dir, log_dir, [touch] hud=touch, hud_layout=tactil_v1, assets=<files>/touch. Edit it, adb push it back.
+                      `[launcher] orientation=portrait` starts the game upright (or hold the app's icon and choose the portrait shortcut); it is chosen at the start, not while playing.
   launcher_args.txt   optional: command-line words, separated by spaces (e.g. --hud classic)
   touch/              the touch assets, copied out of the APK on the first start of each installed APK (writable: the HUD lab writes its layouts here).
   touch.bak/          what `touch/` was before the last APK replaced it

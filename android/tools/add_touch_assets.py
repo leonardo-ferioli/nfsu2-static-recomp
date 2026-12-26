@@ -19,7 +19,8 @@ import sys
 import zipfile
 from pathlib import Path
 
-DEFAULT_INCLUDE = ["touch_layout.ini", "touch_layout_drag.ini", "tactil_v1.ini", "hud_aaa"]
+DEFAULT_INCLUDE = ["touch_layout.ini", "touch_layout_drag.ini", "tactil_v1.ini",
+                   "touch_layout_portrait.ini", "touch_layout_drag_portrait.ini", "tactil_v1_portrait.ini", "hud_aaa", "portrait"]
 
 
 def find_build_tools(explicit):

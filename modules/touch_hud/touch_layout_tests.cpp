@@ -44,6 +44,24 @@ int main() {
     r = place_touch_element(almost, 1280, 720);
     check(near(r.x1, 1280 - (1200 - 634) * 0.9f), "off the middle: the nearer edge as before");
 
+    // ---- a layout for another reference screen (portrait)
+    {
+        std::vector<TouchElement> upright, again;
+        std::string error;
+        const std::string text = "[screen]\nwidth=1200\nheight=2133\n[element gas]\nx=1010\ny=1772\nw=150\nh=271\n[element pause]\nx=552\ny=24\nw=96\nh=96\n";
+        check(parse_touch_layout(text, upright, error) && upright.size() == 2 && near(upright[0].screen_h, 2133), "[screen] gives the reference screen");
+        ScreenRect g = place_touch_element(upright[0], 1080, 2400);
+        check(near(g.x1, 1080 - 40 * 0.9f) && near(g.y1, 2400 - 90 * 0.9f) && near(g.x1 - g.x0, 135), "20:9 upright: the gas keeps the bottom right corner");
+        set_touch_top_inset(0.1f);
+        ScreenRect p = place_touch_element(upright[1], 1080, 2400);
+        check(near(p.y0, 24 * 0.9f + 108) && near(0.5f * (p.x0 + p.x1), 540), "the pause starts below the cutout");
+        check(near(place_touch_element(upright[0], 1080, 2400).y1, g.y1), "the cutout moves nothing at the bottom");
+        check(near(place_touch_element(middle_top, 1280, 720).y0, 24 * 0.9f), "a wide screen has no top inset");
+        set_touch_top_inset(0.0f);
+        check(parse_touch_layout(touch_layout_text(upright), again, error) && near(again[1].screen_w, 1200) && near(again[1].screen_h, 2133), "the reference screen survives the file");
+        check(!parse_touch_layout("[screen]\nheight=0\n[element gas]\nx=1\n", again, error), "a bad reference screen is refused");
+    }
+
     // ---- the movement controls
     const auto els = movement_touch_elements();
     const TouchElement* lpad = find(els, "steer_left_pad");

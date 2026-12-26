@@ -110,7 +110,7 @@ std::vector<IconBar> icon_bars(const GuestReader& read) {
     return out;
 }
 
-BarStep icon_bar_step(const GuestReader& read) {
+BarStep icon_bar_step(const GuestReader& read, const DrawnRect& drawn) {
     const auto p = pointer(read);
     if (!p) return {};
     const std::vector<IconBar> bars = icon_bars(read);
@@ -118,7 +118,7 @@ BarStep icon_bar_step(const GuestReader& read) {
         if (bar->icons.size() < 2 || bar->selected < 0) continue;
         int hit = -1;
         for (size_t i = 0; i < bar->icons.size() && hit < 0; ++i)
-            if (bar->icons[i].rect && inside(*bar->icons[i].rect, p->first, p->second)) hit = int(i);
+            if (const auto& r = bar->icons[i].rect; r && inside(drawn ? drawn(*r) : *r, p->first, p->second)) hit = int(i);
         if (hit < 0) continue;
         if (!bar->input_on || hit == bar->selected || bar->icons[size_t(hit)].disabled) return {};
         // The game's cursor moves one item at a time and skips the disabled ones: count the enabled items passed on the way.

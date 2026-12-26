@@ -1,6 +1,7 @@
 package org.nue.nfsu2;
 
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.res.AssetManager;
 import android.graphics.Rect;
@@ -61,9 +62,49 @@ public class PortActivity extends NueActivity {
         } catch (IOException | RuntimeException e) {
             Log.e(TAG, "preparing the files folder failed", e);
         }
+        portrait = wantsPortrait();
+        setRequestedOrientation(orientation()); // before the window exists: the launcher waits for the screen to turn
         super.onCreate(savedInstanceState);
         // The window's size changes with the rotation and the cutout: the edges excluded from the system's gestures follow it.
         getWindow().getDecorView().addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> excludeEdgeGestures());
+    }
+
+    // ---- the screen's orientation: [launcher] orientation in launcher.ini (landscape, the default, or portrait), chosen once at the start
+
+    private boolean portrait;
+
+    private int orientation() {
+        return portrait ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+    }
+
+    /** SDL turns the screen to fit the size of the window the game asks for; here the player's choice stays. */
+    @Override
+    public void setOrientationBis(int w, int h, boolean resizable, String hint) {
+        setRequestedOrientation(orientation());
+    }
+
+    /** The icon's long-press shortcuts (res/xml/shortcuts.xml) choose for that start; else launcher.ini. */
+    private boolean wantsPortrait() {
+        Intent intent = getIntent();
+        String asked = intent != null ? intent.getStringExtra("orientation") : null;
+        if ("portrait".equals(asked)) return true;
+        if ("landscape".equals(asked)) return false;
+        File ini = new File(filesDir(), "launcher.ini");
+        if (!ini.isFile()) return false;
+        boolean launcher = true, result = false; // keys before any section are [launcher]'s, as the launcher reads them
+        try {
+            for (String raw : new String(readAll(new FileInputStream(ini)), StandardCharsets.UTF_8).split("\\r?\\n")) {
+                String line = raw.split("[;#]", 2)[0].trim();
+                if (line.startsWith("[")) launcher = line.equalsIgnoreCase("[launcher]");
+                int eq = line.indexOf('=');
+                if (launcher && eq > 0 && line.substring(0, eq).trim().equalsIgnoreCase("orientation")) {
+                    result = line.substring(eq + 1).trim().equalsIgnoreCase("portrait");
+                }
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "launcher.ini not read", e);
+        }
+        return result;
     }
 
     @Override
@@ -109,6 +150,9 @@ public class PortActivity extends NueActivity {
                 }
             }
         }
+        // The launcher follows what the screen was turned to (a word of the command line cannot turn it any more).
+        args.add("--orientation");
+        args.add(portrait ? "portrait" : "landscape");
         if (!args.contains("--obb-dir")) {
             // Android/obb/<package>: given by the system, not derived from NUE's user root (which may be the app's private folder)
             File obb = getObbDir();

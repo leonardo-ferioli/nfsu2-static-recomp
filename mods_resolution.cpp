@@ -194,7 +194,12 @@ void window_procedure(Cpu& c) {
         return;
     }
 #endif
-    if (message == WM_SIZE) notify_resolution(LOWORD(lparam), HIWORD(lparam));
+    if (message == WM_SIZE) {
+        int width = LOWORD(lparam), height = HIWORD(lparam);
+        // In portrait the message can carry the window with its frame: the interface, fitted to the width, would leave a border. The picture's size counts.
+        if (g_settings.portrait) get_resolution(&width, &height);
+        notify_resolution(width, height);
+    }
     set_reg(c, EAX, call_original("wndproc", 0, 0, {argument(c, 0), argument(c, 1), argument(c, 2), argument(c, 3)}));
 }
 

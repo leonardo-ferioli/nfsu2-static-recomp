@@ -56,7 +56,9 @@ std::vector<LoadedPackage> loaded_packages(const GuestReader& read) {
     return out;
 }
 
-std::string touch_layout_file_name(RaceHud hud) { return hud == RaceHud::drag ? "touch_layout_drag.ini" : "touch_layout.ini"; }
+std::string touch_layout_file_name(RaceHud hud, bool portrait) {
+    return std::string("touch_layout") + (hud == RaceHud::drag ? "_drag" : "") + (portrait ? "_portrait" : "") + ".ini";
+}
 
 RaceHud active_race_hud(const GuestReader& read) {
     const auto head = read.u32(kFEngPackageManager + 4);

@@ -93,6 +93,8 @@ std::string width_text(float v) {   // an interface width: 828.387 (a key is tak
 }
 }  // namespace
 
+static const char* const kEdgeNames[] = {"", "top", "middle", "bottom"};
+
 std::string format_layout(const std::string& name, const std::string& based_on, const Layout& layout) {
     std::ostringstream out;
     out << "# NUE HUD lab layout. Units: virtual interface units of the original layout (480 tall). Edited by the lab; safe to edit by hand.\n";
@@ -111,6 +113,7 @@ std::string format_layout(const std::string& name, const std::string& based_on, 
         auto o = layout.overrides.find(k);
         if (o != layout.overrides.end()) {
             out << "dx=" << num(o->second.dx) << "\ndy=" << num(o->second.dy) << "\nscale=" << num(o->second.scale) << "\nhide=" << (o->second.hidden ? 1 : 0) << "\n";
+            if (o->second.edge > 0 && o->second.edge < 4) out << "anchor=" << kEdgeNames[o->second.edge] << "\n";
             if (auto r = layout.regions.find(k); r != layout.regions.end())
                 out << "region=" << num(r->second.min_x) << " " << num(r->second.min_y) << " " << num(r->second.max_x) << " " << num(r->second.max_y) << "\n";
         }
@@ -177,6 +180,11 @@ bool parse_layout(const std::string& text, Layout& out, std::string& error) {
                 if (!(f >= 0.0f && f <= 20.0f)) return fail("scale out of range");
                 o.scale = f;
             }
+        } else if (k == "anchor") {
+            int edge = 1;
+            while (edge < 4 && lower(v) != kEdgeNames[edge]) ++edge;
+            if (edge == 4) return fail("anchor is top, middle or bottom");
+            result.overrides[key].edge = edge;
         } else if (k == "hide") {
             result.overrides[key].hidden = (v == "1" || lower(v) == "true");
         } else if (k == "region") {   // min_x min_y max_x max_y

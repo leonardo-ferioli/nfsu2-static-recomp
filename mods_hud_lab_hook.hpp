@@ -11,6 +11,7 @@ struct HudLabBox { float min_x, max_x, min_y, max_y; };
 struct HudLabTransform {
     float dx = 0, dy = 0, scale = 1;   // lab translation and scale (about the pivot)
     bool hidden = false;
+    int edge = 0;                      // portrait mode: the edge the piece keeps to (nfsu2::portrait::Edge: 0 the one it is near, 1 top, 2 middle, 3 bottom)
     float pivot_x = 0, pivot_y = 0;    // centre of the group as the game places it (original coordinates)
 };
 

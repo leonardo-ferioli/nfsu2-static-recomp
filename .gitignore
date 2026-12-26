@@ -64,3 +64,6 @@ generated_fast64/
 # The Android APK carries these touch assets (android/README.md): not ignored
 !android/app/src/main/assets/touch/
 !android/app/src/main/assets/touch/**
+# Portrait: the backdrop is ours; the title picture is made from the game's own art and stays out
+!touch_assets/portrait/hub.png
+android/app/src/main/assets/touch/portrait/title.png

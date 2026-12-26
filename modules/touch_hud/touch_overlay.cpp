@@ -1,4 +1,5 @@
 #include "touch_overlay.hpp"
+#include "overlay_image.hpp"
 
 #include "nue/d3d9_device.hpp"
 
@@ -10,86 +11,12 @@
 #include <iterator>
 #include <span>
 
-#if defined(__clang__)
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wunused-function"
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-#endif
-#define STB_IMAGE_STATIC
-#define STB_IMAGE_IMPLEMENTATION
-#define STBI_ONLY_PNG
-#define STBI_NO_STDIO
-#include "third_party/nue-engine/src/texture/third_party/stb/stb_image.h"
-#if defined(__clang__)
-#pragma clang diagnostic pop
-#endif
-
 namespace nfsu2::hud {
 namespace fs = std::filesystem;
 namespace d9 = nue::d3d9;
 
 namespace {
-// Direct3D 9 values used here.
-constexpr uint32_t kFmtA8R8G8B8 = 21, kPoolManaged = 1, kTriangleStrip = 5;
-constexpr uint32_t kFvfXyzRhwDiffuseTex1 = 0x004 | 0x040 | 0x100;
-
-struct Vertex { float x, y, z, rhw; uint32_t color; float u, v; };
-static_assert(sizeof(Vertex) == 28);
-
-// One image: premultiplied BGRA levels, largest first (each half the size of the one before, box filtered), ready for a managed texture.
-struct Image {
-    uint32_t width = 0, height = 0;
-    std::vector<std::vector<uint8_t>> levels;
-};
-
-// Straight-alpha RGBA rows -> premultiplied BGRA with its mip chain.
-void from_rgba(const uint8_t* rgba, int w, int h, Image& out) {
-    out.width = uint32_t(w);
-    out.height = uint32_t(h);
-    out.levels.clear();
-    std::vector<uint8_t> level(size_t(w) * size_t(h) * 4);
-    for (size_t i = 0; i < size_t(w) * size_t(h); ++i) {
-        const uint32_t a = rgba[i * 4 + 3];
-        level[i * 4 + 0] = uint8_t((rgba[i * 4 + 2] * a + 127) / 255);   // B
-        level[i * 4 + 1] = uint8_t((rgba[i * 4 + 1] * a + 127) / 255);   // G
-        level[i * 4 + 2] = uint8_t((rgba[i * 4 + 0] * a + 127) / 255);   // R
-        level[i * 4 + 3] = uint8_t(a);
-    }
-    out.levels.push_back(std::move(level));
-    uint32_t lw = out.width, lh = out.height;
-    while (lw > 1 || lh > 1) {
-        const uint32_t nw = std::max(1u, lw / 2), nh = std::max(1u, lh / 2);
-        const std::vector<uint8_t>& src = out.levels.back();
-        std::vector<uint8_t> dst(size_t(nw) * nh * 4);
-        for (uint32_t y = 0; y < nh; ++y)
-            for (uint32_t x = 0; x < nw; ++x)
-                for (int c = 0; c < 4; ++c) {
-                    uint32_t sum = 0, count = 0;
-                    for (uint32_t dy = 0; dy < 2; ++dy)
-                        for (uint32_t dx = 0; dx < 2; ++dx) {
-                            const uint32_t sx = std::min(lw - 1, x * 2 + dx), sy = std::min(lh - 1, y * 2 + dy);
-                            sum += src[(size_t(sy) * lw + sx) * 4 + c];
-                            ++count;
-                        }
-                    dst[(size_t(y) * nw + x) * 4 + c] = uint8_t((sum + count / 2) / count);
-                }
-        out.levels.push_back(std::move(dst));
-        lw = nw;
-        lh = nh;
-    }
-}
-
-bool load_png(const fs::path& file, Image& out, std::string& error) {
-    std::ifstream in(file, std::ios::binary);
-    if (!in) { error = "cannot open " + file.string(); return false; }
-    const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    int w = 0, h = 0, n = 0;
-    stbi_uc* rgba = stbi_load_from_memory(bytes.data(), int(bytes.size()), &w, &h, &n, 4);
-    if (!rgba) { error = file.string() + ": " + (stbi_failure_reason() ? stbi_failure_reason() : "not a PNG"); return false; }
-    from_rgba(rgba, w, h, out);
-    stbi_image_free(rgba);
-    return true;
-}
+using Image = OverlayImage;
 
 // ---- images drawn here ("@name"): drawn from scratch with signed distances, 4x the largest size they are shown at, antialiased by one texel.
 float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
@@ -161,7 +88,7 @@ bool draw_builtin(const std::string& name, Image& out, std::string& error) {
         error = "unknown built-in image " + name;
         return false;
     }
-    from_rgba(rgba.data(), w, h, out);
+    overlay_image_from_rgba(rgba.data(), w, h, out);
     return true;
 }
 }  // namespace
@@ -259,13 +186,13 @@ struct TouchOverlay::Impl {
             std::string error;
             const std::string& name = elements[i].image;
             if (name == "@none") continue;   // an invisible touch area (the phone and the map of the game's own HUD): nothing to draw
-            const bool read = !name.empty() && name[0] == '@' ? draw_builtin(name, loaded[i].image, error) : load_png(find_image(name), loaded[i].image, error);
+            const bool read = !name.empty() && name[0] == '@' ? draw_builtin(name, loaded[i].image, error) : load_overlay_png(find_image(name), loaded[i].image, error);
             if (read) { loaded[i].ok = true; ++ok; }
             else if (log) log("touch HUD: " + error);
             if (const size_t at = name.rfind("_rest."); read && at != std::string::npos && name[0] != '@') {
                 const std::string pressed_name = name.substr(0, at) + "_pressed." + name.substr(at + 6);
                 std::string unused;
-                if (const fs::path p = find_image(pressed_name); fs::exists(p) && load_png(p, loaded[i].pressed_image, unused)) loaded[i].pressed_ok = true;
+                if (const fs::path p = find_image(pressed_name); fs::exists(p) && load_overlay_png(p, loaded[i].pressed_image, unused)) loaded[i].pressed_ok = true;
             }
         }
         if (log) log("touch HUD: " + std::to_string(ok) + " of " + std::to_string(elements.size()) + " images read from " + assets.string());
@@ -284,22 +211,6 @@ struct TouchOverlay::Impl {
         return direct;
     }
 
-    bool upload(d9::Device& d, const Image& img, d9::TextureId& texture) {
-        const auto made = d.create_texture(img.width, img.height, uint32_t(img.levels.size()), 0, kFmtA8R8G8B8, kPoolManaged);
-        if (!made) return false;
-        uint32_t lw = img.width, lh = img.height;
-        for (uint32_t level = 0; level < img.levels.size(); ++level) {
-            const auto region = d.lock_texture(made.value, level, 0, nullptr, 0);
-            if (!region || !region.value.data) { d.destroy(made.value); return false; }
-            for (uint32_t y = 0; y < lh; ++y) std::memcpy(region.value.data + size_t(y) * region.value.pitch, img.levels[level].data() + size_t(y) * lw * 4, size_t(lw) * 4);
-            d.unlock_texture(made.value, level, 0);
-            lw = std::max(1u, lw / 2);
-            lh = std::max(1u, lh / 2);
-        }
-        texture = made.value;
-        return true;
-    }
-
     void prepare(d9::Device& d) {
         if (!images_read) read_images();
         if (device == &d) return;
@@ -309,8 +220,8 @@ struct TouchOverlay::Impl {
         for (Loaded& l : loaded) {
             l.texture = {};
             l.pressed_texture = {};
-            if (l.ok && upload(d, l.image, l.texture)) ++ok;
-            if (l.pressed_ok) upload(d, l.pressed_image, l.pressed_texture);
+            if (l.ok && upload_overlay_image(d, l.image, l.texture)) ++ok;
+            if (l.pressed_ok) upload_overlay_image(d, l.pressed_image, l.pressed_texture);
         }
         if (log) log("touch HUD: " + std::to_string(ok) + " textures made on the game's device");
     }
@@ -331,22 +242,7 @@ struct TouchOverlay::Impl {
             seen_height = height;
             layout_seen(elements, width, height);
         }
-        // Fixed-function textured quads with premultiplied alpha, no depth, no culling.
-        const std::array<std::pair<uint32_t, uint32_t>, 15> states = {{{7, 0}, {14, 0}, {15, 0}, {19, 2}, {20, 6}, {22, 1}, {27, 1}, {28, 0}, {52, 0},
-                                                                        {137, 0}, {168, 0xF}, {171, 1}, {174, 0}, {194, 0}, {206, 0}}};
-        for (const auto& [state, value] : states) d.set_render_state(state, value);
-        d.set_texture_stage_state(0, 1, 4); d.set_texture_stage_state(0, 2, 2); d.set_texture_stage_state(0, 3, 0);   // colour = texture * diffuse
-        d.set_texture_stage_state(0, 4, 4); d.set_texture_stage_state(0, 5, 2); d.set_texture_stage_state(0, 6, 0);   // alpha = texture * diffuse
-        d.set_texture_stage_state(0, 11, 0); d.set_texture_stage_state(0, 24, 0);
-        d.set_texture_stage_state(1, 1, 1); d.set_texture_stage_state(1, 4, 1);                                       // stage 1 off
-        d.set_sampler_state(0, 1, 3); d.set_sampler_state(0, 2, 3);                                                    // clamp
-        d.set_sampler_state(0, 5, 2); d.set_sampler_state(0, 6, 2); d.set_sampler_state(0, 7, 2);                      // linear, linear mips
-        d.set_sampler_state(0, 8, 0); d.set_sampler_state(0, 9, 0); d.set_sampler_state(0, 11, 0);
-        d.set_vertex_shader({});
-        d.set_pixel_shader({});
-        d.set_fvf(kFvfXyzRhwDiffuseTex1);
-        const uint32_t viewport[4] = {0, 0, width, height};
-        d.set_viewport(viewport, 0.0f, 1.0f);
+        begin_overlay_quads(d, width, height);
         for (size_t i = 0; i < elements.size(); ++i) {
             if (!loaded[i].ok || !loaded[i].texture) continue;
             const ScreenRect r = place_touch_element(elements[i], float(width), float(height), true);
@@ -354,11 +250,11 @@ struct TouchOverlay::Impl {
             const uint32_t a = uint32_t(std::lround(std::clamp(elements[i].opacity, 0.0f, 1.0f) * 255.0f));
             const uint32_t color = a << 24 | a << 16 | a << 8 | a;                                    // premultiplied: every channel times the opacity
             if (a == 0) continue;
-            const Vertex quad[4] = {{x0, y0, 0, 1, color, 0, 0}, {x1, y0, 0, 1, color, 1, 0},
+            const OverlayVertex quad[4] = {{x0, y0, 0, 1, color, 0, 0}, {x1, y0, 0, 1, color, 1, 0},
                                     {x0, y1, 0, 1, color, 0, 1}, {x1, y1, 0, 1, color, 1, 1}};
             const bool down = pressed && loaded[i].pressed_texture && pressed(i);
             d.set_texture(0, down ? loaded[i].pressed_texture : loaded[i].texture);
-            d.draw_up(kTriangleStrip, 2, std::as_bytes(std::span<const Vertex>(quad)), sizeof(Vertex));
+            d.draw_up(kOverlayTriangleStrip, 2, std::as_bytes(std::span<const OverlayVertex>(quad)), sizeof(OverlayVertex));
         }
     }
 };

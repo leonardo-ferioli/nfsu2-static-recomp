@@ -66,6 +66,8 @@ int main() {
     check(touch_layout_file_name(RaceHud::short_track) == "touch_layout.ini", "short track uses the general layout");
     check(touch_layout_file_name(RaceHud::single_race) == "touch_layout.ini", "a single race uses the normal layout");
     check(touch_layout_file_name(RaceHud::none) == "touch_layout.ini", "free roam uses the normal layout");
+    check(touch_layout_file_name(RaceHud::none, true) == "touch_layout_portrait.ini" && touch_layout_file_name(RaceHud::drag, true) == "touch_layout_drag_portrait.ini",
+          "portrait has its own two layouts");
     check(race_hud_from_package("HUD_Drag.fng") == RaceHud::drag, "HUD_Drag");
     check(race_hud_from_package("HUD_Drift.fng") == RaceHud::drift, "HUD_Drift");
     check(race_hud_from_package("HUD_Short_Track.fng") == RaceHud::short_track, "HUD_Short_Track");

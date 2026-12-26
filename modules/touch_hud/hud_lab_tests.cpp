@@ -47,6 +47,9 @@ int main(int argc, char** argv) {
     check(parsed.overrides.at(0x00ab).hidden && parsed.names.at(k) == "speedometer", "hidden flag and name survive");
     check(!parse_layout("[group 12]\ndx=1\n", parsed, error) && has(error, "line 1"), "bad group key refused with a line number");
     check(!parse_layout("[group 00ab]\nscale=99\n", parsed, error), "scale out of range refused");
+    check(parse_layout("[group 00ab]\ndy=-318\nanchor=top\n", parsed, error) && parsed.overrides.at(0x00ab).edge == 1 &&
+              parse_layout(format_layout("p", "p", parsed), parsed, error) && parsed.overrides.at(0x00ab).edge == 1, "a portrait anchor is read and survives the file");
+    check(!parse_layout("[group 00ab]\nanchor=left\n", parsed, error) && has(error, "anchor"), "an unknown anchor is refused");
     check(!parse_layout("[group 00ab]\nspeed=3\n", parsed, error) && has(error, "unknown key"), "unknown key refused");
     check(!parse_layout("dx=1\n", parsed, error), "value outside a section refused");
 

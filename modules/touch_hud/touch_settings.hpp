@@ -9,6 +9,8 @@ namespace nfsu2::touchhud {
 struct TouchHudSettings {
     std::string hud = "auto";                 // [touch] hud / --hud: auto, classic or touch
     std::filesystem::path assets;             // [touch] assets / --touch-assets (made absolute); empty: "touch" next to the program
+    bool portrait = false;                    // the launcher's orientation (not a [touch] key): the *_portrait.ini layouts
+    float top_inset = 0;                      // portrait: the top of the screen kept free, as a share of its width (touch_layout.hpp)
     bool lab = false;                         // --hud-lab
     // [touch] hud_layout: a HUD lab layout (NAME.ini in the touch assets folder: the game's HUD pieces moved, e.g. tactil_v1) applied while
     // playing, without the lab's tools. It also tells the touch controls when the game's HUD is on screen (after a race's intro). Every

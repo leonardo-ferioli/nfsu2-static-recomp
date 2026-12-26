@@ -76,6 +76,7 @@ bool game_paused();                                              // race paused 
 extern float actual_delta_time;                                  // seconds the game measured for the last frame
 extern int cached_width, cached_height;                          // current output size
 float aspect_ratio();
+bool portrait_active(const WidescreenSettings&);           // the portrait mode is on and the screen is taller than wide (modules/portrait/portrait.hpp)
 
 // ---- modules (each installs its hooks/overrides when its option is on) ---------------------------------------------------------------------------
 void install_core(const WidescreenSettings&);        // main loop, delta time, device events
