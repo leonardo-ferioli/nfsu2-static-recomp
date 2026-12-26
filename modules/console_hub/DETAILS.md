@@ -334,7 +334,7 @@ Where the tokens are:
 - **The Help screens' legends** (HelpDialog_*): long texts of the language files, set by code, with several tokens each
   (`$JOY_EVENT_FENG_PAD_LEFT$ $JOY_EVENT_FENG_PAD_LEFT_ALTERNATE$ Switch Cars ...`). 159 such texts, identical in the three builds.
 
-A per-screen table (screen, label, event, PS2 icon, Xbox icon, PC) is built from the discs outside the repository
+A per-screen table (screen, label, event, PS2 icon, Xbox icon, PC) is built by `tools/console_button_table.py` from the discs, outside the repository
 (`assets console/BOTONES_POR_PANTALLA.md`, 269 pairs over 111 screens; the label of a pair is found by position and is a guess where a
 screen's labels are placeholders the code fills).
 
