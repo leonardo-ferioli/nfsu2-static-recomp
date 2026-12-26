@@ -1,7 +1,7 @@
 """The game is played with the console hub, with no window, along a few set ways through its screens, and every screen has to lead to the next.
 
     python tools/test_console_hub_boot.py <speed_fast64> <export dir> <game dir> <hubs folder> [--console xbox|ps2|pc|auto|all]
-                                          [--tour NAME|all] [--jobs 3] [--runs 1] [--tries 3] [--list]
+                                          [--tour NAME|all] [--jobs 3] [--runs 1] [--tries 3] [--saves FOLDER] [--list]
 
 Runs `speed_fast64 --boot64` (the headless runner: no window, the null renderer, no sound card) with the mods and the console hub of
 <hubs folder> (console hubs, holding xbox/ and playstation/ as tools/console_frontend_port.py and tools/console_hub_bundle.py build
@@ -20,7 +20,10 @@ every package the game fetches); it passes when:
 
 The tours (--list prints them): from the boot through the quick race's screens into a race, the pause menu, out of the race and into
 the main menu again, by keyboard and by pad; the options; the garage's customize screens and their shops; the profile manager; the
-career's first screen; and, for `auto`, changes of device in the menu, during a load and in the race. Not covered: a race run to its
+career's first screen; and, for `auto`, changes of device in the menu, during a load and in the race. With --saves (the game's own save
+folder, "NFS Underground 2" of the user's local application data, holding one profile whose career is in the free roam) also the free
+roam: the career's statistics, the map, the messages and the pause menu, by the pad as the console drives it, or by keyboard with the
+PC's profile. Each run plays on a copy of that folder, deleted afterwards; saves are never part of the repository. Not covered: a race run to its
 end and the results' screens (nobody drives), anything drawn, and the on-screen look of any of it.
 
 A run that ends by itself is tried again (--tries, three in all): the port still has an open crash in the game's audio that ends about
@@ -61,6 +64,10 @@ QUIT = ("HUD_SingleRace.fng+10:key=esc>UI_Pause.fng;UI_Pause.fng+3:key=right;+0.
         "UI_PauseOptionsMain.fng+3:key=esc>UI_Pause.fng;UI_Pause.fng+3:key=right;+0.6:key=right;+0.6:key=right;"
         "+1.5:key=enter>UI_InGameDialog.fng;UI_InGameDialog.fng+3:key=left;+1:key=enter;UI_Main.fng+5:key=enter>UI_QRModeSelect.fng")
 QUIT_WAY = ["UI_Pause.fng", "UI_PauseOptionsMain.fng", "UI_Pause.fng", "UI_InGameDialog.fng", "UI_Main.fng", "UI_QRModeSelect.fng"]
+# With a save: into the career's free roam (Career is one to the left of Quick Race).
+ROAM = ("0:pad=xbox;UG_LS_Splash.fng+3:button=1,0>UI_Main.fng;UI_Main.fng+4:hat=1,8;+1.5:button=1,0>UI_StartCareer.fng;"
+        "UI_StartCareer.fng+3:button=1,0>HUD_SingleRace.fng")
+ROAM_WAY = ["UI_Main.fng", "UI_StartCareer.fng", "HUD_SingleRace.fng"]
 
 TOURS = {
     # name: (script, the screens it has to open in order, seconds at most, what `auto` has to show: "console", "pc", "both" or None)
@@ -101,12 +108,27 @@ TOURS = {
                 "UI_Pause.fng+3:key=right;+0.6:key=right;+0.6:key=right;+0.6:key=right;+1.5:key=enter>UI_InGameDialog.fng;"
                 "UI_InGameDialog.fng+3:key=left;+1:key=enter;UI_Main.fng+5:button=1,0>UI_QRModeSelect.fng",
                 RACE_WAY + ["UI_Pause.fng", "UI_InGameDialog.fng", "UI_Main.fng", "UI_QRModeSelect.fng"], 260, "both"),
+    # The free roam, from a save (--saves): the profile loads by itself, so the title leads to the main menu. By pad, the d-pad opens the
+    # statistics (down), the map (left) and the messages (right), B leaves them and Start pauses, on either console.
+    "roam": (f"{ROAM};HUD_SingleRace.fng+8:hat=1,4>UI_Status_Career.fng;+4:hat=1,2;+3:button=1,1;+4:button=1,1;"
+             "+4:hat=1,8>UI_InGame_WorldMap.fng;+4:button=1,1;+6:hat=1,2>UI_SMS_Mailbox.fng;+4:button=1,1;+4:button=1,1;"
+             "+5:button=1,7>UI_Pause.fng",
+             ROAM_WAY + ["UI_Status_Career.fng", "UI_Status_Region.fng", "UI_InGame_WorldMap.fng", "UI_SMS_Mailbox.fng", "UI_Pause.fng"],
+             200, None),
+    # The same by keyboard, for the PC's profile: I the statistics (one Esc leaves them), Q the map.
+    "roam_pc": (f"{ROAM};HUD_SingleRace.fng+8:key=0x17>UI_Status_Career.fng;+4:key=right;+3:key=esc;"
+                "+5:key=0x10>UI_InGame_WorldMap.fng;+4:key=esc;+5:key=esc>UI_Pause.fng",
+                ROAM_WAY + ["UI_Status_Career.fng", "UI_InGame_WorldMap.fng", "UI_Pause.fng"], 200, None),
 }
+# The tours that need a save, and the profiles each is for.
+FROM_A_SAVE = {"roam": ("xbox", "ps2"), "roam_pc": ("pc",)}
 
 
-def play(args, console: str, script: str, seconds: int, export: str) -> tuple[str, int | None]:
+def play(args, console: str, script: str, seconds: int, export: str, from_a_save: bool) -> tuple[str, int | None]:
     """One run: the output, and the exit code when the game ended by itself."""
     saves = tempfile.mkdtemp(prefix="nfsu2_hub_test_")
+    if from_a_save:
+        shutil.copytree(args.saves, os.path.join(saves, "NFS Underground 2"))
     script += ";+4:key=0x0"   # the last step: a key that is none, said in the log when the script is through
     env = dict(os.environ, NFSU2_BOOT64_MODS="1", NFSU2_BOOT64_CONSOLE_HUB=console, NFSU2_BOOT64_CONSOLE_HUB_DIR=args.hubs,
                NFSU2_BOOT64_APPDATA=saves, NFSU2_BOOT64_INPUT=script, NFSU2_CONSOLE_HUB_TRACE="1")
@@ -166,7 +188,7 @@ def judge(console: str, tour: str, output: str) -> tuple[list[str], str]:
             problems.append(f"the main menu did not open as the console's (opened as a set's: {as_set[:6]})")
         if not up:
             problems.append("the console's loading screen never came up")
-        if tour == "race_pad" and not re.search(rf"console hub: pad \d+ drives as set {SETS[console]}'s", output):
+        if tour in ("race_pad", "roam") and not re.search(rf"console hub: pad \d+ drives as set {SETS[console]}'s", output):
             problems.append("the pad does not drive as the console's own table of controls says (Controls_<console>.txt in the hubs folder?)")
     elif auto_shows in ("console", "both") and not as_set:
         problems.append("with a pad in use no screen opened as a console's")
@@ -179,7 +201,7 @@ def run_tour(args, console: str, tour: str, exports: "queue.Queue[str]") -> tupl
     try:
         endings = []
         for _ in range(args.tries):
-            output, code = play(args, console, script, seconds, export)
+            output, code = play(args, console, script, seconds, export, tour in FROM_A_SAVE)
             if code is None:
                 break
             endings.append(f"{code & 0xffffffff:#x}")
@@ -209,12 +231,17 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=3, help="runs at a time, each on its own copy of the export folder")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--tries", type=int, default=3, help="a run that ends by itself is tried again, this many times in all")
+    parser.add_argument("--saves", help="the game's save folder, copied for the tours of the free roam; without it they are left out")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args()
     if args.list:
         for name, (script, way, seconds, _) in TOURS.items():
             print(f"{name} ({seconds} s at most)\n  script: {script}\n  screens: {' '.join(way)}")
         return 0
+    if args.tour in FROM_A_SAVE and not args.saves:
+        parser.error(f"the tour {args.tour} starts from a save: --saves")
+    if args.saves and not os.path.isdir(args.saves):
+        parser.error(f"no such folder: {args.saves}")
     if not args.hubs:
         parser.error("the runner, the export folder, the game folder and the hubs folder are needed")
     # Absolute paths: Windows does not start a program given as a relative path with forward slashes (build/speed_fast64.exe).
@@ -222,7 +249,10 @@ def main() -> int:
     consoles = ("xbox", "ps2", "pc", "auto") if args.console == "all" else (args.console,)
     tours = tuple(TOURS) if args.tour == "all" else (args.tour,)
     jobs = [(console, tour) for _ in range(args.runs) for console in consoles for tour in tours
-            if tour != "devices" or console == "auto"]   # a fixed profile does not follow the devices
+            if (tour != "devices" or console == "auto")   # a fixed profile does not follow the devices
+            and (tour not in FROM_A_SAVE or (args.saves and console in FROM_A_SAVE[tour]))]
+    if not jobs:
+        parser.error(f"the tour {args.tour} is not for the profile {args.console}")
     work = tempfile.mkdtemp(prefix="nfsu2_hub_exports_")
     exports: "queue.Queue[str]" = queue.Queue()
     for slot in range(max(1, min(args.jobs, len(jobs)))):   # each run writes its trace next to its export folder
