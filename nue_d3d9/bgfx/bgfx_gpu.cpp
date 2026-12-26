@@ -269,7 +269,7 @@ std::string BgfxGpuImpl::audit() const {
                   "texture memory %.0f MB, render target memory %.0f MB; failed creations %llu; window back buffer %ux%u",
                   unsigned(st->numTextures), caps->limits.maxTextures, unsigned(st->numVertexBuffers), caps->limits.maxVertexBuffers, unsigned(st->numIndexBuffers), caps->limits.maxIndexBuffers,
                   unsigned(st->numFrameBuffers), caps->limits.maxFrameBuffers, layouts_.size(), caps->limits.maxVertexLayouts, unsigned(st->numPrograms), caps->limits.maxPrograms,
-                  unsigned(st->numShaders), caps->limits.maxShaders, unsigned(st->numUniforms), caps->limits.maxUniforms, double(st->textureMemoryUsed) / 1048576.0, double(st->rtMemoryUsed) / 1048576.0,
+                  unsigned(st->numShaders), caps->limits.maxShaders, unsigned(st->numUniforms), caps->limits.maxUniforms, double(st->gpuMemoryUsedByType[bgfx::MemoryType::Texture]) / 1048576.0, double(st->gpuMemoryUsedByType[bgfx::MemoryType::RenderTarget]) / 1048576.0,
                   (unsigned long long)stats_.failed_creates, unsigned(st->width), unsigned(st->height));
     return text;
 }
@@ -337,8 +337,8 @@ bool BgfxGpuImpl::init(const BgfxOptions& options, std::string& error) {
     init.swapChain.width = options.window_width;
     init.swapChain.height = options.window_height;
     init.reset = reset_flags();
-    init.limits.maxTransientVbSize = options.transient_vertex_mb << 20;
-    init.limits.maxTransientIbSize = options.transient_index_mb << 20;
+    init.limits.minTransientVbSize = options.transient_vertex_mb << 20;
+    init.limits.minTransientIbSize = options.transient_index_mb << 20;
     init.limits.numDrawCalls = 1 << 15;
     if (options.log) { g_log_callback.log = options.log; init.callback = &g_log_callback; }
     if (!bgfx::init(init)) { error = "bgfx::init failed"; return false; }

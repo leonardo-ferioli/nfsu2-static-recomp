@@ -139,7 +139,7 @@ worker-thread branch; this section adds the details it does not list. Nothing wa
 
 **Build**
 
-* `nue_d3d9/CMakeLists.txt` sets `REPO` to the folder above it and builds bgfx and SPIRV-Cross from `${REPO}/third_party/bgfx.cmake` (bgfx's
+* `nue_d3d9/CMakeLists.txt` sets `REPO` to the folder above it and builds bgfx and SPIRV-Cross from `${REPO}/third_party/nue-engine/third_party/nue_bgfx` (bgfx's
   vendored SPIRV-Cross; the translator writes SPIR-V itself, no glslang). Nothing else of the game repository is compiled into the dll.
 * 32-bit dll: clang `-m32 -msse4.2`, `NUE_STATIC_CRT=ON`; `dll/x86_stdcall_fix.h` undoes bx's `#define __stdcall` (wrong COM calling convention on
   x86 otherwise); `NUE_EXPORT` writes the x86 decorated export names.
@@ -428,7 +428,7 @@ same answers where the dll does not support something (D3DERR_NOTAVAILABLE, logg
 * `NFSU2_D3D9_TRACE=1` logs the first call of every method: what the game really uses.
 
 Build: the layer's core (Direct3D 9 semantics, shader translation, null GPU) and SPIRV-Cross are compiled into `nfsu2_d3d9_layer` for the 64-bit tree
-when the bgfx.cmake submodule is checked out (`git submodule update --init --recursive --depth 1 third_party/bgfx.cmake`); without it the group is
+when NUE's bgfx is checked out (`git submodule update --init --recursive third_party/nue-engine`); without it the group is
 left out and asking for it fails with that message. The 32-bit host keeps the drop-in d3d9.dll; its build is unchanged. Test: `d3d9_facade_tests`
 (ctest `d3d9_facade`) calls `Direct3DCreate9` through its import token and every method through the object's vtable on Platform64, with the device
 on the null GPU.

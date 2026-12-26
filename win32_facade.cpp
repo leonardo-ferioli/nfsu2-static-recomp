@@ -600,7 +600,7 @@ Win32Facade::Win32Facade(GuestPlatform& platform, const Win32LayerOptions& optio
 #ifdef NFSU2_FACADE_D3D9
         impl_->install_d3d9();
 #else
-        throw Fault("the d3d9 group is not part of this build (it needs the layer nue_d3d9 and SPIRV-Cross: git submodule update --init --recursive third_party/bgfx.cmake)");
+        throw Fault("the d3d9 group is not part of this build (it needs the layer nue_d3d9 and SPIRV-Cross: git submodule update --init --recursive third_party/nue-engine)");
 #endif
     }
     if (options.traps) impl_->install_traps();

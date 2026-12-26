@@ -21,7 +21,7 @@ if(NUE_STATIC_CRT)
 endif()
 
 # SPIRV-Cross (Apache-2.0), vendored by bgfx: SPIR-V -> GLSL ES / GLSL / MSL / HLSL.
-set(BGFX_ROOT "${REPO}/third_party/bgfx.cmake")
+set(BGFX_ROOT "${REPO}/third_party/nue-engine/third_party/nue_bgfx")
 set(SPIRV_CROSS "${BGFX_ROOT}/bgfx/3rdparty/spirv-cross")
 add_library(spirv_cross STATIC
     ${SPIRV_CROSS}/spirv_cfg.cpp ${SPIRV_CROSS}/spirv_cpp.cpp ${SPIRV_CROSS}/spirv_cross.cpp ${SPIRV_CROSS}/spirv_cross_parsed_ir.cpp

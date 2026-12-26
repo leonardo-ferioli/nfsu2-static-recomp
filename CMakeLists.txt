@@ -60,8 +60,8 @@ else()
         list(APPEND PLATFORM_SOURCE platform.cpp platform/win32/win32_services.cpp)
     endif()   # the guest lives in vectors or, when an arena exists, in the arena; the Win32 facade serves both hosts
     # The Direct3D 9 group of the facade (win32_facade_d3d9.cpp) over the layer nue_d3d9 (its core: Direct3D 9 semantics, shader translation, null GPU) and
-    # SPIRV-Cross, vendored by the bgfx.cmake submodule. Without the submodule the group is left out and asking for it fails with a message.
-    set(NUE_SPIRV_CROSS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/bgfx.cmake/bgfx/3rdparty/spirv-cross")
+    # SPIRV-Cross, from NUE's own bgfx (the submodule nue_bgfx of third_party/nue-engine). Without the submodule the group is left out and asking for it fails with a message.
+    set(NUE_SPIRV_CROSS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/third_party/nue_bgfx/bgfx/3rdparty/spirv-cross")
     if(EXISTS "${NUE_SPIRV_CROSS}/spirv_cross.cpp")
         file(GLOB NUE_LAYER_SOURCES CONFIGURE_DEPENDS nue_d3d9/src/*.cpp nue_d3d9/src/shader/*.cpp nue_d3d9/src/layer/*.cpp)
         set(NUE_SPIRV_SOURCES)
@@ -77,14 +77,14 @@ else()
         set_source_files_properties(win32_facade_d3d9.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/nue_d3d9/src")
         set(NFSU2_D3D9_GROUP ON)
     else()
-        message(STATUS "Direct3D 9 group of the Win32 facade left out: third_party/bgfx.cmake is not checked out (git submodule update --init --recursive third_party/bgfx.cmake)")
+        message(STATUS "Direct3D 9 group of the Win32 facade left out: NUE's bgfx is not checked out (git submodule update --init --recursive third_party/nue-engine)")
     endif()
 endif()
 # NUE (third_party/nue-engine, a pinned submodule: git submodule update --init --recursive third_party/nue-engine): on the 64-bit host the game's window,
 # GPU, input and audio come from the engine (plan H4/H5): the SDL3 window, nue_gfx (bgfx) and NUE's Direct3D 9 layer on it. Only what links it is built.
 option(NFSU2_WITH_NUE "64-bit host: build NUE (window, gfx, Direct3D 9 layer) from third_party/nue-engine" ON)
 if(NFSU2_WITH_NUE AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/third_party/SDL/CMakeLists.txt"
-   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/third_party/bgfx.cmake/bgfx/src/bgfx.cpp")
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nue-engine/third_party/nue_bgfx/bgfx/src/bgfx.cpp")
     set(NUE_WITH_GFX ON CACHE BOOL "" FORCE)
     set(NUE_WITH_LEGACY_D3D9 ON CACHE BOOL "" FORCE)
     set(NUE_BUILD_TESTS OFF CACHE BOOL "" FORCE)

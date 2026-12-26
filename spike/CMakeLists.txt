@@ -1,12 +1,12 @@
 # Stand-alone console spikes (not part of the game build): shader translation proof (docs/PLATFORM_API.md, 3.4, spike S1).
-#   cmake -S spike -B build_spike -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DBGFX_DIR=<third_party/bgfx.cmake/bgfx>
+#   cmake -S spike -B build_spike -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DBGFX_DIR=<third_party/nue-engine/third_party/nue_bgfx/bgfx>
 #   cmake --build build_spike
 cmake_minimum_required(VERSION 3.20)
 project(nfsu2_spikes LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 get_filename_component(REPO "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
-set(BGFX_DIR "${REPO}/third_party/bgfx.cmake/bgfx" CACHE PATH "bgfx source (contains 3rdparty/spirv-cross)")
+set(BGFX_DIR "${REPO}/third_party/nue-engine/third_party/nue_bgfx/bgfx" CACHE PATH "bgfx source (contains 3rdparty/spirv-cross)")
 
 # SPIRV-Cross (Apache-2.0), vendored by bgfx: the cross-compiler of the shader path.
 set(SPIRV_CROSS "${BGFX_DIR}/3rdparty/spirv-cross")

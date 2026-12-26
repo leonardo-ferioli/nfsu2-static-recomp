@@ -41,7 +41,7 @@ the mixer, the spatial renderers, the reverb, the sinks and the tests are origin
 
 ### Dependencies already in the repository (unchanged by this work)
 
-`third_party/sleigh` (Apache-2.0), `third_party/sleigh_spec`, `third_party/widescreen` (MIT), `third_party/bgfx.cmake`, `third_party/zlib_shim`;
+`third_party/sleigh` (Apache-2.0), `third_party/sleigh_spec`, `third_party/widescreen` (MIT), `third_party/nue-engine` (with NUE's own bgfx, https://github.com/leonardo-ferioli/nue-bgfx), `third_party/zlib_shim`;
 see the `PROVENANCE.txt` in each. The audio work adds no third-party dependency: the real output uses the Windows SDK's WASAPI headers
 (system component, linked at build time, not redistributed code).
 

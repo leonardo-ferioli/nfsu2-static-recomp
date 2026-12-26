@@ -168,11 +168,11 @@ Que mandar si algo falla
 NUE = ROOT / "third_party/nue-engine/third_party"
 NOTICES = {
     "SDL3/LICENSE.txt": NUE / "SDL/LICENSE.txt",
-    "bgfx/LICENSE": NUE / "bgfx.cmake/bgfx/LICENSE",
-    "bx/LICENSE": NUE / "bgfx.cmake/bx/LICENSE",
-    "bimg/LICENSE": NUE / "bgfx.cmake/bimg/LICENSE",
-    "SPIRV-Cross/LICENSE": NUE / "bgfx.cmake/bgfx/3rdparty/spirv-cross/LICENSE",
-    "DirectX-Headers/LICENSE": NUE / "bgfx.cmake/bgfx/3rdparty/directx-headers/LICENSE",
+    "bgfx/LICENSE": NUE / "nue_bgfx/bgfx/LICENSE",
+    "bx/LICENSE": NUE / "nue_bgfx/bx/LICENSE",
+    "bimg/LICENSE": NUE / "nue_bgfx/bimg/LICENSE",
+    "SPIRV-Cross/LICENSE": NUE / "nue_bgfx/bgfx/3rdparty/spirv-cross/LICENSE",
+    "DirectX-Headers/LICENSE": NUE / "nue_bgfx/bgfx/3rdparty/directx-headers/LICENSE",
     "widescreen-fix/PROVENANCE.txt": ROOT / "third_party/widescreen/PROVENANCE.txt",
     "widescreen-fix/LICENSE-MIT.txt": ROOT / "third_party/widescreen/LICENSE-MIT.txt",
     "forcelod2/PROVENANCE.txt": ROOT / "third_party/forcelod2/PROVENANCE.txt",

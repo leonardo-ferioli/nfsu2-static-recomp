@@ -296,7 +296,7 @@ exists in D3D11-class APIs. bgfx consumes **precompiled binaries, one format per
 not available on Android or iOS. The shader bytecode is **game data**: it exists only in the user's files, cannot be committed and cannot be
 compiled when *we* build.
 
-**What bgfx's binary really is** (checked in `third_party/bgfx.cmake/bgfx/src/renderer_gl.cpp`, `renderer_mtl.cpp`, `renderer_vk.cpp`,
+**What bgfx's binary really is** (checked in `bgfx/src/renderer_gl.cpp` of upstream bgfx, before nue-bgfx, `renderer_mtl.cpp`, `renderer_vk.cpp`,
 `renderer_d3d11.cpp`, `ShaderXX::create`): a small container (magic `VSH`/`FSH` + version, input/output hashes, a table of uniforms with name,
 type, register, count, then the code). The code part is **GLSL source for OpenGL/ES**, **MSL source or a metallib for Metal**
 (`newLibraryWithSource` when it does not start with `MTLB`), **SPIR-V for Vulkan**, **DXBC for Direct3D 11/12**. So nothing forces the use of `shaderc`:
