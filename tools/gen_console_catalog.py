@@ -63,9 +63,9 @@ RULES: list[tuple[str, str]] = [
     # Free roam: the map and minimap while driving, the prompts to engage a race or a shop, the phone, the showcase.
     (r"(^UI_Engage|^UI_ShowCase_|^UI_SMS_|^UI_InGame_WorldMap|MiniMap|FreeRoam|Street|Cruise)", "street"),
     (r"^(UI_PostRace|UI_postrace|MU_PostRaceConfirm|UI_Sponsorship|UI_RewardsSponsor)", "postrace"),
-    (r"^(UI_Status_|DiscError|IG_PlayMovie|UI_ReplayControl)", "system"),
+    (r"^(UI_Status_|DiscError|IG_PlayMovie|UI_ReplayControl|UI_Trailers)", "system"),
     (r"^(DEMO_|Demo_)", "demo"),
-    (r"^(GenericDialog|HelpDialog|IG_GenericDialog|UI_InGameDialog|UI_VirtualKeyboard|UI_DateEntry|UI_SponsorPopup)", "dialog"),
+    (r"^(GenericDialog|HelpDialog|IG_GenericDialog|UI_InGameDialog|UI_VirtualKeyboard|UI_DateEntry|UI_SponsorPopup|PC_ContextHelp)", "dialog"),
     (r"^UI_Magazine", "magazine"),
     # Quick race is a chain of choices, even where a screen of it is called Options.
     (r"^(UI_QR|MU_)", "selection"),

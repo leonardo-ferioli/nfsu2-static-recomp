@@ -83,10 +83,10 @@ def main() -> int:
     check("recursos sin repetir", bundle.screens[0].resources, ["U2_Menu_Box.tga", "ConduitMdITC_TT21i.ffn"])
     check("texturas del bundle", bundle.chunks[TEXTURE_PACK_CHUNK], (1, 8))
 
-    # A Huffman-coded package is reported as such, not as a broken one.
+    # A broken Huffman-coded package is an error that names HUFF (the good ones are read, through ea_huff).
     try:
         read_screen(b"\x01\x02\x03\x04" + b"HUFF" + bytes(32))
-        FAILURES.append("un paquete HUFF no dio error")
+        FAILURES.append("un paquete HUFF roto no dio error")
     except JdlzError as exc:
         check("el error nombra HUFF", "HUFF" in str(exc), True)
 

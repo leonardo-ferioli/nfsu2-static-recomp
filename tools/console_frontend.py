@@ -11,7 +11,8 @@ package, whose header gives the screen's name (UI_CareerCrib.fng), the path it w
     python tools/console_frontend.py --resources "assets console/xbox/GLOBAL/INGAMERACE.BUN"
 
 The header's own layout is not fully mapped, so the name is read as the first path ending in .fng after the package
-header; a package whose name cannot be read is reported as unnamed rather than guessed at.
+header; a package whose name cannot be read is reported as unnamed rather than guessed at. The smallest packages are
+HUFF instead of JDLZ, read with tools/ea_huff.py.
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ from dataclasses import dataclass, field
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from ea_huff import HuffError, is_huff  # noqa: E402
+from ea_huff import decompress as huff_decompress  # noqa: E402
 from jdlz import JdlzError, decompress, is_jdlz  # noqa: E402
 
 SCREEN_CHUNK = 0x00030210          # one FNG package: a screen
@@ -53,11 +56,15 @@ class Bundle:
 
 def read_screen(body: bytes) -> Screen:
     """One 0x00030210 chunk: a hash, then the packed package."""
-    if body[4:8] == b"HUFF":
-        # A handful of the smallest packages are Huffman-coded instead of JDLZ; that coding is not read yet.
-        raise JdlzError("HUFF, compresion no soportada")
-    inner = body[4:] if is_jdlz(body, 4) else body
-    package = decompress(inner) if is_jdlz(inner) else inner
+    if is_huff(body, 4):
+        # The smallest packages are Huffman-coded instead of JDLZ, read with the PC game's own decoder (tools/ea_huff.py).
+        try:
+            package = huff_decompress(body, 4)
+        except HuffError as exc:
+            raise JdlzError(f"HUFF: {exc}") from exc
+    else:
+        inner = body[4:] if is_jdlz(body, 4) else body
+        package = decompress(inner) if is_jdlz(inner) else inner
     if not package.startswith(FNG_MAGIC):
         raise JdlzError("el paquete no empieza por FEn")
     names = NAME_RE.findall(package[:4096])
